@@ -366,8 +366,9 @@ function Invoke-GnoKeyTx {
 
 function Test-PkgDeployed {
     param([string]$PkgPath)
-    $qArgs = @("query", "-remote=$Remote", "-data=$PkgPath/gnomod.toml", "vm/qfile")
-    if ($HomeDir) { $qArgs = @("-home=$HomeDir") + $qArgs }
+    $qArgs = @("query")
+    if ($HomeDir) { $qArgs += "-home=$HomeDir" }
+    $qArgs += @("-remote=$Remote", "-data=$PkgPath/gnomod.toml", "vm/qfile")
 
     $maxAttempts = 5
     $transientRegex = 'unexpected node|GetBlockNode|timeout|deadline exceeded|unable to send request|dial tcp|EOF|502|503|504|connection reset|i/o timeout'
@@ -394,8 +395,9 @@ function Test-PkgDeployed {
 function Query-RealmEval {
     param([string]$Expr)
     $cliExpr = $Expr.Replace('"', '\"')
-    $qArgs = @("query", "-remote=$Remote", "-data=$cliExpr", "vm/qeval")
-    if ($HomeDir) { $qArgs = @("-home=$HomeDir") + $qArgs }
+    $qArgs = @("query")
+    if ($HomeDir) { $qArgs += "-home=$HomeDir" }
+    $qArgs += @("-remote=$Remote", "-data=$cliExpr", "vm/qeval")
 
     $maxAttempts = 5
     $transientRegex = 'unexpected node|GetBlockNode|timeout|deadline exceeded|unable to send request|dial tcp|EOF|502|503|504|connection reset|i/o timeout'
