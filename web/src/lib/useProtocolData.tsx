@@ -1,0 +1,429 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  AstroLendClient,
+  applyDeploymentManifest,
+  executeManifest,
+  getNetworkPreset,
+  porHealthFor,
+  type AstroLendNetworkConfig,
+  type DeploymentManifest,
+  type InvariantResult,
+  type MarketOverview,
+  type OracleAdapterOverview,
+  type PoRSnapshot,
+  type PositionView,
+  type RegistryOverview,
+  type TxManifest,
+  type VaultOverview,
+} from "@astrolend/sdk";
+import { useAdena, type AdenaState } from "./useAdena";
+
+export interface TxSummaryItem {
+  label: string;
+  value: string;
+}
+
+export interface PendingTxRequest {
+  title: string;
+  summary: TxSummaryItem[];
+  feedId?: string;
+  loanFeedId?: string;
+  build: (caller: string, packedObs: string) => TxManifest;
+}
+
+export interface ProtocolBalances {
+  ugnot: bigint;
+  ausd: bigint;
+  weth: bigint;
+  alAusd: bigint;
+}
+
+export interface SolvencySnapshot {
+  schema?: string;
+  healthy: boolean;
+  attestation_hex?: string;
+  alerts?: string[];
+}
+
+export interface AppContextValue {
+  net: AstroLendNetworkConfig;
+  directRpcUrl: string;
+  client: AstroLendClient;
+  adena: AdenaState;
+  liveOnChain: boolean;
+  loading: boolean;
+  lastSync: number;
+  markets: MarketOverview[];
+  vault: VaultOverview | null;
+  registry: RegistryOverview | null;
+  oracleAdapter: OracleAdapterOverview | null;
+  por: PoRSnapshot | null;
+  invariants: { core: InvariantResult; vault: InvariantResult };
+  solvency: SolvencySnapshot | null;
+  pricesUsd8: Record<string, bigint>;
+  positions: Record<string, PositionView>;
+  balances: ProtocolBalances;
+  pending: PendingTxRequest | null;
+  lastTxHash: string | null;
+  requestTx: (req: PendingTxRequest) => void;
+  closeTx: () => void;
+  confirmTx: (manifest: TxManifest) => Promise<{ hash?: string; height?: string }>;
+  refresh: () => Promise<void>;
+  bridgeHealthFor: (reserveId: string) => { healthy: boolean; reason: string };
+}
+
+const PREVIEW_MARKETS: MarketOverview[] = [
+  {
+    marketId: "preview_weth_ausd_8200",
+    loanKind: 1,
+    loanAsset: "ausd",
+    loanTokenKey: "ausd",
+    loanDecimals: 6,
+    collKind: 1,
+    collAsset: "weth",
+    collTokenKey: "weth",
+    collDecimals: 8,
+    oracleId: "astro_oracle_v2",
+    irmId: "adaptive_v1",
+    collFeedId: "ETH/USD",
+    loanFeedId: "AUSD/USD",
+    collPorReserveId: "WETH_BRIDGE",
+    loanPorReserveId: "",
+    lltvBps: 8200,
+    totalSupplyAssets: 120_000_000_000n,
+    totalSupplyShares: 120_000_000_000_000_000n,
+    totalBorrowAssets: 84_000_000_000n,
+    totalBorrowShares: 84_000_000_000_000_000n,
+    insuranceReserve: 1_450_000_000n,
+    protocolFeeAssets: 4_820_000_000n,
+    supplyCap: 500_000_000_000n,
+    borrowCap: 450_000_000_000n,
+    feeBps: 1000,
+    borrowRatePerSecWad: 1_902_587_519n, // ~6.0% APR
+    borrowPaused: false,
+    supplyPaused: false,
+    liquidationPaused: false,
+    lastUpdate: Math.floor(Date.now() / 1000),
+  },
+  {
+    marketId: "preview_gnot_ausd_7500",
+    loanKind: 1,
+    loanAsset: "ausd",
+    loanTokenKey: "ausd",
+    loanDecimals: 6,
+    collKind: 0,
+    collAsset: "ugnot",
+    collTokenKey: "",
+    collDecimals: 6,
+    oracleId: "astro_oracle_v2",
+    irmId: "adaptive_v1",
+    collFeedId: "GNOT/USD",
+    loanFeedId: "AUSD/USD",
+    collPorReserveId: "",
+    loanPorReserveId: "",
+    lltvBps: 7500,
+    totalSupplyAssets: 85_000_000_000n,
+    totalSupplyShares: 85_000_000_000_000_000n,
+    totalBorrowAssets: 55_250_000_000n,
+    totalBorrowShares: 55_250_000_000_000_000n,
+    insuranceReserve: 880_000_000n,
+    protocolFeeAssets: 2_900_000_000n,
+    supplyCap: 350_000_000_000n,
+    borrowCap: 300_000_000_000n,
+    feeBps: 1000,
+    borrowRatePerSecWad: 1_585_489_599n, // ~5.0% APR
+    borrowPaused: false,
+    supplyPaused: false,
+    liquidationPaused: false,
+    lastUpdate: Math.floor(Date.now() / 1000),
+  },
+  {
+    marketId: "preview_ausd_gnot_7500",
+    loanKind: 0,
+    loanAsset: "ugnot",
+    loanTokenKey: "",
+    loanDecimals: 6,
+    collKind: 1,
+    collAsset: "ausd",
+    collTokenKey: "ausd",
+    collDecimals: 6,
+    oracleId: "astro_oracle_v2",
+    irmId: "adaptive_v1",
+    collFeedId: "AUSD/USD",
+    loanFeedId: "GNOT/USD",
+    collPorReserveId: "",
+    loanPorReserveId: "",
+    lltvBps: 7500,
+    totalSupplyAssets: 45_000_000_000n,
+    totalSupplyShares: 45_000_000_000_000_000n,
+    totalBorrowAssets: 22_500_000_000n,
+    totalBorrowShares: 22_500_000_000_000_000n,
+    insuranceReserve: 340_000_000n,
+    protocolFeeAssets: 1_120_000_000n,
+    supplyCap: 200_000_000_000n,
+    borrowCap: 180_000_000_000n,
+    feeBps: 1000,
+    borrowRatePerSecWad: 1_268_391_679n, // ~4.0% APR
+    borrowPaused: false,
+    supplyPaused: false,
+    liquidationPaused: false,
+    lastUpdate: Math.floor(Date.now() / 1000),
+  },
+];
+
+const PREVIEW_VAULT: VaultOverview = {
+  name: "AstroLend Prime aUSD",
+  symbol: "alAUSD",
+  vaultAddress: "g1astrolendprimevaultpreview",
+  registryKey: "alAUSD",
+  loanTokenKey: "ausd",
+  paused: false,
+  owner: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  curator: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  allocator: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  guardian: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  totalSupply: 150_000_000_000n,
+  totalAssets: 153_750_000_000n,
+  idleAssets: 15_750_000_000n,
+  mgmtFeeBps: 50,
+  perfFeeBps: 1000,
+  timelockSec: 86_400,
+  marketsCount: 2,
+  supplyQueue: ["core_v1:preview_weth_ausd_8200", "core_v1:preview_gnot_ausd_7500"],
+  withdrawQueue: ["core_v1:preview_weth_ausd_8200", "core_v1:preview_gnot_ausd_7500"],
+  allocations: [
+    {
+      key: "core_v1:preview_weth_ausd_8200",
+      coreId: "core_v1",
+      marketId: "preview_weth_ausd_8200",
+      capAssets: 250_000_000_000n,
+      allocatedAssets: 88_000_000_000n,
+      enabled: true,
+    },
+    {
+      key: "core_v1:preview_gnot_ausd_7500",
+      coreId: "core_v1",
+      marketId: "preview_gnot_ausd_7500",
+      capAssets: 150_000_000_000n,
+      allocatedAssets: 50_000_000_000n,
+      enabled: true,
+    },
+  ],
+  pendingTimelock: { pending: false, value: 0n, validAt: 0 },
+  pendingMgmtFee: { pending: false, value: 0n, validAt: 0 },
+  pendingPerfFee: { pending: false, value: 0n, validAt: 0 },
+  pendingCaps: [],
+};
+
+const AppCtx = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [baseNet, setBaseNet] = useState<AstroLendNetworkConfig>(() => getNetworkPreset("onyx"));
+  const [manifestLoaded, setManifestLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/deployment-onyx.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m: DeploymentManifest | null) => {
+        if (active && m) {
+          setBaseNet(applyDeploymentManifest(getNetworkPreset("onyx"), m));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setManifestLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const directRpcUrl = baseNet.rpcUrl;
+  const net = useMemo<AstroLendNetworkConfig>(() => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return {
+      ...baseNet,
+      rpcUrl: origin ? `${origin}/api/onyx-rpc` : baseNet.rpcUrl,
+      oraclePullUrl: origin ? `${origin}/api/pull` : baseNet.oraclePullUrl,
+    };
+  }, [baseNet]);
+
+  const client = useMemo(() => new AstroLendClient({ network: net }), [net]);
+  const adena = useAdena(net.chainId);
+
+  const [liveOnChain, setLiveOnChain] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [lastSync, setLastSync] = useState(0);
+  const [markets, setMarkets] = useState<MarketOverview[]>(PREVIEW_MARKETS);
+  const [vault, setVault] = useState<VaultOverview | null>(PREVIEW_VAULT);
+  const [registry, setRegistry] = useState<RegistryOverview | null>(null);
+  const [oracleAdapter, setOracleAdapter] = useState<OracleAdapterOverview | null>(null);
+  const [por, setPor] = useState<PoRSnapshot | null>(null);
+  const [invariants, setInvariants] = useState<{ core: InvariantResult; vault: InvariantResult }>({
+    core: { ok: true, error: "" },
+    vault: { ok: true, error: "" },
+  });
+  const [solvency, setSolvency] = useState<SolvencySnapshot | null>(null);
+  const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
+    "AUSD/USD": 100_000_000n,
+    "ETH/USD": 320_000_000_000n,
+    "GNOT/USD": 180_000_000n,
+    "USDC/USD": 100_000_000n,
+  });
+  const [positions, setPositions] = useState<Record<string, PositionView>>({});
+  const [balances, setBalances] = useState<ProtocolBalances>({
+    ugnot: 0n,
+    ausd: 0n,
+    weth: 0n,
+    alAusd: 0n,
+  });
+  const [pending, setPending] = useState<PendingTxRequest | null>(null);
+  const [lastTxHash, setLastTxHash] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      // Fetch live AstroOracle pull prices (independent of whether astrolend_v1 is live yet)
+      try {
+        const pullPrices = await client.oracle.fetchPricesUsd8({ maxAgeSec: 300 });
+        setPricesUsd8((prev) => ({ ...prev, "AUSD/USD": 100_000_000n, ...pullPrices }));
+      } catch {
+        // retain fallback / previous pull prices
+      }
+
+      // Fetch PoR snapshot from live astrooracle/por_v2
+      try {
+        const porSnap = await client.getPoRSnapshot();
+        setPor(porSnap);
+      } catch {
+        // ignore if RPC unreachable
+      }
+
+      // Query AstroLend realms
+      const [mkts, vSnap, regSnap, oraSnap, inv] = await Promise.all([
+        client.getMarkets(),
+        client.getVault(),
+        client.getRegistry(),
+        client.getOracleAdapter(),
+        client.checkInvariants(),
+      ]);
+
+      setLiveOnChain(true);
+      setMarkets(mkts.length > 0 ? mkts : PREVIEW_MARKETS);
+      setVault(vSnap);
+      setRegistry(regSnap);
+      setOracleAdapter(oraSnap);
+      setInvariants(inv);
+
+      if (adena.address) {
+        const [ug, au, we, al, ...posArr] = await Promise.all([
+          client.getUgnotBalance(adena.address).catch(() => 0n),
+          client.getTokenBalance(net.realms.ausd, adena.address).catch(() => 0n),
+          net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, adena.address).catch(() => 0n) : Promise.resolve(0n),
+          client.getTokenBalance(net.realms.vaultV1, adena.address).catch(() => 0n),
+          ...mkts.map((m) => client.getPosition(m.marketId, adena.address).catch(() => null)),
+        ]);
+        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: al });
+        const posMap: Record<string, PositionView> = {};
+        for (const p of posArr) {
+          if (p) posMap[p.marketId] = p;
+        }
+        setPositions(posMap);
+      }
+    } catch {
+      // Realm not yet deployed on Onyx-1 -> clean preview mode
+      setLiveOnChain(false);
+      if (adena.address) {
+        const [ug, au, we] = await Promise.all([
+          client.getUgnotBalance(adena.address).catch(() => 0n),
+          client.getTokenBalance(net.realms.ausd, adena.address).catch(() => 0n),
+          net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, adena.address).catch(() => 0n) : Promise.resolve(0n),
+        ]);
+        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n });
+      }
+    } finally {
+      try {
+        const sRes = await fetch("/api/solvency/solvency");
+        if (sRes.ok) {
+          setSolvency((await sRes.json()) as SolvencySnapshot);
+        }
+      } catch {
+        // optional off-chain solvency service
+      }
+      setLastSync(Date.now());
+      setLoading(false);
+    }
+  }, [client, adena.address, net.realms.ausd, net.realms.mockWeth, net.realms.vaultV1]);
+
+  useEffect(() => {
+    if (!manifestLoaded) return;
+    void refresh();
+    const timer = setInterval(() => void refresh(), 20_000);
+    return () => clearInterval(timer);
+  }, [manifestLoaded, refresh]);
+
+  const confirmTx = useCallback(
+    async (manifest: TxManifest) => {
+      if (!adena.provider) throw new Error("Adena Wallet not detected");
+      const res = await executeManifest(adena.provider, manifest, {
+        expectedChainId: net.chainId,
+        expectedCaller: adena.address || undefined,
+      });
+      if (res.hash) setLastTxHash(res.hash);
+      setPending(null);
+      setTimeout(() => void refresh(), 2500);
+      return res;
+    },
+    [adena.provider, adena.address, net.chainId, refresh]
+  );
+
+  const bridgeHealthFor = useCallback(
+    (reserveId: string) => {
+      if (!reserveId) return { healthy: true, reason: "none" };
+      if (!por) return { healthy: true, reason: "pending" };
+      const st = porHealthFor(por, reserveId);
+      return { healthy: st.healthy, reason: st.reason };
+    },
+    [por]
+  );
+
+  return (
+    <AppCtx.Provider
+      value={{
+        net,
+        directRpcUrl,
+        client,
+        adena,
+        liveOnChain,
+        loading,
+        lastSync,
+        markets,
+        vault,
+        registry,
+        oracleAdapter,
+        por,
+        invariants,
+        solvency,
+        pricesUsd8,
+        positions,
+        balances,
+        pending,
+        lastTxHash,
+        requestTx: (req) => setPending(req),
+        closeTx: () => setPending(null),
+        confirmTx,
+        refresh,
+        bridgeHealthFor,
+      }}
+    >
+      {children}
+    </AppCtx.Provider>
+  );
+}
+
+export function useApp() {
+  const v = useContext(AppCtx);
+  if (!v) throw new Error("useApp must be used inside AppProvider");
+  return v;
+}

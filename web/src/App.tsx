@@ -1,0 +1,74 @@
+import { useState } from "react";
+import { CheckCircle2, ExternalLink, Info } from "lucide-react";
+import { Header, type PageTab } from "./components/Header";
+import { TxModal } from "./components/TxModal";
+import { I18nProvider, useI18n } from "./lib/i18n";
+import { AppProvider, useApp } from "./lib/useProtocolData";
+import { OverviewPage } from "./pages/OverviewPage";
+import { EarnVaultPage } from "./pages/EarnVaultPage";
+import { MarketsPage } from "./pages/MarketsPage";
+import { RiskMonitorPage } from "./pages/RiskMonitorPage";
+import { DocsPage } from "./pages/DocsPage";
+
+function AppShell() {
+  const { t } = useI18n();
+  const { liveOnChain, lastTxHash, net } = useApp();
+  const [tab, setTab] = useState<PageTab>("overview");
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900">
+      <Header tab={tab} setTab={setTab} />
+
+      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
+        {!liveOnChain && (
+          <div className="mb-6 flex items-center gap-3 rounded-2xl border border-[#BFDBFE] bg-[#F4F8FF] px-4 py-3 text-xs font-medium text-[#1E3A8A]">
+            <Info size={16} className="shrink-0 text-[#0B63F6]" />
+            <span>{t.common.previewBanner}</span>
+          </div>
+        )}
+
+        {lastTxHash && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={16} className="text-emerald-600" />
+              <span>
+                {t.common.txSubmitted}: <span className="num font-semibold">{lastTxHash}</span>
+              </span>
+            </div>
+            <a
+              href={`${net.gnowebUrl}/r/${net.namespace}/${net.prefix}/core_v1`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+            >
+              {t.common.viewExplorer} <ExternalLink size={12} />
+            </a>
+          </div>
+        )}
+
+        {tab === "overview" && <OverviewPage onNavigate={setTab} />}
+        {tab === "earn" && <EarnVaultPage />}
+        {tab === "markets" && <MarketsPage />}
+        {tab === "risk" && <RiskMonitorPage />}
+        {tab === "docs" && <DocsPage />}
+      </main>
+
+      <footer className="border-t border-slate-100 bg-slate-50/50 py-6 text-center text-xs text-slate-500">
+        AstroLend · Modular Institutional Lending on Gno.land · Onyx-1 Ready
+      </footer>
+
+      <TxModal />
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <I18nProvider>
+      <AppProvider>
+        <AppShell />
+      </AppProvider>
+    </I18nProvider>
+  );
+}
+export default App;

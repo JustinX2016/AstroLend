@@ -1,0 +1,2 @@
+module = "gno.land/r/astrolend/oracle_adapter"
+gno = "0.9"

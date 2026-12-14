@@ -1,0 +1,388 @@
+// Package indexer polls AstroLend realms and AstroOracle pull prices into a
+// persistent atomic snapshot and serves a read-only HTTP API + Prometheus metrics.
+package indexer
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/AstroTeam/AstroLend/offchain/pkg/gno"
+	"github.com/AstroTeam/AstroLend/offchain/pkg/oracle"
+	"github.com/AstroTeam/AstroLend/offchain/pkg/store"
+)
+
+const (
+	wad        uint64 = 1_000_000_000_000_000_000
+	secPerYear uint64 = 31_536_000
+	bpsScale   uint64 = 10_000
+)
+
+var (
+	marketIDRe = regexp.MustCompile(`^[A-Za-z0-9_\-]{4,64}$`)
+	gnoAddrRe  = regexp.MustCompile(`^g1[0-9a-z]{38,60}$`)
+)
+
+type Config struct {
+	GnoClient    *gno.Client
+	OracleClient *oracle.Client
+	Store        *store.Store
+	CoreRealm    string
+	VaultRealm   string
+	RegistryRealm string
+	OracleAdapterRealm string
+	PoRRealm     string
+	PollInterval time.Duration
+	CORSOrigin   string
+	Logger       *log.Logger
+}
+
+type Service struct {
+	cfg       Config
+	lastErr   atomic.Value // string
+	pollsOK   atomic.Uint64
+	pollsFail atomic.Uint64
+}
+
+func New(cfg Config) (*Service, error) {
+	if cfg.GnoClient == nil {
+		return nil, fmt.Errorf("indexer: GnoClient is required")
+	}
+	if cfg.Store == nil {
+		return nil, fmt.Errorf("indexer: Store is required")
+	}
+	if cfg.CoreRealm == "" {
+		return nil, fmt.Errorf("indexer: CoreRealm is required")
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = 15 * time.Second
+	}
+	if cfg.CORSOrigin == "" {
+		cfg.CORSOrigin = "*"
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = log.Default()
+	}
+	s := &Service{cfg: cfg}
+	s.lastErr.Store("")
+	return s, nil
+}
+
+func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) {
+	st, err := s.cfg.GnoClient.Status(ctx)
+	if err != nil {
+		s.pollsFail.Add(1)
+		s.lastErr.Store(err.Error())
+		return store.ProtocolSnapshot{}, err
+	}
+
+	var mktsResp store.MarketsResponse
+	if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".ExportMarketsJSON()", &mktsResp); err != nil {
+		s.pollsFail.Add(1)
+		s.lastErr.Store(err.Error())
+		return store.ProtocolSnapshot{}, err
+	}
+
+	var coreInv store.InvariantResult
+	_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".CheckInvariantsJSON()", &coreInv)
+
+	var vaultSnap store.VaultSnapshot
+	var vaultInv store.InvariantResult
+	if s.cfg.VaultRealm != "" {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".ExportVaultJSON()", &vaultSnap); err != nil {
+			s.cfg.Logger.Printf("indexer: warn vault export: %v", err)
+		}
+		_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".CheckInvariantsJSON()", &vaultInv)
+	}
+
+	var regSnap store.RegistrySnapshot
+	if s.cfg.RegistryRealm != "" {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.RegistryRealm+".ExportRegistryJSON()", &regSnap); err != nil {
+			s.cfg.Logger.Printf("indexer: warn registry export: %v", err)
+		}
+	}
+
+	var oraSnap store.OracleAdapterSnapshot
+	if s.cfg.OracleAdapterRealm != "" {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap); err != nil {
+			s.cfg.Logger.Printf("indexer: warn oracle_adapter export: %v", err)
+		}
+	}
+
+	var porSnap oracle.PoRRealmState
+	if s.cfg.PoRRealm != "" {
+		raw, err := s.cfg.GnoClient.QEval(ctx, s.cfg.PoRRealm+".ExportPoRJSON()")
+		if err == nil {
+			if sJSON, uErr := gno.UnwrapGnoString(raw); uErr == nil {
+				if parsed, pErr := oracle.ParsePoRRealmJSON(sJSON); pErr == nil {
+					porSnap = parsed
+				}
+			}
+		}
+	}
+
+	prices := map[string]oracle.PriceBundle{}
+	if s.cfg.OracleClient != nil {
+		if fetched, fErr := s.cfg.OracleClient.FetchAllPrices(ctx); fErr == nil {
+			prices = fetched
+		}
+	}
+
+	adapterPrice := make(map[string]uint64, len(oraSnap.Feeds))
+	for _, f := range oraSnap.Feeds {
+		if f.FixedUSD8 > 0 {
+			adapterPrice[strings.ToUpper(f.FeedID)] = f.FixedUSD8
+		} else if f.LatestPriceUSD8 > 0 {
+			adapterPrice[strings.ToUpper(f.FeedID)] = f.LatestPriceUSD8
+		}
+	}
+	resolvePriceUSD8 := func(feedID string) uint64 {
+		k := strings.ToUpper(strings.TrimSpace(feedID))
+		if f, ok := adapterPrice[k]; ok && f > 0 {
+			if strings.Contains(k, "AUSD") {
+				return f
+			}
+		}
+		if b, ok := prices[k]; ok && b.MedianPrice > 0 {
+			return b.MedianPrice
+		}
+		return adapterPrice[k]
+	}
+
+	var totalTVL, totalBorrow uint64
+	supplyApyByMkt := make(map[string]uint64, len(mktsResp.Markets))
+	for i := range mktsResp.Markets {
+		m := &mktsResp.Markets[i]
+		m.UtilizationBps = computeUtilBps(m.TotalSupplyAssets, m.TotalBorrowAssets)
+		m.BorrowAprBps = computeAprBps(m.BorrowRatePerSecWad)
+		m.SupplyAprBps = computeSupplyAprBps(m.BorrowAprBps, m.UtilizationBps, m.FeeBps)
+		supplyApyByMkt[m.MarketID] = m.SupplyAprBps
+
+		m.CollPriceUSD8 = resolvePriceUSD8(m.CollFeedID)
+		m.LoanPriceUSD8 = resolvePriceUSD8(m.LoanFeedID)
+		m.TVLUSD8 = assetsToUSD8(m.TotalSupplyAssets, m.LoanDecimals, m.LoanPriceUSD8)
+		totalTVL += m.TVLUSD8
+		totalBorrow += assetsToUSD8(m.TotalBorrowAssets, m.LoanDecimals, m.LoanPriceUSD8)
+
+		var posResp store.BorrowPositionsResponse
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, 0, 100)`, s.cfg.CoreRealm, m.MarketID), &posResp); err == nil {
+			m.BorrowerCount = posResp.Total
+		}
+	}
+
+	vaultSnap.ProjectedApyBps = computeVaultApyBps(vaultSnap, supplyApyByMkt)
+
+	snap := store.ProtocolSnapshot{
+		ChainID:         st.ChainID,
+		BlockHeight:     st.BlockHeight,
+		BlockTime:       st.BlockTime,
+		IndexedAt:       time.Now().UTC(),
+		TotalTVLUSD8:    totalTVL,
+		TotalBorrowUSD8: totalBorrow,
+		Markets:         mktsResp.Markets,
+		Vault:           vaultSnap,
+		Registry:        regSnap,
+		OracleAdapter:   oraSnap,
+		PoR:             porSnap,
+		Prices:          prices,
+		CoreInvariant:   coreInv,
+		VaultInvariant:  vaultInv,
+	}
+
+	if err := s.cfg.Store.Save(snap); err != nil {
+		s.pollsFail.Add(1)
+		s.lastErr.Store(err.Error())
+		return store.ProtocolSnapshot{}, err
+	}
+	s.pollsOK.Add(1)
+	s.lastErr.Store("")
+	return snap, nil
+}
+
+func (s *Service) Run(ctx context.Context) {
+	if _, err := s.PollOnce(ctx); err != nil {
+		s.cfg.Logger.Printf("indexer: initial poll error: %v", err)
+	}
+	t := time.NewTicker(s.cfg.PollInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := s.PollOnce(ctx); err != nil {
+				s.cfg.Logger.Printf("indexer: poll error: %v", err)
+			}
+		}
+	}
+}
+
+func (s *Service) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		snap := s.cfg.Store.Snapshot()
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"status":       "ok",
+			"chain_id":     snap.ChainID,
+			"block_height": snap.BlockHeight,
+			"indexed_at":   snap.IndexedAt,
+			"polls_ok":     s.pollsOK.Load(),
+			"polls_fail":   s.pollsFail.Load(),
+			"last_error":   s.lastErr.Load(),
+		})
+	})
+	mux.HandleFunc("/v1/overview", func(w http.ResponseWriter, r *http.Request) {
+		s.writeJSON(w, http.StatusOK, s.cfg.Store.Snapshot())
+	})
+	mux.HandleFunc("/v1/markets", func(w http.ResponseWriter, r *http.Request) {
+		snap := s.cfg.Store.Snapshot()
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"chain_id":     snap.ChainID,
+			"block_height": snap.BlockHeight,
+			"markets":      snap.Markets,
+		})
+	})
+	mux.HandleFunc("/v1/markets/", func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/v1/markets/")
+		if !marketIDRe.MatchString(id) {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid market id"})
+			return
+		}
+		snap := s.cfg.Store.Snapshot()
+		for _, m := range snap.Markets {
+			if m.MarketID == id {
+				s.writeJSON(w, http.StatusOK, m)
+				return
+			}
+		}
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "market not found"})
+	})
+	mux.HandleFunc("/v1/vault", func(w http.ResponseWriter, r *http.Request) {
+		s.writeJSON(w, http.StatusOK, s.cfg.Store.Snapshot().Vault)
+	})
+	mux.HandleFunc("/v1/registry", func(w http.ResponseWriter, r *http.Request) {
+		s.writeJSON(w, http.StatusOK, s.cfg.Store.Snapshot().Registry)
+	})
+	mux.HandleFunc("/v1/oracle", func(w http.ResponseWriter, r *http.Request) {
+		snap := s.cfg.Store.Snapshot()
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"adapter": snap.OracleAdapter,
+			"prices":  snap.Prices,
+		})
+	})
+	mux.HandleFunc("/v1/por", func(w http.ResponseWriter, r *http.Request) {
+		s.writeJSON(w, http.StatusOK, s.cfg.Store.Snapshot().PoR)
+	})
+	mux.HandleFunc("/v1/position", func(w http.ResponseWriter, r *http.Request) {
+		mkt := strings.TrimSpace(r.URL.Query().Get("market"))
+		usr := strings.TrimSpace(r.URL.Query().Get("user"))
+		if !marketIDRe.MatchString(mkt) || !gnoAddrRe.MatchString(usr) {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid market or user parameter"})
+			return
+		}
+		var pos store.UserPositionSnapshot
+		expr := fmt.Sprintf(`%s.ExportPositionJSON(%q, %q)`, s.cfg.CoreRealm, mkt, usr)
+		if err := s.cfg.GnoClient.QEvalJSON(r.Context(), expr, &pos); err != nil {
+			s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.writeJSON(w, http.StatusOK, pos)
+	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		snap := s.cfg.Store.Snapshot()
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprintf(w, "astrolend_indexer_block_height %d\n", snap.BlockHeight)
+		fmt.Fprintf(w, "astrolend_indexer_polls_ok %d\n", s.pollsOK.Load())
+		fmt.Fprintf(w, "astrolend_indexer_polls_fail %d\n", s.pollsFail.Load())
+		fmt.Fprintf(w, "astrolend_indexer_markets %d\n", len(snap.Markets))
+		fmt.Fprintf(w, "astrolend_indexer_tvl_usd8 %d\n", snap.TotalTVLUSD8)
+		fmt.Fprintf(w, "astrolend_indexer_borrow_usd8 %d\n", snap.TotalBorrowUSD8)
+	})
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", s.cfg.CORSOrigin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Service) writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func computeUtilBps(supply, borrow uint64) uint64 {
+	if supply == 0 || borrow == 0 {
+		return 0
+	}
+	if borrow >= supply {
+		return bpsScale
+	}
+	n := new(big.Int).Mul(new(big.Int).SetUint64(borrow), new(big.Int).SetUint64(bpsScale))
+	return n.Div(n, new(big.Int).SetUint64(supply)).Uint64()
+}
+
+func computeAprBps(ratePerSecWad uint64) uint64 {
+	if ratePerSecWad == 0 {
+		return 0
+	}
+	n := new(big.Int).Mul(new(big.Int).SetUint64(ratePerSecWad), new(big.Int).SetUint64(secPerYear*bpsScale))
+	return n.Div(n, new(big.Int).SetUint64(wad)).Uint64()
+}
+
+func computeSupplyAprBps(borrowAprBps, utilBps, feeBps uint64) uint64 {
+	num := new(big.Int).SetUint64(borrowAprBps)
+	num.Mul(num, new(big.Int).SetUint64(utilBps))
+	num.Mul(num, new(big.Int).SetUint64(bpsScale-feeBps))
+	den := new(big.Int).SetUint64(bpsScale * bpsScale)
+	return num.Div(num, den).Uint64()
+}
+
+func assetsToUSD8(assets uint64, dec uint8, priceUSD8 uint64) uint64 {
+	if assets == 0 || priceUSD8 == 0 {
+		return 0
+	}
+	pow := uint64(1)
+	for i := uint8(0); i < dec; i++ {
+		pow *= 10
+	}
+	n := new(big.Int).Mul(new(big.Int).SetUint64(assets), new(big.Int).SetUint64(priceUSD8))
+	q := n.Div(n, new(big.Int).SetUint64(pow))
+	if !q.IsUint64() {
+		return ^uint64(0)
+	}
+	return q.Uint64()
+}
+
+func computeVaultApyBps(v store.VaultSnapshot, supplyApyByMkt map[string]uint64) uint64 {
+	if v.TotalAssets == 0 {
+		return 0
+	}
+	var weightedSum uint64
+	for _, a := range v.Allocations {
+		if a.AllocatedAssets == 0 {
+			continue
+		}
+		apy := supplyApyByMkt[a.MarketID]
+		weightedSum += a.AllocatedAssets * apy
+	}
+	gross := weightedSum / v.TotalAssets
+	afterPerf := (gross * (bpsScale - v.PerfFeeBps)) / bpsScale
+	if afterPerf > v.MgmtFeeBps {
+		return afterPerf - v.MgmtFeeBps
+	}
+	return 0
+}

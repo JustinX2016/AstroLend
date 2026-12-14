@@ -1,0 +1,148 @@
+import type { AstroLendNetworkConfig, DeploymentManifest, NetworkId, TokenConfig } from "./types.js";
+
+export const DEFAULT_ADMIN_NAMESPACE = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x";
+export const DEFAULT_ASTROLEND_PREFIX = "astrolend_v1";
+export const DEFAULT_AUSD_PREFIX = "ausd_v3";
+
+export function buildRealmsForNamespace(
+  ns: string,
+  prefix = DEFAULT_ASTROLEND_PREFIX,
+  ausdPrefix = DEFAULT_AUSD_PREFIX,
+  oracleNs = ns
+) {
+  const ast = `gno.land/r/${ns}/${prefix}`;
+  const ausdBase = `gno.land/r/${ns}/${ausdPrefix}`;
+  const oraBase = `gno.land/r/${oracleNs}/astrooracle`;
+  return {
+    coreV1: `${ast}/core_v1`,
+    irmAdaptive: `${ast}/irm_adaptive`,
+    oracleAdapter: `${ast}/oracle_adapter`,
+    registry: `${ast}/registry`,
+    vaultV1: `${ast}/vault_v1`,
+    oracleV2: `${oraBase}/oracle_v2`,
+    porV2: `${oraBase}/por_v2`,
+    ausd: `${ausdBase}/ausd`,
+    mockWeth: `${ausdBase}/mock_bridged/mock_weth`,
+    mockIbcUsdc: `${ausdBase}/mock_bridged/mock_ibcusdc`,
+  };
+}
+
+export function buildDefaultTokens(
+  realms: ReturnType<typeof buildRealmsForNamespace>,
+  regKeys?: Record<string, string>
+): Record<string, TokenConfig> {
+  return {
+    ausd: {
+      id: "ausd",
+      symbol: "aUSD",
+      name: "Astro USD",
+      decimals: 6,
+      kind: 1,
+      realmPath: realms.ausd,
+      registryKey: regKeys?.ausd ?? `${realms.ausd}.aUSD`,
+      oracleFeedId: "AUSD/USD",
+    },
+    ugnot: {
+      id: "ugnot",
+      symbol: "GNOT",
+      name: "Native GNOT",
+      decimals: 6,
+      kind: 0,
+      realmPath: "",
+      registryKey: "",
+      oracleFeedId: "GNOT/USD",
+    },
+    weth: {
+      id: "weth",
+      symbol: "wETH",
+      name: "Bridged Wrapped ETH",
+      decimals: 8,
+      kind: 1,
+      realmPath: realms.mockWeth ?? "",
+      registryKey: regKeys?.weth ?? `${realms.mockWeth ?? ""}.wETH`,
+      porReserveId: "WETH_BRIDGE",
+      oracleFeedId: "ETH/USD",
+    },
+    ibcUSDC: {
+      id: "ibcUSDC",
+      symbol: "ibcUSDC",
+      name: "Bridged IBC USDC",
+      decimals: 6,
+      kind: 1,
+      realmPath: realms.mockIbcUsdc ?? "",
+      registryKey: regKeys?.ibcUsdc ?? `${realms.mockIbcUsdc ?? ""}.ibcUSDC`,
+      porReserveId: "IBCUSDC_BRIDGE",
+      oracleFeedId: "USDC/USD",
+    },
+  };
+}
+
+export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig {
+  if (id === "local") {
+    const realms = {
+      coreV1: "gno.land/r/astrolend/core_v1",
+      irmAdaptive: "gno.land/r/astrolend/irm_adaptive",
+      oracleAdapter: "gno.land/r/astrolend/oracle_adapter",
+      registry: "gno.land/r/astrolend/registry",
+      vaultV1: "gno.land/r/astrolend/vault_v1",
+      oracleV2: "gno.land/r/astrooracle/oracle_v2",
+      porV2: "gno.land/r/astrooracle/por_v2",
+      ausd: "gno.land/r/ausd/ausd",
+      mockWeth: "gno.land/r/ausd/mock_bridged/mock_weth",
+      mockIbcUsdc: "gno.land/r/ausd/mock_bridged/mock_ibcusdc",
+    };
+    return {
+      id: "local",
+      label: "Local gnodev",
+      chainId: "dev",
+      rpcUrl: "http://127.0.0.1:26657",
+      gnowebUrl: "http://127.0.0.1:8888",
+      oraclePullUrl: "https://www.astroteam.site/api/pull",
+      oraclePorUrl: "https://www.astroteam.site/api/por",
+      namespace: "astrolend",
+      prefix: "v1",
+      ausdPrefix: "v1",
+      realms,
+      tokens: buildDefaultTokens(realms),
+    };
+  }
+
+  const realms = buildRealmsForNamespace(DEFAULT_ADMIN_NAMESPACE, DEFAULT_ASTROLEND_PREFIX, DEFAULT_AUSD_PREFIX);
+  return {
+    id: "onyx",
+    label: "Gno.land Onyx Testnet",
+    chainId: "onyx-1",
+    rpcUrl: "https://rpc.onyx.testnets.gno.land:443",
+    gnowebUrl: "https://onyx.testnets.gno.land",
+    oraclePullUrl: "https://www.astroteam.site/api/pull",
+    oraclePorUrl: "https://www.astroteam.site/api/por",
+    namespace: DEFAULT_ADMIN_NAMESPACE,
+    prefix: DEFAULT_ASTROLEND_PREFIX,
+    ausdPrefix: DEFAULT_AUSD_PREFIX,
+    realms,
+    tokens: buildDefaultTokens(realms),
+  };
+}
+
+export function applyDeploymentManifest(
+  base: AstroLendNetworkConfig,
+  manifest: DeploymentManifest
+): AstroLendNetworkConfig {
+  const ns = manifest.namespace || base.namespace;
+  const prefix = manifest.prefix || base.prefix;
+  const ausdPrefix = manifest.ausdPrefix || base.ausdPrefix;
+  const oraNs = manifest.oracleNamespace || ns;
+  const derived = buildRealmsForNamespace(ns, prefix, ausdPrefix, oraNs);
+  const realms = { ...derived, ...(manifest.realms ?? {}) };
+  return {
+    ...base,
+    chainId: manifest.chainId || base.chainId,
+    rpcUrl: manifest.rpcUrl || base.rpcUrl,
+    gnowebUrl: manifest.gnowebUrl || base.gnowebUrl,
+    namespace: ns,
+    prefix,
+    ausdPrefix,
+    realms,
+    tokens: buildDefaultTokens(realms, manifest.registryKeys),
+  };
+}

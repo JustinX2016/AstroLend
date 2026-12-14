@@ -1,0 +1,323 @@
+export type NetworkId = "onyx" | "local";
+export type AssetKind = 0 | 1 | 2; // 0 = NativeUgnot, 1 = GRC20, 2 = CustomAdapter
+export type Amount = bigint | number | string;
+
+export interface AstroLendRealms {
+  coreV1: string;
+  irmAdaptive: string;
+  oracleAdapter: string;
+  registry: string;
+  vaultV1: string;
+  oracleV2: string;
+  porV2: string;
+  ausd: string;
+  mockWeth?: string;
+  mockIbcUsdc?: string;
+}
+
+export interface TokenConfig {
+  id: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  kind: AssetKind;
+  realmPath: string;
+  registryKey: string;
+  porReserveId?: string;
+  oracleFeedId: string;
+}
+
+export interface AstroLendNetworkConfig {
+  id: NetworkId;
+  label: string;
+  chainId: string;
+  rpcUrl: string;
+  gnowebUrl: string;
+  oraclePullUrl: string;
+  oraclePorUrl: string;
+  indexerUrl?: string;
+  solvencyUrl?: string;
+  namespace: string;
+  prefix: string;
+  ausdPrefix: string;
+  realms: AstroLendRealms;
+  tokens: Record<string, TokenConfig>;
+}
+
+export interface DeploymentManifest {
+  chainId?: string;
+  rpcUrl?: string;
+  gnowebUrl?: string;
+  namespace?: string;
+  prefix?: string;
+  ausdPrefix?: string;
+  oracleNamespace?: string;
+  submissionStatus?: string;
+  deployedAtUtc?: string;
+  realms?: Partial<AstroLendRealms>;
+  addresses?: Record<string, string>;
+  registryKeys?: Record<string, string>;
+}
+
+export interface MarketOverview {
+  marketId: string;
+  loanKind: AssetKind;
+  loanAsset: string;
+  loanTokenKey: string;
+  loanDecimals: number;
+  collKind: AssetKind;
+  collAsset: string;
+  collTokenKey: string;
+  collDecimals: number;
+  oracleId: string;
+  irmId: string;
+  collFeedId: string;
+  loanFeedId: string;
+  collPorReserveId: string;
+  loanPorReserveId: string;
+  lltvBps: number;
+  totalSupplyAssets: bigint;
+  totalSupplyShares: bigint;
+  totalBorrowAssets: bigint;
+  totalBorrowShares: bigint;
+  insuranceReserve: bigint;
+  protocolFeeAssets: bigint;
+  supplyCap: bigint;
+  borrowCap: bigint;
+  feeBps: number;
+  borrowRatePerSecWad: bigint;
+  borrowPaused: boolean;
+  supplyPaused: boolean;
+  liquidationPaused: boolean;
+  lastUpdate: number;
+}
+
+export interface PositionView {
+  marketId: string;
+  user: string;
+  supplyShares: bigint;
+  borrowShares: bigint;
+  collateral: bigint;
+}
+
+export interface BorrowPositionRow {
+  user: string;
+  supplyShares: bigint;
+  borrowShares: bigint;
+  collateral: bigint;
+}
+
+export interface VaultAllocationView {
+  key: string;
+  coreId: string;
+  marketId: string;
+  capAssets: bigint;
+  allocatedAssets: bigint;
+  enabled: boolean;
+}
+
+export interface PendingUint64View {
+  pending: boolean;
+  value: bigint;
+  validAt: number;
+}
+
+export interface PendingCapView {
+  key: string;
+  coreId: string;
+  marketId: string;
+  capAssets: bigint;
+  validAt: number;
+}
+
+export interface VaultOverview {
+  name: string;
+  symbol: string;
+  vaultAddress: string;
+  registryKey: string;
+  loanTokenKey: string;
+  paused: boolean;
+  owner: string;
+  curator: string;
+  allocator: string;
+  guardian: string;
+  totalSupply: bigint;
+  totalAssets: bigint;
+  idleAssets: bigint;
+  mgmtFeeBps: number;
+  perfFeeBps: number;
+  timelockSec: number;
+  marketsCount: number;
+  supplyQueue: string[];
+  withdrawQueue: string[];
+  allocations: VaultAllocationView[];
+  pendingTimelock: PendingUint64View;
+  pendingMgmtFee: PendingUint64View;
+  pendingPerfFee: PendingUint64View;
+  pendingCaps: PendingCapView[];
+}
+
+export interface RegistryMarketEntry {
+  marketId: string;
+  label: string;
+  corePath: string;
+  vaultPath: string;
+  riskTier: string;
+  verified: boolean;
+}
+
+export interface RegistryOverview {
+  activeCore: string;
+  activeVault: string;
+  markets: RegistryMarketEntry[];
+}
+
+export interface OracleFeedPolicyView {
+  feedId: string;
+  maxAgeSec: number;
+  safeModeStaleSec: number;
+  fixedUsd8: bigint;
+  depegGuardFeedId: string;
+  minDepegGuard8: bigint;
+  latestPriceUsd8: bigint;
+  isSafeMode: boolean;
+}
+
+export interface OracleAdapterOverview {
+  paused: boolean;
+  oracleV2Paused: boolean;
+  feeds: OracleFeedPolicyView[];
+}
+
+export interface InvariantResult {
+  ok: boolean;
+  error: string;
+}
+
+// ---------------- AstroOracle & PoR ----------------
+
+export interface PriceBundle {
+  feed_id: string;
+  decimals: number;
+  median_price: number;
+  median_timestamp: number;
+  signer_count: number;
+  threshold?: number;
+  quorum_met: boolean;
+  packed_observations: string;
+}
+
+export interface AllPricesResponse {
+  chain_id?: string;
+  realm_path?: string;
+  feeds: PriceBundle[];
+}
+
+export interface PullOptions {
+  fresh?: boolean;
+  maxAgeSec?: number;
+  minSigners?: number;
+  nowUnixSec?: number;
+}
+
+export interface PoRReserve {
+  reserveId: string;
+  assetSymbol: string;
+  custodian: string;
+  assetType: string;
+  decimals: number;
+  minBackingBps: bigint;
+  maxAgeSec: number;
+  mintCapScaled: bigint;
+  manualPaused: boolean;
+  autoPaused: boolean;
+  mintAllowed: boolean;
+  hasAttestation: boolean;
+  reservesScaled: bigint;
+  liabilitiesScaled: bigint;
+  navScaled: bigint;
+  backingRatioBps: bigint;
+  timestamp: number;
+  blockHeight: number;
+  roundId: bigint;
+  signerCount: number;
+}
+
+export interface PoRSnapshot {
+  chainId: string;
+  blockHeight: number;
+  blockTime: number;
+  threshold: number;
+  signerCount: number;
+  reserves: PoRReserve[];
+}
+
+export type PoRGuardReason =
+  | "ok"
+  | "reserve_not_configured"
+  | "manual_pause_active"
+  | "undercollateralized_circuit_breaker"
+  | "no_reserve_attestation"
+  | "attestation_expired"
+  | "backing_below_minimum_bps"
+  | "mint_breaches_backing_ratio"
+  | "exceeds_mint_cap";
+
+export interface PoRHealthStatus {
+  reserveId: string;
+  healthy: boolean;
+  reason: PoRGuardReason;
+  backingRatioBps: bigint;
+  minBackingBps: bigint;
+  ageSec: number;
+}
+
+// ---------------- Adena Wallet ----------------
+
+export interface AdenaMsgCall {
+  type: "/vm.m_call";
+  value: {
+    caller: string;
+    send: string;
+    pkg_path: string;
+    func: string;
+    args: string[];
+  };
+}
+
+export type AdenaMessage = AdenaMsgCall;
+
+export interface TxManifest {
+  label: string;
+  messages: AdenaMessage[];
+  gasFee: number;
+  gasWanted: number;
+  memo?: string;
+}
+
+export interface AdenaResponse<T = unknown> {
+  code?: number;
+  status: "success" | "failure" | string;
+  type?: string;
+  message?: string;
+  data?: T;
+}
+
+export interface AdenaAccountData {
+  address: string;
+  chainId?: string;
+  coins?: string;
+  status?: string;
+}
+
+export interface AdenaProvider {
+  AddEstablish(name: string): Promise<AdenaResponse>;
+  GetAccount(): Promise<AdenaResponse<AdenaAccountData>>;
+  DoContract(params: {
+    messages: AdenaMessage[];
+    gasFee?: number;
+    gasWanted?: number;
+    memo?: string;
+  }): Promise<AdenaResponse<{ hash?: string; height?: string }>>;
+  SwitchNetwork?(chainId: string): Promise<AdenaResponse>;
+}

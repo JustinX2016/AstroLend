@@ -1,0 +1,146 @@
+import { Globe, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
+import { BrandMark } from "./BrandMark";
+import { Badge, cx, shortAddr } from "./ui";
+import { useI18n, type Locale } from "../lib/i18n";
+import { useApp } from "../lib/useProtocolData";
+
+export type PageTab = "overview" | "earn" | "markets" | "risk" | "docs";
+
+export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => void }) {
+  const { t, locale, setLocale, locales } = useI18n();
+  const { adena, net, liveOnChain, loading, refresh } = useApp();
+
+  const navItems: Array<{ id: PageTab; label: string }> = [
+    { id: "overview", label: t.nav.overview },
+    { id: "earn", label: t.nav.earn },
+    { id: "markets", label: t.nav.markets },
+    { id: "risk", label: t.nav.risk },
+    { id: "docs", label: t.nav.docs },
+  ];
+
+  const wrongNet = adena.connected && adena.chainId && adena.chainId !== net.chainId;
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-slate-200/90 bg-white/90 backdrop-blur-md">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setTab("overview")}
+            className="flex items-center gap-2.5 text-left"
+          >
+            <BrandMark size={34} />
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold tracking-tight text-slate-900">AstroLend</span>
+                <span className="hidden rounded-md bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8] sm:inline">
+                  v1
+                </span>
+              </div>
+              <div className="text-[11px] font-medium text-slate-500">Modular Gno.land Lending</div>
+            </div>
+          </button>
+
+          <nav className="ml-4 hidden items-center gap-1 lg:flex">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={cx(
+                  "rounded-xl px-3.5 py-2 text-sm font-semibold transition",
+                  tab === item.id
+                    ? "bg-[#EFF6FF] text-[#0B63F6]"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className="hidden md:flex">
+            <Badge tone={liveOnChain ? "ok" : "info"}>
+              <ShieldCheck size={12} />
+              {liveOnChain ? t.common.liveOnOnyx : t.common.previewMode}
+            </Badge>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            title={t.common.refresh}
+            className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-[#BFDBFE] hover:text-[#0B63F6]"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin text-[#0B63F6]" : ""} />
+          </button>
+
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1.5">
+            <Globe size={14} className="text-slate-400" />
+            <select
+              aria-label="Language"
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as Locale)}
+              className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
+            >
+              {locales.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {wrongNet ? (
+            <button
+              type="button"
+              onClick={() => void adena.switchNetwork(net.chainId)}
+              className="btn-danger px-3 py-2 text-xs"
+            >
+              {t.common.switchNetwork}
+            </button>
+          ) : adena.connected ? (
+            <button
+              type="button"
+              onClick={adena.disconnect}
+              className="btn-ghost px-3 py-2 text-xs"
+              title={t.common.disconnect}
+            >
+              <Wallet size={14} className="text-[#0B63F6]" />
+              <span className="num">{shortAddr(adena.address)}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void adena.connect()}
+              disabled={adena.connecting}
+              className="btn-primary px-3.5 py-2 text-xs sm:text-sm"
+            >
+              <Wallet size={15} />
+              {t.common.connectWallet}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile Nav */}
+      <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 lg:hidden">
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={cx(
+              "shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold",
+              tab === item.id ? "bg-[#EFF6FF] text-[#0B63F6]" : "text-slate-600"
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </header>
+  );
+}

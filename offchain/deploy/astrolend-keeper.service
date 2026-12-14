@@ -1,0 +1,23 @@
+[Unit]
+Description=AstroLend Keeper Service (Gno.land Onyx - astrolend_v1)
+After=network-online.target astrooracle-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/astrolend
+EnvironmentFile=/etc/astrolend/astrolend.env
+ExecStart=/opt/astrolend/astrolend-keeper
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/opt/astrolend
+ReadWritePaths=/opt/astrolend/data
+
+[Install]
+WantedBy=multi-user.target

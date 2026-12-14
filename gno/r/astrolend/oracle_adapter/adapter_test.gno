@@ -1,0 +1,87 @@
+package oracle_adapter
+
+import (
+	"chain"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"gno.land/p/astrolend/types"
+	"gno.land/r/astrooracle/oracle_v2"
+	"gno.land/r/astrolend/core_v1"
+)
+
+const (
+	unitSignerPub = "8923e454c89e2083e155b924b53fe9d433bba8fd553b04930f447729555f2388"
+	unitGnot200T0 = "200000000,1700000100,8923e454c89e2083e155b924b53fe9d433bba8fd553b04930f447729555f2388,8ab9aa6fb9209c41e6a3ebb7a95d672791def3fe502195c1733988ba2a737986580335bce0a7a904ada6239544ff1c6c093cf65f7c6296383d96aafce7e3ef0c"
+)
+
+func setCtx(caller address, ts int64) {
+	ctx := testing.GetContext()
+	ctx.ChainID = "dev"
+	ctx.Time = time.Unix(ts, 0)
+	ctx.OriginCaller = caller
+	ctx.CurrentRealm = testing.NewUserRealm(caller)
+	testing.SetContext(ctx)
+}
+
+func catchPanic(fn func()) (recovered any) {
+	defer func() {
+		if r := recover(); r != nil {
+			recovered = r
+		}
+	}()
+	return revive(fn)
+}
+
+func TestOracleAdapterSignedVerifyFixedPegAndSafeMode(cur realm, t *testing.T) {
+	t0 := int64(1700000105)
+	setCtx(oracle_v2.Admin(), t0)
+	oracle_v2.AddSigner(cross(cur), unitSignerPub, "s1")
+	oracle_v2.SetThreshold(cross(cur), 1)
+	oracle_v2.RegisterFeed(cross(cur), "GNOT/USD", 8, 300, 1500, 3000, 300, 300, 30, 60, 32)
+	oracle_v2.UpdatePricePacked(cross(cur), "GNOT/USD", unitGnot200T0)
+
+	if Address() != chain.PackageAddress("gno.land/r/astrolend/oracle_adapter") {
+		t.Fatalf("unexpected Address(): %s", Address())
+	}
+	coreAdm := core_v1.Admin()
+	setCtx(coreAdm, t0)
+	core_v1.AuthorizeModule(cross(cur), Address(), true)
+
+	setCtx(Admin(), t0)
+	ConfigureFeed(cross(cur), "GNOT/USD", 60, 3600, 0)
+	ConfigureFixedPegFeed(cross(cur), "AUSD/USD", 100_000_000, "", 0)
+	RegisterInCore(cross(cur), "astro_oracle_v2")
+
+	expJSON := ExportOracleAdapterJSON()
+	if !strings.Contains(expJSON, `"GNOT/USD"`) || !strings.Contains(expJSON, `"fixed_usd8":100000000`) {
+		t.Fatalf("unexpected ExportOracleAdapterJSON: %s", expJSON)
+	}
+
+	ora := OracleHandle()
+	if ora.IsSafeMode("GNOT/USD") || ora.IsSafeMode("AUSD/USD") {
+		t.Fatal("unexpected SafeMode on fresh feeds")
+	}
+
+	cUSD8, lUSD8, ok := ora.GetPriceUSD8(cross(cur), "GNOT/USD", "AUSD/USD", unitGnot200T0)
+	if !ok || cUSD8 != 200_000_000 || lUSD8 != 100_000_000 {
+		t.Fatalf("GetPriceUSD8 = (%d, %d, %v)", cUSD8, lUSD8, ok)
+	}
+
+	// SafeMode triggers after 3600s staleness
+	setCtx(Admin(), t0+4000)
+	if !ora.IsSafeMode("GNOT/USD") {
+		t.Fatal("expected SafeMode after 4000s staleness")
+	}
+
+	// Empty / unconfigured bridge reserve panics ErrBridgeUnhealthy
+	r := catchPanic(func() {
+		ora.AssertBridgeHealthy("MISSING_BRIDGE")
+	})
+	err, eOk := r.(error)
+	if !eOk || !errors.Is(err, types.ErrBridgeUnhealthy) {
+		t.Fatalf("expected ErrBridgeUnhealthy, got %v", r)
+	}
+}

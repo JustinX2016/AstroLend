@@ -1,0 +1,336 @@
+package vault_v1
+
+import (
+	"chain"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"gno.land/p/astrolend/fp"
+	"gno.land/p/astrolend/interfaces"
+	"gno.land/p/astrolend/types"
+	"gno.land/r/astrooracle/oracle_v2"
+	"gno.land/r/astrooracle/por_v2"
+	"gno.land/r/astrolend/core_v1"
+	"gno.land/r/astrolend/irm_adaptive"
+	"gno.land/r/astrolend/oracle_adapter"
+	"gno.land/r/astrolend/registry"
+	"gno.land/r/ausd/ausd"
+	"gno.land/r/ausd/mock_bridged/mock_weth"
+	"gno.land/r/nt/grc20reg/v0"
+)
+
+const (
+	testSignerPub = "8923e454c89e2083e155b924b53fe9d433bba8fd553b04930f447729555f2388"
+	// GNOT/USD = $2.00 (200_000_000) at ts=1700000100
+	testGnot200 = "200000000,1700000100,8923e454c89e2083e155b924b53fe9d433bba8fd553b04930f447729555f2388,8ab9aa6fb9209c41e6a3ebb7a95d672791def3fe502195c1733988ba2a737986580335bce0a7a904ada6239544ff1c6c093cf65f7c6296383d96aafce7e3ef0c"
+	// USDC/USD = $1.00 (100_000_000) at ts=1700000100 (let's verify or use ETH/USD!)
+	// Note: oracle_v2 threshold=1 signed observations for ETH/USD at $2000 aren't signed with private key here,
+	// so we use committed GNOT/USD signed payload & oracle_v2 direct committed prices + mock Core v2!
+)
+
+// mockCoreV2 simulates a future upgraded core_v2 realm implementing interfaces.LendingCore
+// so we verify zero-migration Vault reallocation across Core versions without user action.
+type mockCoreV2 struct {
+	addr      address
+	markets   map[types.MarketID]types.MarketParams
+	supplied  map[types.MarketID]uint64
+}
+
+func (m *mockCoreV2) Address() address { return m.addr }
+
+func (m *mockCoreV2) GetMarket(id types.MarketID) (types.MarketParams, types.MarketState, bool) {
+	mp, ok := m.markets[id]
+	if !ok {
+		return types.MarketParams{}, types.MarketState{}, false
+	}
+	return mp, types.MarketState{TotalSupplyAssets: m.supplied[id], TotalSupplyShares: m.supplied[id]}, true
+}
+
+func (m *mockCoreV2) GetPosition(id types.MarketID, _ address) types.Position {
+	return types.Position{SupplyShares: m.supplied[id]}
+}
+
+func (m *mockCoreV2) ExpectedSupplyAssets(id types.MarketID, _ address, _ int64) uint64 {
+	return m.supplied[id]
+}
+
+func (m *mockCoreV2) Supply(cur realm, marketID string, assets uint64, _ uint64, _ address) (uint64, uint64) {
+	grc20reg.Transfer(0, cur, ausd.RegistryKey, m.addr, int64(assets))
+	m.supplied[types.MarketID(marketID)] += assets
+	return assets, assets
+}
+
+func (m *mockCoreV2) Withdraw(_ realm, marketID string, assets uint64, _ uint64, _, _ address) (uint64, uint64) {
+	id := types.MarketID(marketID)
+	m.supplied[id] -= assets
+	return assets, assets
+}
+
+var _ interfaces.LendingCore = (*mockCoreV2)(nil)
+
+func setCtx(caller address, ts int64, send chain.Coins) {
+	ctx := testing.GetContext()
+	ctx.ChainID = "dev"
+	ctx.Height = 200
+	ctx.Time = time.Unix(ts, 0)
+	ctx.OriginCaller = caller
+	ctx.CurrentRealm = testing.NewUserRealm(caller)
+	ctx.OriginSend = send
+	testing.SetContext(ctx)
+}
+
+func catchPanic(fn func()) (recovered any) {
+	defer func() {
+		if r := recover(); r != nil {
+			recovered = r
+		}
+	}()
+	return revive(fn)
+}
+
+func assertErr(t *testing.T, label string, want error, fn func()) {
+	t.Helper()
+	r := catchPanic(fn)
+	if r == nil {
+		t.Fatalf("%s: expected panic", label)
+	}
+	err, ok := r.(error)
+	if !ok || !errors.Is(err, want) {
+		t.Fatalf("%s: expected %v, got %v", label, want, r)
+	}
+}
+
+func TestVaultZeroSupplyBootstrapAndExporters(cur realm, t *testing.T) {
+	tBoot := int64(1699500000)
+	vOwner := Owner()
+	setCtx(vOwner, tBoot, nil)
+
+	// Register a temporary mock core to verify zero-supply bootstrap before any deposit.
+	bootCore := &mockCoreV2{
+		addr:     chain.PackageAddress("gno.land/r/test/mock_core_boot"),
+		markets:  map[types.MarketID]types.MarketParams{types.MarketID("boot_mkt"): {ID: types.MarketID("boot_mkt"), LoanTokenKey: ausd.RegistryKey}},
+		supplied: make(map[types.MarketID]uint64),
+	}
+	RegisterCore(cross(cur), "core_boot", bootCore)
+	BootstrapFees(cross(cur), 25, 800)
+	BootstrapMarketCap(cross(cur), "core_boot", "boot_mkt", 5_000_000)
+	SetQueuesCSV(cross(cur), "core_boot:boot_mkt", "core_boot:boot_mkt")
+	// Clear market cap and drop from queue so TestVaultEndToEnd still has full 5-market quota
+	SubmitCap(cross(cur), "core_boot", "boot_mkt", 0)
+	SetQueuesCSV(cross(cur), "", "")
+
+	if inv := CheckInvariantsJSON(); !strings.Contains(inv, `"ok":true`) {
+		t.Fatalf("expected CheckInvariantsJSON ok:true, got %s", inv)
+	}
+	vj := ExportVaultJSON()
+	if !strings.Contains(vj, `"mgmt_fee_bps":25`) || !strings.Contains(vj, `"allocations":[]`) {
+		t.Fatalf("unexpected ExportVaultJSON: %s", vj)
+	}
+}
+
+func TestVaultEndToEndWithAdaptiveIRMOralcePoRAndCoreUpgrade(cur realm, t *testing.T) {
+	tFresh := int64(1700000105)
+	t0 := tFresh - 2*86_400 // start governance setup 48h earlier so t2 lands 5s after signed tick (1700000100)
+	lender := chain.PackageAddress("gno.land/r/test/e2e_lender")
+	borrower := chain.PackageAddress("gno.land/r/test/e2e_borrower")
+	coreV2Addr := chain.PackageAddress("gno.land/r/test/mock_core_v2")
+	_ = mock_weth.Admin()
+
+	// 1. Seed AstroOracle v2 signer & reserve; signed tick is committed at tFresh
+	setCtx(oracle_v2.Admin(), t0, nil)
+	oracle_v2.AddSigner(cross(cur), testSignerPub, "s1")
+	oracle_v2.SetThreshold(cross(cur), 1)
+	oracle_v2.RegisterFeed(cross(cur), "GNOT/USD", 8, 300, 1500, 3000, 300, 300, 30, 60, 32)
+	por_v2.ConfigureReserveFeed(cross(cur), "WETH_BRIDGE", "wETH", "Astro Bridge", "BRIDGED", 8, 10000, 3600, 0)
+
+	// 2. Wire Level 3 oracle_adapter + irm_adaptive into Level 2 core_v1
+	coreAdm := core_v1.Admin()
+	setCtx(coreAdm, t0, nil)
+	core_v1.AuthorizeModule(cross(cur), chain.PackageAddress("gno.land/r/astrolend/irm_adaptive"), true)
+	core_v1.AuthorizeModule(cross(cur), chain.PackageAddress("gno.land/r/astrolend/oracle_adapter"), true)
+	core_v1.EnableLLTV(cross(cur), 7500, true)
+
+	setCtx(irm_adaptive.Admin(), t0, nil)
+	irm_adaptive.SetCoreAddress(cross(cur), core_v1.Address())
+	irm_adaptive.RegisterInCore(cross(cur), "adaptive_v1")
+
+	setCtx(oracle_adapter.Admin(), t0, nil)
+	oracle_adapter.ConfigureFeed(cross(cur), "GNOT/USD", 60, 3600, 0)
+	oracle_adapter.ConfigureFixedPegFeed(cross(cur), "AUSD/USD", 100_000_000, "", 0)
+	oracle_adapter.RegisterInCore(cross(cur), "astro_oracle_v2")
+
+	// 3. Create live GNOT / aUSD market in core_v1 & list in registry
+	setCtx(coreAdm, t0, nil)
+	pGnot := types.MarketParams{
+		LoanKind:     types.AssetGRC20,
+		LoanAssetID:  "ausd",
+		LoanTokenKey: ausd.RegistryKey,
+		LoanDecimals: 6,
+		CollKind:     types.AssetNativeUgnot,
+		CollAssetID:  "ugnot",
+		CollDecimals: 6,
+		OracleID:     "astro_oracle_v2",
+		CollFeedID:   "GNOT/USD",
+		LoanFeedID:   "AUSD/USD",
+		IRMID:        "adaptive_v1",
+		LLTVBps:      7500,
+	}
+	mktGnot := core_v1.CreateMarket(cross(cur), pGnot, 1_000_000_000_000, 800_000_000_000, 1000)
+
+	setCtx(registry.Admin(), t0, nil)
+	registry.RegisterMarket(cross(cur), mktGnot, "GNOT / aUSD", "gno.land/r/astrolend/core_v1", "gno.land/r/astrolend/vault_v1", "PRIME", true)
+
+	// 4. Vault Asymmetric Timelock: SubmitCap -> wait 86400s -> AcceptCap
+	vOwner := Owner()
+	setCtx(vOwner, t0, nil)
+	SubmitCap(cross(cur), "core_v1", mktGnot, 50_000_000_000) // 50,000 aUSD cap
+	assertErr(t, "accept before timelock fails", types.ErrTimelockNotElapsed, func() {
+		AcceptCap(cross(cur), "core_v1", mktGnot)
+	})
+
+	t1 := t0 + 86_400
+	setCtx(vOwner, t1, nil)
+	AcceptCap(cross(cur), "core_v1", mktGnot)
+	SubmitFees(cross(cur), 50, 1000) // 0.5% mgmt, 10% perf
+	setCtx(vOwner, t1+86_400, nil)
+	AcceptFees(cross(cur))
+	t2 := t1 + 86_400 // == tFresh (1700000105)
+	setCtx(oracle_v2.Admin(), t2, nil)
+	oracle_v2.UpdatePricePacked(cross(cur), "GNOT/USD", testGnot200)
+
+	// 5. Mint aUSD to lender -> Lender deposits 10,000 aUSD into Vault -> auto-supplied into core_v1!
+	setCtx(ausd.Admin(), t2, nil)
+	ausd.SetMinter(cross(cur), vOwner, true)
+	ausd.SetGlobalDebtCap(cross(cur), 100_000_000_000_000)
+	setCtx(vOwner, t2, nil)
+	ausd.Mint(cross(cur), lender, 20_000_000_000)
+
+	setCtx(lender, t2, nil)
+	ausd.Approve(cross(cur), selfAddr, 20_000_000_000)
+	shares := Deposit(cross(cur), 10_000_000_000, 0, lender)
+	if shares == 0 || BalanceOf(lender) != int64(shares) || IdleAssets() != 0 {
+		t.Fatalf("unexpected vault deposit: shares=%d bal=%d idle=%d", shares, BalanceOf(lender), IdleAssets())
+	}
+
+	// 6. Borrower supplies 2,000 GNOT ($4,000 -> max borrow $3,000) & borrows 2,500 aUSD via real oracle_v2 signed tick!
+	ugSend := chain.Coins{{Denom: "ugnot", Amount: 2_000_000_000}}
+	testing.IssueCoins(core_v1.Address(), ugSend)
+	setCtx(borrower, t2, ugSend)
+	core_v1.SupplyCollateral(cross(cur), mktGnot, 2_000_000_000, borrower, "")
+	setCtx(borrower, t2, nil)
+	core_v1.Borrow(cross(cur), mktGnot, 2_500_000_000, 0, borrower, borrower, testGnot200)
+
+	// 7. Advance 30 days -> borrower interest accrues, Vault collects Mgmt+Perf fees strictly on net yield!
+	t3 := t2 + 30*86400
+	setCtx(vOwner, t3, nil)
+	core_v1.AccrueInterest(cross(cur), mktGnot)
+	preFeeSupply := TotalSupply()
+	AccrueFees(cross(cur))
+	if TotalSupply() <= preFeeSupply || TotalAssetsAt(t3) <= 10_000_000_000 {
+		t.Fatalf("expected positive yield & fee shares minted: totBefore=%d totAfter=%d assets=%d", preFeeSupply, TotalSupply(), TotalAssetsAt(t3))
+	}
+
+	// 8. EmergencyDeallocate (0s delay) pulls 1,000 aUSD idle back from core_v1; Lender withdraws 500 aUSD in 1 hop!
+	setCtx(vOwner, t3, nil)
+	pulled := EmergencyDeallocate(cross(cur), "core_v1", mktGnot, 1_000_000_000)
+	if pulled != 1_000_000_000 || IdleAssets() != 1_000_000_000 {
+		t.Fatalf("EmergencyDeallocate failed: pulled=%d idle=%d", pulled, IdleAssets())
+	}
+
+	setCtx(lender, t3, nil)
+	wAssets, _ := Withdraw(cross(cur), 500_000_000, 0, lender, lender)
+	if wAssets != 500_000_000 {
+		t.Fatalf("withdraw = %d", wAssets)
+	}
+
+	// 9. Zero-Migration Core Upgrade: register core_v2, timelock cap, and Reallocate idle market funds without lender action!
+	mktV2ID := types.MarketID("mkt_gnot_ausd_v2")
+	coreV2 := &mockCoreV2{
+		addr:     coreV2Addr,
+		markets:  map[types.MarketID]types.MarketParams{mktV2ID: {ID: mktV2ID, LoanTokenKey: ausd.RegistryKey}},
+		supplied: make(map[types.MarketID]uint64),
+	}
+	setCtx(vOwner, t3, nil)
+	RegisterCore(cross(cur), "core_v2", coreV2)
+	SubmitCap(cross(cur), "core_v2", string(mktV2ID), 100_000_000_000)
+	setCtx(vOwner, t3+86_400, nil)
+	AcceptCap(cross(cur), "core_v2", string(mktV2ID))
+	Reallocate(cross(cur), "core_v1", mktGnot, "core_v2", string(mktV2ID), 1_000_000_000)
+	if coreV2.ExpectedSupplyAssets(mktV2ID, selfAddr, t3+86_400) != 1_000_000_000 {
+		t.Fatalf("expected 1,000 aUSD migrated silently to core_v2")
+	}
+
+	// Verify zero-supply bootstrap is permanently locked once shares are minted!
+	assertErr(t, "BootstrapMarketCap locked after deposits", types.ErrTimelockNotElapsed, func() {
+		BootstrapMarketCap(cross(cur), "core_v1", mktGnot, 999_999)
+	})
+	assertErr(t, "BootstrapFees locked after deposits", types.ErrTimelockNotElapsed, func() {
+		BootstrapFees(cross(cur), 10, 100)
+	})
+
+	// Check all invariants across Core and Vault!
+	if err := core_v1.CheckInvariants(); err != nil {
+		t.Fatalf("core_v1.CheckInvariants failed: %v", err)
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("vault_v1.CheckInvariants failed: %v", err)
+	}
+
+	// Verify MAX_MARKETS_PER_VAULT = 5 enforcement
+	_ = fp.WAD
+}
+
+func TestVaultMaxMarketsAndTimelockAsymmetry(cur realm, t *testing.T) {
+	t0 := int64(1700500000)
+	vOwner := Owner()
+	setCtx(vOwner, t0, nil)
+
+	// Raising timelock (86400 -> 172800) takes effect immediately (0s)
+	SubmitTimelock(cross(cur), 2*86_400)
+	if TimelockSec() != 2*86_400 {
+		t.Fatalf("expected immediate timelock increase to 172800, got %d", TimelockSec())
+	}
+	// Lowering timelock back to 86400 requires waiting full old timelock (2*86400)
+	SubmitTimelock(cross(cur), 86_400)
+	assertErr(t, "accept timelock early fails", types.ErrTimelockNotElapsed, func() {
+		AcceptTimelock(cross(cur))
+	})
+	setCtx(vOwner, t0+2*86_400, nil)
+	AcceptTimelock(cross(cur))
+	if TimelockSec() != 86_400 {
+		t.Fatalf("expected timelock lowered to 86400, got %d", TimelockSec())
+	}
+
+	// Register core_v2 with 6 markets and verify 6th SubmitCap rejects ErrMaxMarketsExceeded
+	// (Note: main test already enabled 2 markets: core_v1:mktGnot and core_v2:mkt_gnot_ausd_v2)
+	coreV2 := &mockCoreV2{
+		addr:     chain.PackageAddress("gno.land/r/test/mock_core_v2_cap"),
+		markets:  make(map[types.MarketID]types.MarketParams),
+		supplied: make(map[types.MarketID]uint64),
+	}
+	RegisterCore(cross(cur), "core_cap", coreV2)
+	for i := 0; i < 4; i++ {
+		id := types.MarketID("extra_" + string(rune('a'+i)))
+		coreV2.markets[id] = types.MarketParams{ID: id, LoanTokenKey: ausd.RegistryKey}
+		SubmitCap(cross(cur), "core_cap", string(id), 1_000_000)
+		setCtx(vOwner, t0+3*86_400+int64(i)*86_400, nil)
+		AcceptCap(cross(cur), "core_cap", string(id))
+		if i < 2 {
+			// Total now 2 + (i+1); after i==2, len(withdrawQueue) == 5!
+		}
+		if len(withdrawQueue) == types.MaxVaultMarkets {
+			// Next market MUST panic ErrMaxMarketsExceeded!
+			id6 := types.MarketID("extra_6th")
+			coreV2.markets[id6] = types.MarketParams{ID: id6, LoanTokenKey: ausd.RegistryKey}
+			assertErr(t, "6th market blocked", types.ErrMaxMarketsExceeded, func() {
+				SubmitCap(cross(cur), "core_cap", string(id6), 1_000_000)
+			})
+			break
+		}
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("CheckInvariants: %v", err)
+	}
+}

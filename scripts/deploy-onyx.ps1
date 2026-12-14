@@ -1,0 +1,745 @@
+<#
+.SYNOPSIS
+    Stages, validates, deploys (Levels 1-4 DAG), and bootstraps the AstroLend protocol on Gno.land Onyx Testnet (onyx-1).
+.DESCRIPTION
+    1. Runs pre-flight `gno test -v -p 1` across AstroLend packages & realms (unless -SkipTests).
+    2. Stages non-test sources into build/onyx/gno with namespace rewrites (UTF-8 no BOM):
+       - AstroLend packages & realms -> gno.land/<p|r>/<Namespace>/<Prefix>/<pkg>
+       - Live AstroOracle v2 + por_v2 mirrors -> gno.land/<p|r>/<OracleNamespace>/astrooracle/<pkg>
+       - Live AstroUSD v3 mirrors -> gno.land/<p|r>/<AusdNamespace>/<AusdPrefix>/<pkg>
+       - Standard library mirrors (p/nt/*, r/nt/grc20reg/v0, p/onbloc, p/moul)
+    3. Asserts zero unrewritten gno.land/(p|r)/(astrolend|ausd|astrooracle)/ paths remain in staged AstroLend sources.
+    4. Runs `gno list ./...` inside build/onyx/gno to verify the staged DAG.
+    5. Unless -StageOnly:
+       - Verifies live AstroOracle + AstroUSD dependencies on-chain.
+       - Deploys Levels 1-4 idempotently with `gnokey maketx addpkg`.
+       - Writes `.env.onyx` and `web/public/deployment-onyx.json`.
+       - With -Bootstrap: authorizes IRM & Oracle modules, enables LLTVs (8200, 7500),
+         configures feeds (+ AUSD/USD fixed $1.00 + USDC $0.985 guard), creates launch
+         markets (wETH/aUSD, GNOT/aUSD, aUSD/GNOT), registers them, sets zero-supply Prime
+         Vault caps & fees, and verifies CheckInvariants().
+#>
+[CmdletBinding()]
+param(
+    [string]$Namespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$Prefix = "astrolend_v1",
+    [string]$OracleNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$AusdNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$AusdPrefix = "ausd_v3",
+
+    [string]$KeyName,
+    [string]$Password,
+    [string]$PasswordFile,
+    [switch]$InsecurePasswordStdin,
+    [string]$HomeDir,
+
+    [string]$ChainID = "onyx-1",
+    [string]$Remote = "https://rpc.onyx.testnets.gno.land:443",
+    [string]$GnoWebUrl = "https://onyx.testnets.gno.land",
+    [string]$GasFee = "1000000ugnot",
+    [string]$GasWanted = "150000000",
+    [string]$CallGasFee = "300000ugnot",
+    [string]$CallGasWanted = "50000000",
+    [string]$MaxDeposit = "200000000ugnot",
+    [string]$GnokeyBin = "gnokey",
+    [string]$GnoBin = "gno",
+    [int]$EnableWaitSec = 180,
+
+    [switch]$SkipTests,
+    [switch]$StageOnly,
+    [switch]$SimulateOnly,
+    [switch]$AllowInert,
+    [switch]$Bootstrap
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$GnoRoot = Join-Path $RepoRoot "gno"
+$StageRoot = Join-Path $RepoRoot "build\onyx\gno"
+$Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+if ($Namespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -Namespace '$Namespace'" }
+if ($Prefix -notmatch '^[a-z][a-z0-9_]{0,31}$') { throw "Invalid -Prefix '$Prefix'" }
+if ($OracleNamespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -OracleNamespace '$OracleNamespace'" }
+if ($AusdNamespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -AusdNamespace '$AusdNamespace'" }
+if ($AusdPrefix -notmatch '^[a-z][a-z0-9_]{0,31}$') { throw "Invalid -AusdPrefix '$AusdPrefix'" }
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Content
+    )
+    $parent = Split-Path -Parent $Path
+    if ($parent -and -not (Test-Path $parent)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    [System.IO.File]::WriteAllText($Path, $Content, $Utf8NoBom)
+}
+
+function Copy-StageDir {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceDir,
+        [Parameter(Mandatory = $true)][string]$DestDir,
+        [scriptblock]$Transform
+    )
+    if (-not (Test-Path $SourceDir)) {
+        throw "Source directory not found: $SourceDir"
+    }
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    Get-ChildItem -Path $SourceDir -File | Where-Object {
+        $_.Name -eq "gnomod.toml" -or ($_.Extension -eq ".gno" -and $_.Name -notlike "*_test.gno" -and $_.Name -notlike "*_filetest.gno")
+    } | ForEach-Object {
+        $text = [System.IO.File]::ReadAllText($_.FullName)
+        if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) {
+            $text = $text.Substring(1)
+        }
+        if ($null -ne $Transform) {
+            $text = & $Transform $text
+        }
+        Write-Utf8NoBom -Path (Join-Path $DestDir $_.Name) -Content $text
+    }
+}
+
+$RewriteAstroOracle = {
+    param([string]$Text)
+    $t = $Text.Replace("gno.land/p/astrooracle/", "gno.land/p/$OracleNamespace/astrooracle/")
+    $t = $t.Replace("gno.land/r/astrooracle/", "gno.land/r/$OracleNamespace/astrooracle/")
+    return $t
+}
+
+$RewriteAUSD = {
+    param([string]$Text)
+    $t = $Text.Replace("gno.land/p/ausd/", "gno.land/p/$AusdNamespace/$AusdPrefix/")
+    $t = $t.Replace("gno.land/r/ausd/", "gno.land/r/$AusdNamespace/$AusdPrefix/")
+    $t = $t.Replace("gno.land/p/astrooracle/", "gno.land/p/$OracleNamespace/astrooracle/")
+    $t = $t.Replace("gno.land/r/astrooracle/", "gno.land/r/$OracleNamespace/astrooracle/")
+    return $t
+}
+
+$RewriteAstroLend = {
+    param([string]$Text)
+    $t = $Text.Replace("gno.land/p/astrolend/", "gno.land/p/$Namespace/$Prefix/")
+    $t = $t.Replace("gno.land/r/astrolend/", "gno.land/r/$Namespace/$Prefix/")
+    $t = $t.Replace("gno.land/p/ausd/", "gno.land/p/$AusdNamespace/$AusdPrefix/")
+    $t = $t.Replace("gno.land/r/ausd/", "gno.land/r/$AusdNamespace/$AusdPrefix/")
+    $t = $t.Replace("gno.land/p/astrooracle/", "gno.land/p/$OracleNamespace/astrooracle/")
+    $t = $t.Replace("gno.land/r/astrooracle/", "gno.land/r/$OracleNamespace/astrooracle/")
+    return $t
+}
+
+$AstroLendDag = @(
+    # Level 1: Pure packages
+    @{ Level = 1; Kind = "p"; Rel = "fp" },
+    @{ Level = 1; Kind = "p"; Rel = "types" },
+    @{ Level = 1; Kind = "p"; Rel = "interfaces" },
+    @{ Level = 1; Kind = "p"; Rel = "math" },
+    # Level 2: Immutable Core
+    @{ Level = 2; Kind = "r"; Rel = "core_v1" },
+    # Level 3: Pluggable Adapters & Registry
+    @{ Level = 3; Kind = "r"; Rel = "irm_adaptive" },
+    @{ Level = 3; Kind = "r"; Rel = "oracle_adapter" },
+    @{ Level = 3; Kind = "r"; Rel = "registry" },
+    # Level 4: Curated Vault
+    @{ Level = 4; Kind = "r"; Rel = "vault_v1" }
+)
+
+$missingPkgs = @()
+foreach ($item in $AstroLendDag) {
+    $srcPath = Join-Path $GnoRoot ("$($item.Kind)\astrolend\" + $item.Rel.Replace("/", "\"))
+    if (-not (Test-Path (Join-Path $srcPath "gnomod.toml"))) {
+        $missingPkgs += "gno.land/$($item.Kind)/astrolend/$($item.Rel) (missing $srcPath\gnomod.toml)"
+    }
+}
+if ($missingPkgs.Count -gt 0) {
+    throw ("Required AstroLend DAG packages are not present:`n" + ($missingPkgs -join "`n"))
+}
+
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @()
+    )
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $FilePath @Arguments 2>&1 | ForEach-Object { Write-Host ($_.ToString()) }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+    if ($code -ne 0) {
+        throw ("{0} {1} failed with exit code {2}" -f $FilePath, ($Arguments -join " "), $code)
+    }
+}
+
+if (-not $SkipTests) {
+    Write-Host "=== [1/5] Pre-flight gno test ===" -ForegroundColor Cyan
+    Push-Location $GnoRoot
+    try {
+        Invoke-Native -FilePath $GnoBin -Arguments @(
+            "test", "-v", "-p", "1",
+            "./p/astrolend/fp", "./p/astrolend/math",
+            "./r/astrolend/core_v1", "./r/astrolend/irm_adaptive",
+            "./r/astrolend/oracle_adapter", "./r/astrolend/registry",
+            "./r/astrolend/vault_v1"
+        )
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Host "=== [1/5] Skipping pre-flight gno test (-SkipTests) ===" -ForegroundColor Yellow
+}
+
+Write-Host "=== [2/5] Staging Onyx workspace in $StageRoot ===" -ForegroundColor Cyan
+if (Test-Path $StageRoot) {
+    Remove-Item -Recurse -Force $StageRoot
+}
+New-Item -ItemType Directory -Force -Path $StageRoot | Out-Null
+Write-Utf8NoBom -Path (Join-Path $StageRoot "gnowork.toml") -Content "# Staged Onyx deployment workspace for AstroLend`n"
+
+# 2a. Stdlib mirrors
+foreach ($mirrorRoot in @("p\nt", "r\nt", "p\onbloc", "p\moul")) {
+    $srcRoot = Join-Path $GnoRoot $mirrorRoot
+    if (Test-Path $srcRoot) {
+        Get-ChildItem -Path $srcRoot -Recurse -Filter "gnomod.toml" | ForEach-Object {
+            $pkgDir = $_.Directory.FullName
+            $relDir = $pkgDir.Substring($GnoRoot.Length + 1)
+            Copy-StageDir -SourceDir $pkgDir -DestDir (Join-Path $StageRoot $relDir)
+        }
+    }
+}
+
+# 2b. Live AstroOracle v2 + por_v2 mirrors
+foreach ($oracleRel in @(
+    "p\astrooracle\types_v2",
+    "p\astrooracle\verifier_v2",
+    "p\astrooracle\ringbuf_v2",
+    "p\astrooracle\gnoswap_twap",
+    "r\astrooracle\oracle_v2",
+    "r\astrooracle\por_v2"
+)) {
+    $src = Join-Path $GnoRoot $oracleRel
+    if (Test-Path $src) {
+        $kind = $oracleRel.Substring(0, 1)
+        $leaf = Split-Path -Leaf $oracleRel
+        Copy-StageDir -SourceDir $src -DestDir (Join-Path $StageRoot "$kind\$OracleNamespace\astrooracle\$leaf") -Transform $RewriteAstroOracle
+    }
+}
+
+# 2c. Live AstroUSD v3 mirrors (deps for oracle_adapter/vault_v1/tests)
+foreach ($ausdRel in @(
+    "p\ausd\fp",
+    "p\ausd\types",
+    "r\ausd\ausd",
+    "r\ausd\mock_bridged\mock_weth",
+    "r\ausd\mock_bridged\mock_ibcusdc"
+)) {
+    $src = Join-Path $GnoRoot $ausdRel
+    if (Test-Path $src) {
+        $kind = $ausdRel.Substring(0, 1)
+        $sub = $ausdRel.Substring(7) # strip "p\ausd\" or "r\ausd\"
+        Copy-StageDir -SourceDir $src -DestDir (Join-Path $StageRoot "$kind\$AusdNamespace\$AusdPrefix\$sub") -Transform $RewriteAUSD
+    }
+}
+
+# 2d. Stage AstroLend Levels 1-4
+foreach ($item in $AstroLendDag) {
+    $relWin = $item.Rel.Replace("/", "\")
+    $src = Join-Path $GnoRoot "$($item.Kind)\astrolend\$relWin"
+    $dst = Join-Path $StageRoot "$($item.Kind)\$Namespace\$Prefix\$relWin"
+    Copy-StageDir -SourceDir $src -DestDir $dst -Transform $RewriteAstroLend
+}
+
+Write-Host "=== [3/5] Scanning staged AstroLend files for unrewritten import paths ===" -ForegroundColor Cyan
+$leakHits = @()
+foreach ($scanDir in @(
+    (Join-Path $StageRoot "p\$Namespace\$Prefix"),
+    (Join-Path $StageRoot "r\$Namespace\$Prefix")
+)) {
+    if (Test-Path $scanDir) {
+        Get-ChildItem -Path $scanDir -Recurse -File | ForEach-Object {
+            $content = [System.IO.File]::ReadAllText($_.FullName, $Utf8NoBom)
+            if ($content -match 'gno\.land/(p|r)/(astrolend|ausd|astrooracle)/') {
+                $leakHits += "$($_.FullName): matched $($Matches[0])"
+            }
+        }
+    }
+}
+if ($leakHits.Count -gt 0) {
+    throw ("Unrewritten import paths detected in staged AstroLend sources:`n" + ($leakHits -join "`n"))
+}
+
+Write-Host "=== [4/5] Verifying staged import graph with gno list ./... ===" -ForegroundColor Cyan
+Push-Location $StageRoot
+try {
+    Invoke-Native -FilePath $GnoBin -Arguments @("list", "./...")
+} finally {
+    Pop-Location
+}
+
+if ($StageOnly) {
+    Write-Host "StageOnly complete. Staged workspace verified at: $StageRoot" -ForegroundColor Green
+    exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($KeyName)) {
+    throw "-KeyName is required when not running with -StageOnly."
+}
+if ($KeyName.StartsWith("-")) {
+    throw "-KeyName cannot start with '-'"
+}
+if ($PasswordFile) {
+    if (-not (Test-Path $PasswordFile)) { throw "PasswordFile not found: $PasswordFile" }
+    $Password = ([System.IO.File]::ReadAllText($PasswordFile)).Trim()
+    $InsecurePasswordStdin = $true
+}
+
+function Invoke-GnoKeyTx {
+    param([string[]]$TxArgs)
+    $subCount = if ($TxArgs.Count -ge 2 -and $TxArgs[0] -eq "maketx") { 2 } else { 0 }
+    $extraFlags = @()
+    if ($HomeDir) { $extraFlags += "-home=$HomeDir" }
+    if ($InsecurePasswordStdin) { $extraFlags += "-insecure-password-stdin" }
+    if ($subCount -gt 0) {
+        $tail = if ($TxArgs.Count -gt $subCount) { $TxArgs[$subCount..($TxArgs.Count - 1)] } else { @() }
+        $fullArgs = $TxArgs[0..($subCount - 1)] + $extraFlags + $tail
+    } else {
+        $fullArgs = $extraFlags + $TxArgs
+    }
+
+    $maxAttempts = 6
+    $transientRegex = 'unexpected node|GetBlockNode|invalid sequence|timeout|deadline exceeded|unable to send request|dial tcp|EOF|502|503|504|connection reset|i/o timeout'
+
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            if ($InsecurePasswordStdin) {
+                $gnokeyExe = (Get-Command $GnokeyBin -CommandType Application | Select-Object -First 1).Source
+                if (-not $gnokeyExe) { $gnokeyExe = $GnokeyBin }
+                $psi = [System.Diagnostics.ProcessStartInfo]::new($gnokeyExe)
+                $escapedArgs = foreach ($a in $fullArgs) {
+                    '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+                }
+                $psi.Arguments = $escapedArgs -join " "
+                $psi.UseShellExecute = $false
+                $psi.RedirectStandardInput = $true
+                $psi.RedirectStandardOutput = $true
+                $psi.RedirectStandardError = $true
+                $psi.StandardOutputEncoding = $Utf8NoBom
+                $psi.StandardErrorEncoding = $Utf8NoBom
+                $proc = [System.Diagnostics.Process]::Start($psi)
+                $bytes = $Utf8NoBom.GetBytes($Password + "`n")
+                $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+                $proc.StandardInput.BaseStream.Flush()
+                $proc.StandardInput.Close()
+                $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+                $stderrTask = $proc.StandardError.ReadToEndAsync()
+                $proc.WaitForExit()
+                $combined = ($stdoutTask.Result + "`n" + $stderrTask.Result).Trim()
+                $out = if ($combined) { $combined -split "`r?`n" } else { @() }
+                $exitCode = $proc.ExitCode
+            } else {
+                $out = & $GnokeyBin @fullArgs 2>&1
+                $exitCode = $LASTEXITCODE
+            }
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+
+        $joined = ($out | Out-String)
+        $out | ForEach-Object { Write-Host $_ }
+        if ($exitCode -eq 0) {
+            if (-not $SimulateOnly) { Start-Sleep -Seconds 3 }
+            return $joined
+        }
+        if ($joined -match $transientRegex -and $attempt -lt $maxAttempts) {
+            Write-Host "Transient RPC error ($attempt/$maxAttempts), retrying in 5s..." -ForegroundColor Yellow
+            Start-Sleep -Seconds 5
+            continue
+        }
+        throw "gnokey transaction failed with exit code $exitCode"
+    }
+}
+
+function Test-PkgDeployed {
+    param([string]$PkgPath)
+    $qArgs = @("query", "-remote=$Remote", "-data=$PkgPath/gnomod.toml", "vm/qfile")
+    if ($HomeDir) { $qArgs = @("-home=$HomeDir") + $qArgs }
+
+    $maxAttempts = 5
+    $transientRegex = 'unexpected node|GetBlockNode|timeout|deadline exceeded|unable to send request|dial tcp|EOF|502|503|504|connection reset|i/o timeout'
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $out = & $GnokeyBin @qArgs 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+        if ($exitCode -eq 0) { return $true }
+        $joined = ($out | Out-String)
+        if ($joined -match $transientRegex -and $attempt -lt $maxAttempts) {
+            Start-Sleep -Seconds 3
+            continue
+        }
+        return $false
+    }
+    return $false
+}
+
+function Query-RealmEval {
+    param([string]$Expr)
+    $cliExpr = $Expr.Replace('"', '\"')
+    $qArgs = @("query", "-remote=$Remote", "-data=$cliExpr", "vm/qeval")
+    if ($HomeDir) { $qArgs = @("-home=$HomeDir") + $qArgs }
+
+    $maxAttempts = 5
+    $transientRegex = 'unexpected node|GetBlockNode|timeout|deadline exceeded|unable to send request|dial tcp|EOF|502|503|504|connection reset|i/o timeout'
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $out = & $GnokeyBin @qArgs 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+        $joined = ($out | Out-String)
+        if ($exitCode -eq 0) { return $joined }
+        if ($joined -match $transientRegex -and $attempt -lt $maxAttempts) {
+            Start-Sleep -Seconds 3
+            continue
+        }
+        throw "vm/qeval failed for ${Expr}: $joined"
+    }
+}
+
+function Extract-QuotedString {
+    param([string]$EvalOutput)
+    if ($EvalOutput -match 'data:\s*\(?"((?:[^"\\]|\\.)*)"') {
+        return [System.Text.RegularExpressions.Regex]::Unescape($Matches[1])
+    }
+    throw "Could not parse quoted string from qeval output: $EvalOutput"
+}
+
+function Derive-GnoPkgAddress {
+    param([string]$PkgPath)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $bytes = $sha.ComputeHash($Utf8NoBom.GetBytes("pkgPath:$PkgPath"))[0..19]
+    $charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    $gen = @(0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3)
+    $words = New-Object System.Collections.Generic.List[int]
+    $acc = 0; $bits = 0
+    foreach ($b in $bytes) {
+        $acc = ($acc -shl 8) -bor $b
+        $bits += 8
+        while ($bits -ge 5) {
+            $bits -= 5
+            $words.Add(($acc -shr $bits) -band 31)
+        }
+    }
+    if ($bits -gt 0) { $words.Add(($acc -shl (5 - $bits)) -band 31) }
+    $hrp = "g"
+    $chkVals = New-Object System.Collections.Generic.List[int]
+    $chkVals.Add([int][char]$hrp -shr 5); $chkVals.Add(0); $chkVals.Add([int][char]$hrp -band 31)
+    foreach ($w in $words) { $chkVals.Add($w) }
+    for ($i = 0; $i -lt 6; $i++) { $chkVals.Add(0) }
+    [uint32]$chk = 1
+    foreach ($v in $chkVals) {
+        $top = $chk -shr 25
+        $chk = (($chk -band 0x1ffffff) -shl 5) -bxor [uint32]$v
+        for ($i = 0; $i -lt 5; $i++) {
+            if (($top -shr $i) -band 1) { $chk = $chk -bxor [uint32]$gen[$i] }
+        }
+    }
+    $pm = $chk -bxor 1
+    $sb = [System.Text.StringBuilder]::new("g1")
+    foreach ($w in $words) { [void]$sb.Append($charset[$w]) }
+    for ($i = 0; $i -lt 6; $i++) { [void]$sb.Append($charset[($pm -shr (5 * (5 - $i))) -band 31]) }
+    return $sb.ToString()
+}
+
+$OraclePath   = "gno.land/r/$OracleNamespace/astrooracle/oracle_v2"
+$PorPath      = "gno.land/r/$OracleNamespace/astrooracle/por_v2"
+$AusdPath     = "gno.land/r/$AusdNamespace/$AusdPrefix/ausd"
+$MockWethPath = "gno.land/r/$AusdNamespace/$AusdPrefix/mock_bridged/mock_weth"
+$MockUsdcPath = "gno.land/r/$AusdNamespace/$AusdPrefix/mock_bridged/mock_ibcusdc"
+
+foreach ($dep in @($OraclePath, $PorPath, $AusdPath, $MockWethPath)) {
+    if (-not (Test-PkgDeployed -PkgPath $dep)) {
+        if ($AllowInert) {
+            Write-Host "[INERT] Upstream dependency $dep not active yet (-AllowInert)." -ForegroundColor DarkYellow
+        } else {
+            throw "Required upstream realm not active on ${ChainID}: $dep"
+        }
+    }
+}
+
+$simFlag = if ($SimulateOnly) { "only" } else { "test" }
+Write-Host "=== [5/5] Deploying AstroLend Levels 1-4 to $ChainID ($Remote) [simulate=$simFlag] ===" -ForegroundColor Cyan
+
+$DeploymentRecords = New-Object System.Collections.Generic.List[object]
+$AllActive = $true
+
+foreach ($item in $AstroLendDag) {
+    $pkgPath = "gno.land/$($item.Kind)/$Namespace/$Prefix/$($item.Rel)"
+    $pkgDir  = Join-Path $StageRoot ("$($item.Kind)\$Namespace\$Prefix\" + $item.Rel.Replace("/", "\"))
+
+    if (-not $SimulateOnly -and (Test-PkgDeployed -PkgPath $pkgPath)) {
+        Write-Host "[SKIP] L$($item.Level) already active: $pkgPath" -ForegroundColor Yellow
+        $DeploymentRecords.Add([ordered]@{
+            pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "active"; height = 0; txHash = ""; gasUsed = 0
+        })
+        continue
+    }
+
+    $addArgs = @(
+        "maketx", "addpkg",
+        "-pkgpath=$pkgPath",
+        "-pkgdir=$pkgDir",
+        "-chainid=$ChainID",
+        "-remote=$Remote",
+        "-gas-fee=$GasFee",
+        "-gas-wanted=$GasWanted",
+        "-simulate=$simFlag",
+        "-broadcast"
+    )
+    if ($MaxDeposit) { $addArgs += "-max-deposit=$MaxDeposit" }
+    $addArgs += @("--", $KeyName)
+
+    Write-Host "[ADD]  L$($item.Level) $pkgPath" -ForegroundColor Green
+    $txOut = Invoke-GnoKeyTx -TxArgs $addArgs
+    $txHeight = if ($txOut -match 'HEIGHT:\s*(\d+)') { [int64]$Matches[1] } else { 0 }
+    $txHash   = if ($txOut -match 'TX HASH:\s*([^\r\n]+)') { $Matches[1].Trim() } else { "" }
+    $txGas    = if ($txOut -match 'GAS USED:\s*(\d+)') { [int64]$Matches[1] } else { 0 }
+
+    if (-not $SimulateOnly) {
+        $waitSec = if ($AllowInert) { 15 } else { $EnableWaitSec }
+        $deadline = (Get-Date).AddSeconds($waitSec)
+        $activated = $false
+        while ((Get-Date) -lt $deadline) {
+            if (Test-PkgDeployed -PkgPath $pkgPath) {
+                Write-Host "[ACTIVE] L$($item.Level) $pkgPath" -ForegroundColor Green
+                $activated = $true
+                break
+            }
+            Start-Sleep -Seconds 5
+        }
+        if ($activated) {
+            $DeploymentRecords.Add([ordered]@{
+                pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "active"; height = $txHeight; txHash = $txHash; gasUsed = $txGas
+            })
+        } elseif ($AllowInert) {
+            $AllActive = $false
+            $DeploymentRecords.Add([ordered]@{
+                pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "inert"; height = $txHeight; txHash = $txHash; gasUsed = $txGas
+            })
+        } else {
+            throw "Timed out waiting for activation of $pkgPath"
+        }
+    }
+}
+
+if ($SimulateOnly) {
+    Write-Host "SimulateOnly complete (no on-chain state mutated)." -ForegroundColor Green
+    exit 0
+}
+
+$CorePath     = "gno.land/r/$Namespace/$Prefix/core_v1"
+$IrmPath      = "gno.land/r/$Namespace/$Prefix/irm_adaptive"
+$AdapterPath  = "gno.land/r/$Namespace/$Prefix/oracle_adapter"
+$RegistryPath = "gno.land/r/$Namespace/$Prefix/registry"
+$VaultPath    = "gno.land/r/$Namespace/$Prefix/vault_v1"
+
+$CoreAddr     = Derive-GnoPkgAddress $CorePath
+$IrmAddr      = Derive-GnoPkgAddress $IrmPath
+$AdapterAddr  = Derive-GnoPkgAddress $AdapterPath
+$RegistryAddr = Derive-GnoPkgAddress $RegistryPath
+$VaultAddr    = Derive-GnoPkgAddress $VaultPath
+
+$AusdRegKey = Extract-QuotedString (Query-RealmEval "$AusdPath.GetRegistryKey()")
+$WethRegKey = Extract-QuotedString (Query-RealmEval "$MockWethPath.GetRegistryKey()")
+$UsdcRegKey = if (Test-PkgDeployed -PkgPath $MockUsdcPath) { Extract-QuotedString (Query-RealmEval "$MockUsdcPath.GetRegistryKey()") } else { "" }
+
+# Emit .env.onyx
+$EnvPath = Join-Path $RepoRoot ".env.onyx"
+$EnvContent = @"
+# Generated by scripts/deploy-onyx.ps1
+ASTROLEND_CHAIN_ID=$ChainID
+ASTROLEND_GNO_RPC=$Remote
+ASTROLEND_NAMESPACE=$Namespace
+ASTROLEND_PREFIX=$Prefix
+ASTROORACLE_NAMESPACE=$OracleNamespace
+ASTROLEND_AUSD_PREFIX=$AusdPrefix
+ASTROLEND_CORE_REALM=$CorePath
+ASTROLEND_IRM_REALM=$IrmPath
+ASTROLEND_ADAPTER_REALM=$AdapterPath
+ASTROLEND_REGISTRY_REALM=$RegistryPath
+ASTROLEND_VAULT_REALM=$VaultPath
+ASTROLEND_ORACLE_REALM=$OraclePath
+ASTROLEND_POR_REALM=$PorPath
+ASTROLEND_POR_RESERVES=WETH_BRIDGE,IBCUSDC_BRIDGE
+ASTROLEND_ORACLE_PULL=http://127.0.0.1:8791/api/pull,https://www.astroteam.site/api/pull
+ASTROLEND_CORE_ADDR=$CoreAddr
+ASTROLEND_VAULT_ADDR=$VaultAddr
+"@
+Write-Utf8NoBom -Path $EnvPath -Content $EnvContent
+Write-Host "Wrote $EnvPath" -ForegroundColor Green
+
+# Emit web/public/deployment-onyx.json
+$DeployJsonPath = Join-Path $RepoRoot "web\public\deployment-onyx.json"
+$DeployManifest = [ordered]@{
+    chainId          = $ChainID
+    rpcUrl           = $Remote
+    gnowebUrl        = $GnoWebUrl
+    namespace        = $Namespace
+    prefix           = $Prefix
+    ausdPrefix       = $AusdPrefix
+    oracleNamespace  = $OracleNamespace
+    submissionStatus = if ($AllActive) { "active" } else { "inert" }
+    deployedAtUtc    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    realms           = [ordered]@{
+        coreV1        = $CorePath
+        irmAdaptive   = $IrmPath
+        oracleAdapter = $AdapterPath
+        registry      = $RegistryPath
+        vaultV1       = $VaultPath
+        oracleV2      = $OraclePath
+        porV2         = $PorPath
+        ausd          = $AusdPath
+        mockWeth      = $MockWethPath
+        mockIbcUsdc   = $MockUsdcPath
+    }
+    addresses        = [ordered]@{
+        coreV1        = $CoreAddr
+        irmAdaptive   = $IrmAddr
+        oracleAdapter = $AdapterAddr
+        registry      = $RegistryAddr
+        vaultV1       = $VaultAddr
+    }
+    registryKeys     = [ordered]@{
+        ausd    = $AusdRegKey
+        weth    = $WethRegKey
+        ibcUsdc = $UsdcRegKey
+    }
+    packages         = $DeploymentRecords
+}
+Write-Utf8NoBom -Path $DeployJsonPath -Content (($DeployManifest | ConvertTo-Json -Depth 6) + "`n")
+Write-Host "Wrote $DeployJsonPath" -ForegroundColor Green
+
+if ($Bootstrap) {
+    if (-not $AllActive) {
+        Write-Host "[SKIP BOOTSTRAP] Some packages are still inert." -ForegroundColor DarkYellow
+        exit 0
+    }
+    Write-Host "=== Bootstrapping AstroLend Modules, Markets, Registry & Prime Vault ===" -ForegroundColor Cyan
+
+    function Invoke-RealmCall {
+        param([string]$PkgPath, [string]$Func, [string[]]$CallArgs)
+        $callCmd = @("maketx", "call", "-pkgpath=$PkgPath", "-func=$Func")
+        foreach ($ca in $CallArgs) { $callCmd += "-args=$ca" }
+        $callCmd += @(
+            "-chainid=$ChainID", "-remote=$Remote",
+            "-gas-fee=$CallGasFee", "-gas-wanted=$CallGasWanted",
+            "-simulate=test", "-broadcast"
+        )
+        if ($MaxDeposit) { $callCmd += "-max-deposit=$MaxDeposit" }
+        $callCmd += @("--", $KeyName)
+        Write-Host "[CALL] $PkgPath.$Func($($CallArgs -join ', '))" -ForegroundColor Green
+        $null = Invoke-GnoKeyTx -TxArgs $callCmd
+    }
+
+    # 1. Authorize IRM & Oracle Adapter modules in core_v1
+    foreach ($modAddr in @($IrmAddr, $AdapterAddr)) {
+        $isMod = Query-RealmEval "$CorePath.IsModuleAuthorized(`"$modAddr`")"
+        if ($isMod -notmatch '\(true\s+bool\)') {
+            Invoke-RealmCall -PkgPath $CorePath -Func "AuthorizeModule" -CallArgs @($modAddr, "true")
+        }
+    }
+
+    # 2. Enable LLTVs (8200 = 82%, 7500 = 75%)
+    foreach ($lltv in @("8200", "7500")) {
+        $enOut = Query-RealmEval "$CorePath.IsLLTVEnabled($lltv)"
+        if ($enOut -notmatch '\(true\s+bool\)') {
+            Invoke-RealmCall -PkgPath $CorePath -Func "EnableLLTV" -CallArgs @($lltv, "true")
+        }
+    }
+
+    # 3. Register Adaptive IRM & Oracle Adapter
+    if ((Query-RealmEval "$CorePath.HasIRM(`"adaptive_v1`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $IrmPath -Func "RegisterInCore" -CallArgs @("adaptive_v1")
+    }
+    foreach ($feed in @("ETH/USD", "GNOT/USD", "USDC/USD")) {
+        Invoke-RealmCall -PkgPath $AdapterPath -Func "ConfigureFeed" -CallArgs @($feed, "300", "3600", "0")
+    }
+    Invoke-RealmCall -PkgPath $AdapterPath -Func "ConfigureFixedPegFeed" -CallArgs @("AUSD/USD", "100000000", "USDC/USD", "98500000")
+    if ((Query-RealmEval "$CorePath.HasOracle(`"astro_oracle_v2`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $AdapterPath -Func "RegisterInCore" -CallArgs @("astro_oracle_v2")
+    }
+
+    # 4. Create Isolated Launch Markets (wETH/aUSD, GNOT/aUSD, aUSD/GNOT)
+    $mktsJSON = Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()")
+    if ($mktsJSON -notmatch '"coll_asset":"weth"') {
+        Invoke-RealmCall -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @(
+            "1", "ausd", $AusdRegKey, "6",
+            "1", "weth", $WethRegKey, "8",
+            "astro_oracle_v2", "ETH/USD", "AUSD/USD", "WETH_BRIDGE", "", "adaptive_v1",
+            "8200", "500000000000", "450000000000", "1000"
+        )
+    }
+    if ($mktsJSON -notmatch '"coll_asset":"ugnot"') {
+        Invoke-RealmCall -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @(
+            "1", "ausd", $AusdRegKey, "6",
+            "0", "ugnot", "", "6",
+            "astro_oracle_v2", "GNOT/USD", "AUSD/USD", "", "", "adaptive_v1",
+            "7500", "350000000000", "300000000000", "1000"
+        )
+    }
+    if ($mktsJSON -notmatch '"loan_asset":"ugnot"') {
+        Invoke-RealmCall -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @(
+            "0", "ugnot", "", "6",
+            "1", "ausd", $AusdRegKey, "6",
+            "astro_oracle_v2", "AUSD/USD", "GNOT/USD", "", "", "adaptive_v1",
+            "7500", "200000000000", "180000000000", "1000"
+        )
+    }
+
+    # 5. Parse live MarketIDs, register in Registry & set zero-supply Prime Vault caps
+    $mktsParsed = (Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()") | ConvertFrom-Json).markets
+    $regJSON = Extract-QuotedString (Query-RealmEval "$RegistryPath.ExportRegistryJSON()")
+    $vaultSupplyOut = Query-RealmEval "$VaultPath.TotalSupply()"
+    $isZeroSupply = ($vaultSupplyOut -match '\(0\s+int64\)')
+
+    Invoke-RealmCall -PkgPath $RegistryPath -Func "SetActiveCore" -CallArgs @($CorePath)
+    Invoke-RealmCall -PkgPath $RegistryPath -Func "SetActiveVault" -CallArgs @($VaultPath)
+
+    if ($isZeroSupply) {
+        Invoke-RealmCall -PkgPath $VaultPath -Func "BootstrapFees" -CallArgs @("50", "1000")
+    }
+
+    foreach ($m in $mktsParsed) {
+        $label = "$($m.coll_asset.ToUpper()) / $($m.loan_asset.ToUpper())"
+        $tier = if ($m.lltv_bps -ge 8000) { "BLUECHIP" } else { "PRIME" }
+        if ($regJSON -notmatch [regex]::Escape($m.market_id)) {
+            Invoke-RealmCall -PkgPath $RegistryPath -Func "RegisterMarket" -CallArgs @($m.market_id, $label, $CorePath, $VaultPath, $tier, "true")
+        }
+        if ($isZeroSupply -and $m.loan_asset -eq "ausd") {
+            $vCap = if ($m.coll_asset -eq "weth") { "250000000000" } else { "150000000000" }
+            Invoke-RealmCall -PkgPath $VaultPath -Func "BootstrapMarketCap" -CallArgs @("core_v1", $m.market_id, $vCap)
+        }
+    }
+
+    # 6. Verify CheckInvariants() on core_v1 and vault_v1
+    foreach ($invRealm in @($CorePath, $VaultPath)) {
+        $invOut = Query-RealmEval "$invRealm.CheckInvariants()"
+        if ($invOut -notmatch '(\(nil|\(undefined\))') {
+            throw "CheckInvariants() failed on ${invRealm}: $invOut"
+        }
+        Write-Host "[OK]   $invRealm.CheckInvariants() == nil" -ForegroundColor Green
+    }
+    Write-Host "Bootstrap completed successfully." -ForegroundColor Green
+}

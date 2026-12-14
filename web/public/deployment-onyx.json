@@ -1,0 +1,28 @@
+{
+  "chainId": "onyx-1",
+  "rpcUrl": "https://rpc.onyx.testnets.gno.land:443",
+  "gnowebUrl": "https://onyx.testnets.gno.land",
+  "namespace": "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  "prefix": "astrolend_v1",
+  "ausdPrefix": "ausd_v3",
+  "oracleNamespace": "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  "submissionStatus": "template",
+  "deployedAtUtc": "",
+  "realms": {
+    "coreV1": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/core_v1",
+    "irmAdaptive": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/irm_adaptive",
+    "oracleAdapter": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/oracle_adapter",
+    "registry": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/registry",
+    "vaultV1": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/vault_v1",
+    "oracleV2": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/oracle_v2",
+    "porV2": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2",
+    "ausd": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/ausd",
+    "mockWeth": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/mock_bridged/mock_weth",
+    "mockIbcUsdc": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/mock_bridged/mock_ibcusdc"
+  },
+  "registryKeys": {
+    "ausd": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/ausd.aUSD",
+    "weth": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/mock_bridged/mock_weth.wETH",
+    "ibcUsdc": "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/mock_bridged/mock_ibcusdc.ibcUSDC"
+  }
+}

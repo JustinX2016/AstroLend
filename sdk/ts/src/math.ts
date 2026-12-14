@@ -1,0 +1,217 @@
+// Exact bigint parity with gno/p/astrolend/fp and gno/p/astrolend/math.
+
+export const WAD = 1_000_000_000_000_000_000n;
+export const USD8_SCALE = 100_000_000n;
+export const BPS_SCALE = 10_000n;
+export const SEC_PER_YEAR = 31_536_000n;
+export const VIRTUAL_ASSETS = 1n;
+export const VIRTUAL_SHARES = 1_000_000n;
+export const MAX_LLTV_BPS = 9_500n;
+export const MAX_LIF_WAD = 1_150_000_000_000_000_000n;
+export const MAX_UINT64 = (1n << 64n) - 1n;
+
+export function mulDivDown(a: bigint, b: bigint, den: bigint): bigint {
+  if (den === 0n) throw new RangeError("division by zero");
+  return (a * b) / den;
+}
+
+export function mulDivUp(a: bigint, b: bigint, den: bigint): bigint {
+  if (den === 0n) throw new RangeError("division by zero");
+  const prod = a * b;
+  if (prod === 0n) return 0n;
+  return (prod + den - 1n) / den;
+}
+
+export function pow10(exp: number): bigint {
+  return 10n ** BigInt(exp);
+}
+
+export function toSharesDown(assets: bigint, totalAssets: bigint, totalShares: bigint): bigint {
+  return mulDivDown(assets, totalShares + VIRTUAL_SHARES, totalAssets + VIRTUAL_ASSETS);
+}
+
+export function toSharesUp(assets: bigint, totalAssets: bigint, totalShares: bigint): bigint {
+  return mulDivUp(assets, totalShares + VIRTUAL_SHARES, totalAssets + VIRTUAL_ASSETS);
+}
+
+export function toAssetsDown(shares: bigint, totalAssets: bigint, totalShares: bigint): bigint {
+  return mulDivDown(shares, totalAssets + VIRTUAL_ASSETS, totalShares + VIRTUAL_SHARES);
+}
+
+export function toAssetsUp(shares: bigint, totalAssets: bigint, totalShares: bigint): bigint {
+  return mulDivUp(shares, totalAssets + VIRTUAL_ASSETS, totalShares + VIRTUAL_SHARES);
+}
+
+export function utilizationWad(totalSupplyAssets: bigint, totalBorrowAssets: bigint): bigint {
+  if (totalSupplyAssets === 0n || totalBorrowAssets === 0n) return 0n;
+  if (totalBorrowAssets >= totalSupplyAssets) return WAD;
+  return mulDivDown(totalBorrowAssets, WAD, totalSupplyAssets);
+}
+
+export function utilizationBps(totalSupplyAssets: bigint, totalBorrowAssets: bigint): number {
+  if (totalSupplyAssets === 0n || totalBorrowAssets === 0n) return 0;
+  if (totalBorrowAssets >= totalSupplyAssets) return 10_000;
+  return Number(mulDivDown(totalBorrowAssets, BPS_SCALE, totalSupplyAssets));
+}
+
+export function borrowRateToAprBps(ratePerSecWad: bigint): number {
+  if (ratePerSecWad <= 0n) return 0;
+  return Number(mulDivDown(ratePerSecWad, SEC_PER_YEAR * BPS_SCALE, WAD));
+}
+
+export function supplyAprBps(borrowAprBps: number, utilBps: number, feeBps: number): number {
+  const num = BigInt(borrowAprBps) * BigInt(utilBps) * BigInt(10_000 - feeBps);
+  return Number(num / (BPS_SCALE * BPS_SCALE));
+}
+
+/** Adaptive curve APR preview for UI chart across utilization [0..100%]. */
+export function adaptiveCurveAprBps(utilBps: number, rateAtTargetAprBps = 400, steepness = 4, targetUtilBps = 9_000): number {
+  if (utilBps <= targetUtilBps) {
+    const err = (targetUtilBps - utilBps) / targetUtilBps;
+    const mult = 1 - (1 - 1 / steepness) * err;
+    return Math.max(0, Math.round(rateAtTargetAprBps * mult));
+  }
+  const err = (utilBps - targetUtilBps) / (10_000 - targetUtilBps);
+  const mult = 1 + (steepness - 1) * err;
+  return Math.round(rateAtTargetAprBps * mult);
+}
+
+export function collateralValueInLoan(
+  collAmount: bigint,
+  collUsd8: bigint,
+  loanUsd8: bigint,
+  collDecimals: number,
+  loanDecimals: number
+): bigint {
+  if (collAmount === 0n) return 0n;
+  if (collUsd8 === 0n || loanUsd8 === 0n) return 0n;
+  const prod = collAmount * collUsd8;
+  if (loanDecimals === collDecimals) {
+    return prod / loanUsd8;
+  }
+  if (loanDecimals > collDecimals) {
+    return (prod * pow10(loanDecimals - collDecimals)) / loanUsd8;
+  }
+  const q1 = prod / loanUsd8;
+  return q1 / pow10(collDecimals - loanDecimals);
+}
+
+export function maxBorrowable(collValueLoan: bigint, lltvBps: number): bigint {
+  return mulDivDown(collValueLoan, BigInt(lltvBps), BPS_SCALE);
+}
+
+export function healthFactorWad(
+  collAmount: bigint,
+  collUsd8: bigint,
+  loanUsd8: bigint,
+  collDecimals: number,
+  loanDecimals: number,
+  lltvBps: number,
+  totalBorrowAssets: bigint,
+  totalBorrowShares: bigint,
+  userBorrowShares: bigint
+): { hfWad: bigint; maxBorrow: bigint; curBorrow: bigint } {
+  const val = collateralValueInLoan(collAmount, collUsd8, loanUsd8, collDecimals, loanDecimals);
+  const maxB = maxBorrowable(val, lltvBps);
+  if (userBorrowShares === 0n) {
+    return { hfWad: MAX_UINT64, maxBorrow: maxB, curBorrow: 0n };
+  }
+  const curB = toAssetsUp(userBorrowShares, totalBorrowAssets, totalBorrowShares);
+  if (curB === 0n) {
+    return { hfWad: MAX_UINT64, maxBorrow: maxB, curBorrow: 0n };
+  }
+  return {
+    hfWad: mulDivDown(maxB, WAD, curB),
+    maxBorrow: maxB,
+    curBorrow: curB,
+  };
+}
+
+/** Computes liquidation price of collateral in USD (1e8) at fixed loanUsd8. */
+export function liquidationPriceUsd8(
+  collAmount: bigint,
+  curDebtLoan: bigint,
+  loanUsd8: bigint,
+  collDecimals: number,
+  loanDecimals: number,
+  lltvBps: number
+): bigint {
+  if (collAmount === 0n || curDebtLoan === 0n || lltvBps <= 0) return 0n;
+  const num = curDebtLoan * loanUsd8 * BPS_SCALE * pow10(collDecimals);
+  const den = collAmount * BigInt(lltvBps) * pow10(loanDecimals);
+  if (den === 0n) return 0n;
+  return (num + den - 1n) / den;
+}
+
+export function liquidationIncentiveWad(lltvBps: number): bigint {
+  const clamped = lltvBps > Number(MAX_LLTV_BPS) ? Number(MAX_LLTV_BPS) : lltvBps;
+  const denom = 1_000_000n - 30n * (BPS_SCALE - BigInt(clamped));
+  const lif = mulDivDown(WAD, 1_000_000n, denom);
+  if (lif > MAX_LIF_WAD) return MAX_LIF_WAD;
+  if (lif < WAD) return WAD;
+  return lif;
+}
+
+export function quoteSeizeFromRepay(
+  repaidAssets: bigint,
+  collUsd8: bigint,
+  loanUsd8: bigint,
+  collDecimals: number,
+  loanDecimals: number,
+  lltvBps: number
+): bigint {
+  if (repaidAssets === 0n || collUsd8 === 0n || loanUsd8 === 0n) return 0n;
+  const lif = liquidationIncentiveWad(lltvBps);
+  const incentiveLoan = mulDivUp(repaidAssets, lif, WAD);
+  return collateralValueInLoan(incentiveLoan, loanUsd8, collUsd8, loanDecimals, collDecimals);
+}
+
+export function projectedVaultApyBps(
+  allocations: Array<{ allocatedAssets: bigint; supplyAprBps: number }>,
+  totalAssets: bigint,
+  mgmtFeeBps: number,
+  perfFeeBps: number
+): number {
+  if (totalAssets === 0n) return 0;
+  let weighted = 0n;
+  for (const a of allocations) {
+    weighted += a.allocatedAssets * BigInt(a.supplyAprBps);
+  }
+  const gross = Number(weighted / totalAssets);
+  const afterPerf = Math.floor((gross * (10_000 - perfFeeBps)) / 10_000);
+  return Math.max(0, afterPerf - mgmtFeeBps);
+}
+
+// ---------------- Formatting Helpers ----------------
+
+export function formatUnits(amount: bigint, decimals: number, maxFrac = 4): string {
+  const neg = amount < 0n;
+  const abs = neg ? -amount : amount;
+  const base = pow10(decimals);
+  const whole = abs / base;
+  const frac = abs % base;
+  if (maxFrac === 0 || frac === 0n) return `${neg ? "-" : ""}${whole.toLocaleString("en-US")}`;
+  const fullFrac = frac.toString().padStart(decimals, "0");
+  const trimmed = fullFrac.slice(0, maxFrac).replace(/0+$/, "");
+  const wStr = whole.toLocaleString("en-US");
+  return trimmed ? `${neg ? "-" : ""}${wStr}.${trimmed}` : `${neg ? "-" : ""}${wStr}`;
+}
+
+export function parseUnits(text: string, decimals: number): bigint {
+  const clean = text.trim().replace(/,/g, "");
+  if (!clean) return 0n;
+  if (!/^\d+(\.\d+)?$/.test(clean)) throw new RangeError(`invalid decimal amount: "${text}"`);
+  const [wPart, fPart = ""] = clean.split(".");
+  if (fPart.length > decimals) {
+    throw new RangeError(`too many decimal places (max ${decimals})`);
+  }
+  return BigInt(wPart!) * pow10(decimals) + BigInt(fPart.padEnd(decimals, "0"));
+}
+
+export function formatUsd8(usd8: bigint, maxFrac = 2): string {
+  return `$${formatUnits(usd8, 8, maxFrac)}`;
+}
+
+export function formatBpsPct(bps: number, digits = 2): string {
+  return `${(bps / 100).toFixed(digits)}%`;
+}
