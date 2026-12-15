@@ -8,6 +8,7 @@ import {
   liquidationIncentiveWad,
   liquidationPriceUsd8,
   parseUnits,
+  quoteDeleverage,
   quoteFlashLoop,
   quoteSeizeFromRepay,
   toAssetsUp,
@@ -64,4 +65,44 @@ test("health factor, dynamic LIF & liquidation price", () => {
 
   assert.equal(parseUnits("12.345", 6), 12_345_000n);
   assert.equal(formatUnits(12_345_000n, 6, 3), "12.345");
+});
+
+test("quoteDeleverage close_to_ausd and keep_collateral modes", () => {
+  // Position: 1,000 sALP ($0.998) collateral, 500.25 aUSD ($1.00) debt on sALP/aUSD (70% LLTV)
+  const base = {
+    posCollateral: 1_000_000_000n,
+    posBorrowShares: 500_250_000n,
+    totalBorrowAssets: 500_250_000n,
+    totalBorrowShares: 500_250_000n,
+    collUsd8: 99_800_000n,
+    loanUsd8: 100_000_000n,
+    collDecimals: 6,
+    loanDecimals: 6,
+    lltvBps: 7000,
+    spreadBps: 20,
+    flashFeeBps: 5,
+    slippageBps: 100,
+  };
+
+  const fullClose = quoteDeleverage({ ...base, unwindBps: 10_000, mode: "close_to_ausd" });
+  assert.equal(fullClose.feasible, true);
+  assert.equal(fullClose.postCollateral, 0n);
+  assert.equal(fullClose.postDebtAusd, 0n);
+  assert.equal(fullClose.postHf, Infinity);
+  assert.equal(fullClose.estSurplusAusd > 480_000_000n, true);
+  assert.equal(fullClose.minAusdOut >= fullClose.needRepayAusd, true);
+
+  const fullKeep = quoteDeleverage({ ...base, unwindBps: 10_000, mode: "keep_collateral" });
+  assert.equal(fullKeep.feasible, true);
+  assert.equal(fullKeep.postCollateral > 480_000_000n, true);
+  assert.equal(fullKeep.postDebtAusd, 0n);
+  assert.equal(fullKeep.postHf, Infinity);
+  assert.equal(fullKeep.estAusdOut >= fullKeep.needRepayAusd, true);
+
+  const halfClose = quoteDeleverage({ ...base, unwindBps: 5_000, mode: "close_to_ausd" });
+  const halfKeep = quoteDeleverage({ ...base, unwindBps: 5_000, mode: "keep_collateral" });
+  assert.equal(halfClose.feasible, true);
+  assert.equal(halfKeep.feasible, true);
+  assert.equal(halfClose.postHf >= 1.3, true);
+  assert.equal(halfKeep.postHf > halfClose.postHf, true);
 });

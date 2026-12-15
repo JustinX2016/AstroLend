@@ -252,6 +252,161 @@ export function quoteFlashLoop(p: {
   };
 }
 
+export type DeleverageMode = "close_to_ausd" | "keep_collateral";
+
+export interface DeleverageQuote {
+  collToSwap: bigint;
+  repayShares: bigint;
+  repayAssetsAusd: bigint;
+  flashFeeAusd: bigint;
+  needRepayAusd: bigint;
+  estAusdOut: bigint;
+  minAusdOut: bigint;
+  estSurplusAusd: bigint;
+  postCollateral: bigint;
+  postDebtAusd: bigint;
+  postHf: number;
+  postLiqPriceUsd8: bigint;
+  feasible: boolean;
+}
+
+export function quoteDeleverage(p: {
+  posCollateral: bigint;
+  posBorrowShares: bigint;
+  totalBorrowAssets: bigint;
+  totalBorrowShares: bigint;
+  unwindBps: number; // e.g. 1000..10000 (10000 = 100%)
+  mode: DeleverageMode;
+  collUsd8: bigint;
+  loanUsd8: bigint;
+  collDecimals: number;
+  loanDecimals: number;
+  lltvBps: number;
+  spreadBps?: number;
+  flashFeeBps?: number;
+  slippageBps?: number;
+  keepCollBufferBps?: number;
+}): DeleverageQuote {
+  const empty: DeleverageQuote = {
+    collToSwap: 0n,
+    repayShares: 0n,
+    repayAssetsAusd: 0n,
+    flashFeeAusd: 0n,
+    needRepayAusd: 0n,
+    estAusdOut: 0n,
+    minAusdOut: 0n,
+    estSurplusAusd: 0n,
+    postCollateral: p.posCollateral,
+    postDebtAusd: 0n,
+    postHf: Infinity,
+    postLiqPriceUsd8: 0n,
+    feasible: false,
+  };
+  if (p.posCollateral <= 0n || p.posBorrowShares <= 0n || p.collUsd8 <= 0n || p.loanUsd8 <= 0n) {
+    return empty;
+  }
+
+  const clampedUnwind = Math.min(10_000, Math.max(1_000, Math.round(p.unwindBps)));
+  const spreadBps = BigInt(Math.min(9_999, Math.max(0, p.spreadBps ?? 20)));
+  const flashFeeBps = BigInt(Math.max(0, p.flashFeeBps ?? 5));
+  const slippageBps = BigInt(Math.min(5_000, Math.max(0, p.slippageBps ?? 100)));
+  const keepCollBufferBps = BigInt(Math.max(0, p.keepCollBufferBps ?? 150));
+
+  let repayShares =
+    clampedUnwind >= 10_000
+      ? p.posBorrowShares
+      : mulDivUp(p.posBorrowShares, BigInt(clampedUnwind), BPS_SCALE);
+  if (repayShares > p.posBorrowShares) repayShares = p.posBorrowShares;
+  if (repayShares <= 0n) return empty;
+
+  const repayAssetsAusd =
+    repayShares === p.totalBorrowShares
+      ? p.totalBorrowAssets
+      : toAssetsUp(repayShares, p.totalBorrowAssets, p.totalBorrowShares);
+  const flashFeeAusd = mulDivUp(repayAssetsAusd, flashFeeBps, BPS_SCALE);
+  const needRepayAusd = repayAssetsAusd + flashFeeAusd;
+
+  let collToSwap: bigint;
+  if (p.mode === "close_to_ausd") {
+    collToSwap =
+      clampedUnwind >= 10_000
+        ? p.posCollateral
+        : mulDivDown(p.posCollateral, BigInt(clampedUnwind), BPS_SCALE);
+  } else {
+    const netTarget = mulDivUp(needRepayAusd, BPS_SCALE + keepCollBufferBps, BPS_SCALE);
+    const grossTarget = mulDivUp(netTarget, BPS_SCALE, BPS_SCALE - spreadBps);
+    const num = grossTarget * p.loanUsd8 * pow10(p.collDecimals);
+    const den = p.collUsd8 * pow10(p.loanDecimals);
+    const neededColl = den === 0n ? 0n : (num + den - 1n) / den;
+    collToSwap = neededColl > p.posCollateral ? p.posCollateral : neededColl;
+  }
+
+  const grossAusdOut = collateralValueInLoan(
+    collToSwap,
+    p.collUsd8,
+    p.loanUsd8,
+    p.collDecimals,
+    p.loanDecimals
+  );
+  const estAusdOut = mulDivDown(grossAusdOut, BPS_SCALE - spreadBps, BPS_SCALE);
+  const estSurplusAusd = estAusdOut > needRepayAusd ? estAusdOut - needRepayAusd : 0n;
+  const rawMinOut = mulDivDown(estAusdOut, BPS_SCALE - slippageBps, BPS_SCALE);
+  const minAusdOut =
+    estAusdOut >= needRepayAusd ? (rawMinOut > needRepayAusd ? rawMinOut : needRepayAusd) : rawMinOut;
+
+  const postCollateral = p.posCollateral > collToSwap ? p.posCollateral - collToSwap : 0n;
+  const postBorrowShares = p.posBorrowShares > repayShares ? p.posBorrowShares - repayShares : 0n;
+  const remBorrowAssets = p.totalBorrowAssets > repayAssetsAusd ? p.totalBorrowAssets - repayAssetsAusd : 0n;
+  const remBorrowShares = p.totalBorrowShares > repayShares ? p.totalBorrowShares - repayShares : 0n;
+  const postDebtAusd =
+    postBorrowShares === 0n ? 0n : toAssetsUp(postBorrowShares, remBorrowAssets, remBorrowShares);
+
+  const postCollVal = collateralValueInLoan(
+    postCollateral,
+    p.collUsd8,
+    p.loanUsd8,
+    p.collDecimals,
+    p.loanDecimals
+  );
+  const postMaxBorrow = maxBorrowable(postCollVal, p.lltvBps);
+  const postHf =
+    postDebtAusd === 0n ? Infinity : Number((postMaxBorrow * 1000n) / postDebtAusd) / 1000;
+  const postLiqPriceUsd8 =
+    postDebtAusd === 0n
+      ? 0n
+      : liquidationPriceUsd8(
+          postCollateral,
+          postDebtAusd,
+          p.loanUsd8,
+          p.collDecimals,
+          p.loanDecimals,
+          p.lltvBps
+        );
+
+  const feasible =
+    collToSwap > 0n &&
+    collToSwap <= p.posCollateral &&
+    repayShares > 0n &&
+    estAusdOut >= needRepayAusd &&
+    (postDebtAusd === 0n || postHf >= 1.0);
+
+  return {
+    collToSwap,
+    repayShares,
+    repayAssetsAusd,
+    flashFeeAusd,
+    needRepayAusd,
+    estAusdOut,
+    minAusdOut,
+    estSurplusAusd,
+    postCollateral,
+    postDebtAusd,
+    postHf,
+    postLiqPriceUsd8,
+    feasible,
+  };
+}
+
 // ---------------- Formatting Helpers ----------------
 
 export function formatUnits(amount: bigint, decimals: number, maxFrac = 4): string {

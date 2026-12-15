@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, AlertTriangle, ShieldCheck, Zap } from "lucide-react";
 import {
   WAD,
@@ -12,28 +12,59 @@ import {
   liquidationIncentiveWad,
   liquidationPriceUsd8,
   parseUnits,
+  quoteDeleverage,
   quoteFlashLoop,
   supplyAprBps,
   toAssetsDown,
   toAssetsUp,
   utilizationBps,
+  type DeleverageMode,
 } from "@astrolend/sdk";
 import { Badge, Card, cx } from "../components/ui";
 import { useI18n } from "../lib/i18n";
 import { useApp } from "../lib/useProtocolData";
 
-type ActionTab = "supply" | "withdraw" | "collateral" | "withdrawColl" | "borrow" | "repay" | "leverage";
+export type ActionTab =
+  | "supply"
+  | "withdraw"
+  | "collateral"
+  | "withdrawColl"
+  | "borrow"
+  | "repay"
+  | "leverage"
+  | "deleverage";
 
-export function MarketsPage() {
+export function MarketsPage({
+  initialMarketId,
+  initialTab,
+  onConsumedIntent,
+}: {
+  initialMarketId?: string;
+  initialTab?: ActionTab;
+  onConsumedIntent?: () => void;
+} = {}) {
   const { t } = useI18n();
-  const { markets, positions, balances, pricesUsd8, client, requestTx, bridgeHealthFor, adena, routerActive } = useApp();
+  const { markets, positions, balances, pricesUsd8, client, requestTx, bridgeHealthFor, adena, routerActive, swapDesk } =
+    useApp();
 
-  const [selectedId, setSelectedId] = useState<string>("");
-  const [actionTab, setActionTab] = useState<ActionTab>("collateral");
+  const [selectedId, setSelectedId] = useState<string>(initialMarketId ?? "");
+  const [actionTab, setActionTab] = useState<ActionTab>(initialTab ?? "collateral");
   const [amountStr, setAmountStr] = useState("1");
   const [isMax, setIsMax] = useState(false);
   const [leverageBps, setLeverageBps] = useState(20_000);
+  const [unwindMode, setUnwindMode] = useState<DeleverageMode>("close_to_ausd");
+  const [unwindPct, setUnwindPct] = useState(100);
+  const [slippageBps, setSlippageBps] = useState(100);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialMarketId && !initialTab) return;
+    if (initialMarketId) setSelectedId(initialMarketId);
+    if (initialTab) setActionTab(initialTab);
+    setIsMax(false);
+    setErrMsg(null);
+    onConsumedIntent?.();
+  }, [initialMarketId, initialTab, onConsumedIntent]);
 
   const selected = useMemo(
     () => markets.find((m) => m.marketId === selectedId) ?? markets[0],
@@ -85,6 +116,8 @@ export function MarketsPage() {
   );
   const effectiveLevBps = Math.min(maxLevBps, Math.max(12_000, leverageBps));
   const isLeverageSupported = selected.loanAsset === "ausd";
+  const deskAsset = swapDesk?.assets.find((a) => a.assetId === selected.collAsset);
+  const deskSpreadBps = deskAsset?.spreadBps ?? 20;
 
   const loopQuote =
     actionTab === "leverage" && validAmt && parsedAmt > 0n && pricesReady && isLeverageSupported
@@ -96,14 +129,53 @@ export function MarketsPage() {
           collDecimals: selected.collDecimals,
           loanDecimals: selected.loanDecimals,
           lltvBps: selected.lltvBps,
+          spreadBps: deskSpreadBps,
           borrowAprBps: curBorrowApr,
         })
       : null;
 
+  const delevQuote =
+    actionTab === "deleverage" && pricesReady && isLeverageSupported && pos.borrowShares > 0n && pos.collateral > 0n
+      ? quoteDeleverage({
+          posCollateral: pos.collateral,
+          posBorrowShares: pos.borrowShares,
+          totalBorrowAssets: selected.totalBorrowAssets,
+          totalBorrowShares: selected.totalBorrowShares,
+          unwindBps: unwindPct * 100,
+          mode: unwindMode,
+          collUsd8: collPrice,
+          loanUsd8: loanPrice,
+          collDecimals: selected.collDecimals,
+          loanDecimals: selected.loanDecimals,
+          lltvBps: selected.lltvBps,
+          spreadBps: deskSpreadBps,
+          slippageBps,
+        })
+      : null;
+
+  const loopDeskShort =
+    Boolean(
+      actionTab === "leverage" &&
+        swapDesk &&
+        loopQuote &&
+        (swapDesk.paused || !deskAsset || !deskAsset.enabled || loopQuote.swappedColl > deskAsset.inventory)
+    );
+
+  const delevDeskShort =
+    Boolean(
+      actionTab === "deleverage" &&
+        swapDesk &&
+        delevQuote &&
+        (swapDesk.paused || !deskAsset || !deskAsset.enabled || delevQuote.estAusdOut > swapDesk.ausdInventory)
+    );
+
   // Simulate post-action collateral & debt for live HF gauge
   let simColl = pos.collateral;
   let simDebt = curDebt;
-  if (validAmt && parsedAmt > 0n) {
+  if (actionTab === "deleverage" && delevQuote) {
+    simColl = delevQuote.postCollateral;
+    simDebt = delevQuote.postDebtAusd;
+  } else if (validAmt && parsedAmt > 0n) {
     if (actionTab === "collateral") simColl += parsedAmt;
     if (actionTab === "withdrawColl") simColl = parsedAmt >= simColl ? 0n : simColl - parsedAmt;
     if (actionTab === "borrow") simDebt += parsedAmt;
@@ -178,6 +250,67 @@ export function MarketsPage() {
 
   const onActionSubmit = () => {
     setErrMsg(null);
+    if (actionTab === "deleverage") {
+      if (!routerActive) {
+        setErrMsg(t.markets.routerPendingNotice);
+        return;
+      }
+      if (!isLeverageSupported) {
+        setErrMsg(t.markets.ausdOnlyNotice);
+        return;
+      }
+      if (!pricesReady) {
+        setErrMsg(t.markets.priceLoading);
+        return;
+      }
+      if (!delevQuote || !delevQuote.feasible || pos.borrowShares === 0n || pos.collateral === 0n) {
+        setErrMsg(t.markets.noDebtToUnwind);
+        return;
+      }
+      if (delevDeskShort) {
+        setErrMsg(t.markets.deskInsufficient);
+        return;
+      }
+      requestTx({
+        title: `${t.markets.deleverageBtn} (${unwindPct}%) · ${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}`,
+        feedId: selected.collFeedId,
+        loanFeedId: selected.loanFeedId,
+        summary: [
+          { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
+          {
+            label: t.markets.repayAmount,
+            value: `${formatUnits(delevQuote.repayAssetsAusd, 6, 2)} aUSD`,
+          },
+          {
+            label: t.markets.collToSwap,
+            value: `${formatUnits(delevQuote.collToSwap, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}`,
+          },
+          {
+            label: t.markets.estSurplusAusd,
+            value: `${formatUnits(delevQuote.estSurplusAusd, 6, 2)} aUSD`,
+          },
+          {
+            label: t.markets.remainingColl,
+            value: `${formatUnits(delevQuote.postCollateral, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}`,
+          },
+          {
+            label: t.markets.healthFactor,
+            value: Number.isFinite(delevQuote.postHf) ? delevQuote.postHf.toFixed(2) : `∞ (${t.markets.debtFree})`,
+          },
+        ],
+        build: (caller, packedObs) =>
+          client.buildDeleverageTx({
+            caller,
+            marketId: selected.marketId,
+            collToSwap: delevQuote.collToSwap,
+            repayShares: delevQuote.repayShares,
+            minAusdOut: delevQuote.minAusdOut,
+            packedObs,
+          }),
+      });
+      return;
+    }
+
     if (!validAmt || parsedAmt <= 0n) {
       setErrMsg("Enter a valid positive amount.");
       return;
@@ -279,7 +412,11 @@ export function MarketsPage() {
           return;
         }
         if (!isLeverageSupported || !loopQuote || loopQuote.flashAusdAmt === 0n) {
-          setErrMsg("Flash-Loop requires an aUSD debt market and positive leverage.");
+          setErrMsg(t.markets.ausdOnlyNotice);
+          return;
+        }
+        if (loopDeskShort) {
+          setErrMsg(t.markets.deskInsufficient);
           return;
         }
         requestTx({
@@ -299,35 +436,13 @@ export function MarketsPage() {
               market: selected,
               userCollAmt: parsedAmt,
               flashAusdAmt: loopQuote.flashAusdAmt,
-              minCollSwapped: (loopQuote.swappedColl * 98n) / 100n,
+              minCollSwapped: (loopQuote.swappedColl * BigInt(10_000 - slippageBps)) / 10_000n,
               maxBorrowShares: 0n,
               packedObs,
             }),
         });
         break;
     }
-  };
-
-  const onDeleverageSubmit = () => {
-    if (!routerActive || !pricesReady || pos.borrowShares === 0n || pos.collateral === 0n) return;
-    requestTx({
-      title: `${t.markets.deleverageBtn}: ${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}`,
-      feedId: selected.collFeedId,
-      loanFeedId: selected.loanFeedId,
-      summary: [
-        { label: t.markets.myCollateral, value: `${formatUnits(pos.collateral, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}` },
-        { label: t.markets.myDebt, value: `${formatUnits(curDebt, selected.loanDecimals, 2)} ${selected.loanAsset.toUpperCase()}` },
-      ],
-      build: (caller, packedObs) =>
-        client.buildDeleverageTx({
-          caller,
-          marketId: selected.marketId,
-          collToSwap: pos.collateral,
-          repayShares: pos.borrowShares,
-          minAusdOut: 0n,
-          packedObs,
-        }),
-    });
   };
 
   // Pure SVG Adaptive Interest Curve coordinates (util 0..10000 bps -> x: 0..320)
@@ -454,7 +569,18 @@ export function MarketsPage() {
           </div>
 
           <div className="mt-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
-            {(["collateral", "withdrawColl", "borrow", "repay", "supply", "withdraw", "leverage"] as ActionTab[]).map((tb) => (
+            {(
+              [
+                "collateral",
+                "withdrawColl",
+                "borrow",
+                "repay",
+                "supply",
+                "withdraw",
+                "leverage",
+                "deleverage",
+              ] as ActionTab[]
+            ).map((tb) => (
               <button
                 key={tb}
                 type="button"
@@ -470,44 +596,51 @@ export function MarketsPage() {
           </div>
 
           <div className="mt-5 space-y-4">
-            <div>
-              <div className="mb-1.5 flex justify-between text-xs text-slate-500">
-                <span className="label">{t.earn.amountLabel}</span>
-                <span className="num">
-                  Avail: {formatUnits(walletMax, activeDec, 4)} {activeSym}
-                </span>
+            {actionTab !== "deleverage" && (
+              <div>
+                <div className="mb-1.5 flex justify-between text-xs text-slate-500">
+                  <span className="label">{t.earn.amountLabel}</span>
+                  <span className="num">
+                    Avail: {formatUnits(walletMax, activeDec, 4)} {activeSym}
+                  </span>
+                </div>
+                <div className="input-shell">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={amountStr}
+                    onChange={(e) => {
+                      setAmountStr(e.target.value);
+                      setIsMax(false);
+                    }}
+                    className="input-bare"
+                    placeholder="0.00"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMax(true);
+                      setAmountStr(formatUnits(walletMax, activeDec, activeDec).replace(/,/g, ""));
+                    }}
+                    className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-bold text-[#0B63F6] hover:bg-[#DBEAFE]"
+                  >
+                    {t.common.max}
+                  </button>
+                  <span className="text-xs font-bold text-slate-700">{activeSym}</span>
+                </div>
               </div>
-              <div className="input-shell">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={amountStr}
-                  onChange={(e) => {
-                    setAmountStr(e.target.value);
-                    setIsMax(false);
-                  }}
-                  className="input-bare"
-                  placeholder="0.00"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMax(true);
-                    setAmountStr(formatUnits(walletMax, activeDec, activeDec).replace(/,/g, ""));
-                  }}
-                  className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-bold text-[#0B63F6] hover:bg-[#DBEAFE]"
-                >
-                  {t.common.max}
-                </button>
-                <span className="text-xs font-bold text-slate-700">{activeSym}</span>
-              </div>
-            </div>
+            )}
 
             {actionTab === "leverage" && (
               <div className="space-y-3 rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
                 {!routerActive && (
                   <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                     <AlertTriangle size={14} /> {t.markets.routerPendingNotice}
+                  </div>
+                )}
+                {!isLeverageSupported && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <AlertTriangle size={14} /> {t.markets.ausdOnlyNotice}
                   </div>
                 )}
                 <div>
@@ -524,6 +657,26 @@ export function MarketsPage() {
                     onChange={(e) => setLeverageBps(Number(e.target.value))}
                     className="w-full accent-[#0B63F6]"
                   />
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">{t.markets.slippage}</span>
+                  <div className="flex gap-1">
+                    {[50, 100, 200].map((bps) => (
+                      <button
+                        key={bps}
+                        type="button"
+                        onClick={() => setSlippageBps(bps)}
+                        className={cx(
+                          "num rounded-lg px-2 py-1 text-[11px] font-bold transition",
+                          slippageBps === bps
+                            ? "bg-[#0B63F6] text-white"
+                            : "border border-slate-200 bg-white text-slate-600 hover:border-[#BFDBFE]"
+                        )}
+                      >
+                        {(bps / 100).toFixed(1)}%
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 {loopQuote && (
                   <div className="grid grid-cols-3 gap-2 text-xs">
@@ -546,6 +699,172 @@ export function MarketsPage() {
                       </div>
                     </div>
                   </div>
+                )}
+                {swapDesk && (
+                  <div className="flex items-center justify-between border-t border-[#DBEAFE] pt-2.5 text-[11px] text-slate-600">
+                    <span>
+                      {t.markets.deskLiquidity}:{" "}
+                      <strong className="num text-slate-900">
+                        {deskAsset ? `${formatUnits(deskAsset.inventory, selected.collDecimals, 2)} ${selected.collAsset.toUpperCase()}` : "0"}
+                      </strong>
+                    </span>
+                    <span className="num">
+                      {t.markets.deskSpread}: {(deskSpreadBps / 100).toFixed(2)}%
+                    </span>
+                  </div>
+                )}
+                {loopDeskShort && (
+                  <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    <AlertTriangle size={14} className="shrink-0" /> {t.markets.deskInsufficient}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {actionTab === "deleverage" && (
+              <div className="space-y-3.5 rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
+                {!routerActive && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <AlertTriangle size={14} /> {t.markets.routerPendingNotice}
+                  </div>
+                )}
+                {!isLeverageSupported ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <AlertTriangle size={14} /> {t.markets.ausdOnlyNotice}
+                  </div>
+                ) : pos.borrowShares === 0n || pos.collateral === 0n ? (
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-4 text-center text-xs text-slate-600">
+                    {t.markets.noDebtToUnwind}
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-200/70 p-1">
+                      {(["close_to_ausd", "keep_collateral"] as DeleverageMode[]).map((md) => (
+                        <button
+                          key={md}
+                          type="button"
+                          onClick={() => setUnwindMode(md)}
+                          className={cx(
+                            "rounded-lg px-2 py-2 text-xs font-semibold transition",
+                            unwindMode === md
+                              ? "bg-white text-[#0B63F6] shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          )}
+                        >
+                          {md === "close_to_ausd" ? t.markets.unwindModeClose : t.markets.unwindModeKeep}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600">
+                      {unwindMode === "close_to_ausd" ? t.markets.unwindModeCloseHint : t.markets.unwindModeKeepHint}
+                    </p>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-600">{t.markets.unwindPct}</span>
+                        <span className="num font-bold text-[#0B63F6]">{unwindPct}%</span>
+                      </div>
+                      <div className="mb-2 flex gap-1.5">
+                        {[25, 50, 75, 100].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setUnwindPct(pct)}
+                            className={cx(
+                              "num flex-1 rounded-lg py-1 text-xs font-bold transition",
+                              unwindPct === pct
+                                ? "bg-[#0B63F6] text-white"
+                                : "border border-slate-200 bg-white text-slate-600 hover:border-[#BFDBFE]"
+                            )}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={unwindPct}
+                        onChange={(e) => setUnwindPct(Number(e.target.value))}
+                        className="w-full accent-[#0B63F6]"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-600">{t.markets.slippage}</span>
+                      <div className="flex gap-1">
+                        {[50, 100, 200].map((bps) => (
+                          <button
+                            key={bps}
+                            type="button"
+                            onClick={() => setSlippageBps(bps)}
+                            className={cx(
+                              "num rounded-lg px-2 py-1 text-[11px] font-bold transition",
+                              slippageBps === bps
+                                ? "bg-[#0B63F6] text-white"
+                                : "border border-slate-200 bg-white text-slate-600 hover:border-[#BFDBFE]"
+                            )}
+                          >
+                            {(bps / 100).toFixed(1)}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {delevQuote && (
+                      <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-[#DBEAFE] bg-white p-3 text-xs">
+                        <div>
+                          <span className="text-slate-500">{t.markets.repayAmount}</span>
+                          <div className="num font-semibold text-slate-900">
+                            {formatUnits(delevQuote.repayAssetsAusd, 6, 2)} aUSD
+                          </div>
+                          <div className="num text-[10px] text-slate-400">
+                            {t.markets.flashFee}: {formatUnits(delevQuote.flashFeeAusd, 6, 4)} aUSD
+                          </div>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">{t.markets.collToSwap}</span>
+                          <div className="num font-semibold text-slate-900">
+                            {formatUnits(delevQuote.collToSwap, selected.collDecimals, 4)} {selected.collAsset.toUpperCase()}
+                          </div>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">{t.markets.estSurplusAusd}</span>
+                          <div className="num font-semibold text-emerald-600">
+                            {formatUnits(delevQuote.estSurplusAusd, 6, 2)} aUSD
+                          </div>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">{t.markets.remainingColl}</span>
+                          <div className="num font-semibold text-slate-900">
+                            {formatUnits(delevQuote.postCollateral, selected.collDecimals, 4)} {selected.collAsset.toUpperCase()}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {swapDesk && (
+                      <div className="flex items-center justify-between border-t border-[#DBEAFE] pt-2.5 text-[11px] text-slate-600">
+                        <span>
+                          {t.markets.deskLiquidity}:{" "}
+                          <strong className="num text-slate-900">
+                            {formatUnits(swapDesk.ausdInventory, 6, 2)} aUSD
+                          </strong>
+                        </span>
+                        <span className="num">
+                          {t.markets.deskSpread}: {(deskSpreadBps / 100).toFixed(2)}%
+                        </span>
+                      </div>
+                    )}
+
+                    {delevDeskShort && (
+                      <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                        <AlertTriangle size={14} className="shrink-0" /> {t.markets.deskInsufficient}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -607,10 +926,18 @@ export function MarketsPage() {
             <button
               type="button"
               onClick={onActionSubmit}
-              disabled={actionTab === "leverage" && (!routerActive || !isLeverageSupported || !pricesReady)}
+              disabled={
+                (actionTab === "leverage" && (!routerActive || !isLeverageSupported || !pricesReady || loopDeskShort)) ||
+                (actionTab === "deleverage" &&
+                  (!routerActive ||
+                    !isLeverageSupported ||
+                    !pricesReady ||
+                    !delevQuote?.feasible ||
+                    delevDeskShort))
+              }
               className="btn-primary w-full py-3 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {t.markets.submitAction}
+              {actionTab === "deleverage" ? t.markets.deleverageBtn : t.markets.submitAction}
             </button>
           </div>
         </Card>
@@ -630,8 +957,8 @@ export function MarketsPage() {
                 {pos.borrowShares > 0n && selected.loanAsset === "ausd" && (
                   <button
                     type="button"
-                    onClick={onDeleverageSubmit}
-                    disabled={!routerActive || !pricesReady || pos.collateral === 0n}
+                    onClick={() => handleTabChange("deleverage")}
+                    disabled={!routerActive || pos.collateral === 0n}
                     title={!routerActive ? t.markets.routerPendingNotice : undefined}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#0B63F6] transition hover:bg-[#DBEAFE] disabled:cursor-not-allowed disabled:opacity-50"
                   >

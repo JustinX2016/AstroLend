@@ -13,6 +13,7 @@ import {
   type PoRSnapshot,
   type PositionView,
   type RegistryOverview,
+  type SwapDeskOverview,
   type TxManifest,
   type VaultOverview,
 } from "@astrolend/sdk";
@@ -21,6 +22,15 @@ import { useAdena, type AdenaState } from "./useAdena";
 export interface TxSummaryItem {
   label: string;
   value: string;
+}
+
+export interface TxHistoryItem {
+  id: string;
+  timestamp: number;
+  title: string;
+  hash: string;
+  height?: string;
+  summary: TxSummaryItem[];
 }
 
 export interface PendingTxRequest {
@@ -62,15 +72,19 @@ export interface AppContextValue {
   por: PoRSnapshot | null;
   invariants: { core: InvariantResult; vault: InvariantResult };
   solvency: SolvencySnapshot | null;
+  swapDesk: SwapDeskOverview | null;
   routerActive: boolean;
   pricesUsd8: Record<string, bigint>;
   positions: Record<string, PositionView>;
   balances: ProtocolBalances;
+  txHistory: TxHistoryItem[];
   pending: PendingTxRequest | null;
   lastTxHash: string | null;
   requestTx: (req: PendingTxRequest) => void;
   closeTx: () => void;
   confirmTx: (manifest: TxManifest) => Promise<{ hash?: string; height?: string }>;
+  clearTxHistory: () => void;
+  fetchAccountSnapshot: (address: string) => Promise<{ balances: ProtocolBalances; positions: Record<string, PositionView> }>;
   refresh: () => Promise<void>;
   bridgeHealthFor: (reserveId: string) => { healthy: boolean; reason: string };
 }
@@ -268,6 +282,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     vault: { ok: true, error: "" },
   });
   const [solvency, setSolvency] = useState<SolvencySnapshot | null>(null);
+  const [swapDesk, setSwapDesk] = useState<SwapDeskOverview | null>(null);
   const [routerActive, setRouterActive] = useState(false);
   const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
     "AUSD/USD": 100_000_000n,
@@ -284,8 +299,84 @@ export function AppProvider({ children }: { children: ReactNode }) {
     salp: 0n,
     alp: 0n,
   });
+  const [txHistory, setTxHistory] = useState<TxHistoryItem[]>([]);
   const [pending, setPending] = useState<PendingTxRequest | null>(null);
   const [lastTxHash, setLastTxHash] = useState<string | null>(null);
+
+  const historyStorageKey = adena.address
+    ? `astrolend_tx_history_${net.chainId}_${adena.address}`
+    : `astrolend_tx_history_${net.chainId}_anon`;
+
+  useEffect(() => {
+    try {
+      const raw = typeof window !== "undefined" ? window.localStorage.getItem(historyStorageKey) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as TxHistoryItem[];
+        if (Array.isArray(parsed)) {
+          setTxHistory(parsed.slice(0, 25));
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setTxHistory([]);
+  }, [historyStorageKey]);
+
+  const clearTxHistory = useCallback(() => {
+    setTxHistory([]);
+    try {
+      if (typeof window !== "undefined") window.localStorage.removeItem(historyStorageKey);
+    } catch {
+      // ignore
+    }
+  }, [historyStorageKey]);
+
+  const queryAccountSnapshot = useCallback(
+    async (
+      address: string,
+      marketList: MarketOverview[]
+    ): Promise<{ balances: ProtocolBalances; positions: Record<string, PositionView> }> => {
+      const readLpSenior = async (): Promise<bigint> => {
+        if (!net.realms.perpLpVault) return 0n;
+        const raw = await client.qevalRaw(
+          `${net.realms.perpLpVault}.SeniorBalanceOf(${JSON.stringify(address)})`
+        );
+        const m = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
+        return m ? BigInt(m) : 0n;
+      };
+      const [ug, au, we, al, sa, ja, ...posArr] = await Promise.all([
+        client.getUgnotBalance(address).catch(() => 0n),
+        client.getTokenBalance(net.realms.ausd, address).catch(() => 0n),
+        net.realms.mockWeth
+          ? client.getTokenBalance(net.realms.mockWeth, address).catch(() => 0n)
+          : Promise.resolve(0n),
+        client.getTokenBalance(net.realms.vaultV1, address).catch(() => 0n),
+        readLpSenior().catch(() => 0n),
+        net.realms.perpLpVault
+          ? client.getTokenBalance(net.realms.perpLpVault, address).catch(() => 0n)
+          : Promise.resolve(0n),
+        ...marketList.map((m) => client.getPosition(m.marketId, address).catch(() => null)),
+      ]);
+      const posMap: Record<string, PositionView> = {};
+      for (const p of posArr) {
+        if (p) posMap[p.marketId] = p;
+      }
+      return {
+        balances: { ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja },
+        positions: posMap,
+      };
+    },
+    [client, net.realms.ausd, net.realms.mockWeth, net.realms.vaultV1, net.realms.perpLpVault]
+  );
+
+  const fetchAccountSnapshot = useCallback(
+    async (address: string) => {
+      const mkts = liveOnChain ? markets : await client.getMarkets().catch(() => markets);
+      return queryAccountSnapshot(address, mkts);
+    },
+    [liveOnChain, markets, client, queryAccountSnapshot]
+  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -348,34 +439,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setRouterActive(false);
         }
       }
+      if (net.realms.swapDeskV1) {
+        const deskSnap = await client.getSwapDesk().catch(() => null);
+        setSwapDesk(deskSnap);
+      }
 
       if (adena.address) {
-        const readLpSenior = async (): Promise<bigint> => {
-          if (!net.realms.perpLpVault) return 0n;
-          const raw = await client.qevalRaw(`${net.realms.perpLpVault}.SeniorBalanceOf(${JSON.stringify(adena.address)})`);
-          const m = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
-          return m ? BigInt(m) : 0n;
-        };
-        const [ug, au, we, al, sa, ja, ...posArr] = await Promise.all([
-          client.getUgnotBalance(adena.address).catch(() => 0n),
-          client.getTokenBalance(net.realms.ausd, adena.address).catch(() => 0n),
-          net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, adena.address).catch(() => 0n) : Promise.resolve(0n),
-          client.getTokenBalance(net.realms.vaultV1, adena.address).catch(() => 0n),
-          readLpSenior().catch(() => 0n),
-          net.realms.perpLpVault ? client.getTokenBalance(net.realms.perpLpVault, adena.address).catch(() => 0n) : Promise.resolve(0n),
-          ...mkts.map((m) => client.getPosition(m.marketId, adena.address).catch(() => null)),
-        ]);
-        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja });
-        const posMap: Record<string, PositionView> = {};
-        for (const p of posArr) {
-          if (p) posMap[p.marketId] = p;
-        }
-        setPositions(posMap);
+        const acc = await queryAccountSnapshot(adena.address, mkts);
+        setBalances(acc.balances);
+        setPositions(acc.positions);
       }
     } catch {
       // Realm not yet deployed on Onyx-1 -> clean preview mode
       setLiveOnChain(false);
       setRouterActive(false);
+      setSwapDesk(null);
       if (adena.address) {
         const [ug, au, we] = await Promise.all([
           client.getUgnotBalance(adena.address).catch(() => 0n),
@@ -396,7 +474,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLastSync(Date.now());
       setLoading(false);
     }
-  }, [client, adena.address, net.realms.ausd, net.realms.mockWeth, net.realms.vaultV1, net.realms.adpPerpLp, net.realms.routerV1, net.realms.perpLpVault]);
+  }, [client, adena.address, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
@@ -408,16 +486,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const confirmTx = useCallback(
     async (manifest: TxManifest) => {
       if (!adena.provider) throw new Error("Adena Wallet not detected");
+      const reqSnap = pending;
       const res = await executeManifest(adena.provider, manifest, {
         expectedChainId: net.chainId,
         expectedCaller: adena.address || undefined,
       });
       if (res.hash) setLastTxHash(res.hash);
+      if (reqSnap) {
+        const entry: TxHistoryItem = {
+          id: `${Date.now()}_${res.hash ?? Math.random().toString(36).slice(2, 8)}`,
+          timestamp: Date.now(),
+          title: reqSnap.title,
+          hash: res.hash ?? "",
+          height: res.height,
+          summary: reqSnap.summary,
+        };
+        setTxHistory((prev) => {
+          const next = [entry, ...prev].slice(0, 25);
+          try {
+            if (typeof window !== "undefined") {
+              window.localStorage.setItem(historyStorageKey, JSON.stringify(next));
+            }
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      }
       setPending(null);
       setTimeout(() => void refresh(), 2500);
       return res;
     },
-    [adena.provider, adena.address, net.chainId, refresh]
+    [adena.provider, adena.address, net.chainId, refresh, pending, historyStorageKey]
   );
 
   const bridgeHealthFor = useCallback(
@@ -447,15 +547,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         por,
         invariants,
         solvency,
+        swapDesk,
         routerActive,
         pricesUsd8,
         positions,
         balances,
+        txHistory,
         pending,
         lastTxHash,
         requestTx: (req) => setPending(req),
         closeTx: () => setPending(null),
         confirmTx,
+        clearTxHistory,
+        fetchAccountSnapshot,
         refresh,
         bridgeHealthFor,
       }}

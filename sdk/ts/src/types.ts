@@ -197,6 +197,24 @@ export interface OracleAdapterOverview {
   feeds: OracleFeedPolicyView[];
 }
 
+export interface SwapDeskAssetView {
+  assetId: string;
+  kind: AssetKind;
+  feedId: string;
+  oracleSource: string;
+  spreadBps: number;
+  inventory: bigint;
+  enabled: boolean;
+}
+
+export interface SwapDeskOverview {
+  paused: boolean;
+  address: string;
+  ausdInventory: bigint;
+  ugnotInventory: bigint;
+  assets: SwapDeskAssetView[];
+}
+
 export interface InvariantResult {
   ok: boolean;
   error: string;

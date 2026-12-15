@@ -29,6 +29,7 @@ import type {
   PositionView,
   PullOptions,
   RegistryOverview,
+  SwapDeskOverview,
   TxManifest,
   VaultOverview,
 } from "./types.js";
@@ -233,6 +234,28 @@ export function decodeOracleAdapter(o: JsonObj): OracleAdapterOverview {
   };
 }
 
+export function decodeSwapDesk(o: JsonObj): SwapDeskOverview {
+  const assets = Array.isArray(o.assets) ? o.assets : [];
+  return {
+    paused: toBool(o.paused),
+    address: toStr(o.address),
+    ausdInventory: toBig(o.ausd_inventory),
+    ugnotInventory: toBig(o.ugnot_inventory),
+    assets: assets.map((a) => {
+      const obj = a as JsonObj;
+      return {
+        assetId: toStr(obj.asset_id),
+        kind: toNum(obj.kind) as AssetKind,
+        feedId: toStr(obj.feed_id),
+        oracleSource: toStr(obj.oracle_source),
+        spreadBps: toNum(obj.spread_bps),
+        inventory: toBig(obj.inventory),
+        enabled: toBool(obj.enabled),
+      };
+    }),
+  };
+}
+
 // ---------------- Client ----------------
 
 export interface AstroLendClientOptions {
@@ -339,6 +362,11 @@ export class AstroLendClient {
 
   async getOracleAdapter(): Promise<OracleAdapterOverview> {
     return decodeOracleAdapter(await this.qevalJSON<JsonObj>(`${this.config.realms.oracleAdapter}.ExportOracleAdapterJSON()`));
+  }
+
+  async getSwapDesk(): Promise<SwapDeskOverview | null> {
+    if (!this.config.realms.swapDeskV1) return null;
+    return decodeSwapDesk(await this.qevalJSON<JsonObj>(`${this.config.realms.swapDeskV1}.ExportSwapDeskJSON()`));
   }
 
   async getPoRSnapshot(): Promise<PoRSnapshot> {

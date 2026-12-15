@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { CheckCircle2, ExternalLink, Info } from "lucide-react";
 import { Header, type PageTab } from "./components/Header";
 import { TxModal } from "./components/TxModal";
@@ -6,7 +6,8 @@ import { I18nProvider, useI18n } from "./lib/i18n";
 import { AppProvider, useApp } from "./lib/useProtocolData";
 import { OverviewPage } from "./pages/OverviewPage";
 import { EarnVaultPage } from "./pages/EarnVaultPage";
-import { MarketsPage } from "./pages/MarketsPage";
+import { MarketsPage, type ActionTab } from "./pages/MarketsPage";
+import { PortfolioPage } from "./pages/PortfolioPage";
 import { RiskMonitorPage } from "./pages/RiskMonitorPage";
 import { DocsPage } from "./pages/DocsPage";
 
@@ -14,6 +15,16 @@ function AppShell() {
   const { t } = useI18n();
   const { liveOnChain, lastTxHash, net } = useApp();
   const [tab, setTab] = useState<PageTab>("overview");
+  const [marketIntent, setMarketIntent] = useState<{ marketId?: string; tab?: ActionTab } | null>(null);
+
+  const openMarket = useCallback((marketId: string, actionTab?: ActionTab) => {
+    setMarketIntent({ marketId, tab: actionTab });
+    setTab("markets");
+  }, []);
+
+  const clearMarketIntent = useCallback(() => {
+    setMarketIntent(null);
+  }, []);
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
@@ -48,7 +59,16 @@ function AppShell() {
 
         {tab === "overview" && <OverviewPage onNavigate={setTab} />}
         {tab === "earn" && <EarnVaultPage />}
-        {tab === "markets" && <MarketsPage />}
+        {tab === "markets" && (
+          <MarketsPage
+            initialMarketId={marketIntent?.marketId}
+            initialTab={marketIntent?.tab}
+            onConsumedIntent={clearMarketIntent}
+          />
+        )}
+        {tab === "portfolio" && (
+          <PortfolioPage onOpenMarket={openMarket} onOpenEarn={() => setTab("earn")} />
+        )}
         {tab === "risk" && <RiskMonitorPage />}
         {tab === "docs" && <DocsPage />}
       </main>
