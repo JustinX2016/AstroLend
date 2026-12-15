@@ -171,7 +171,7 @@ $AstroLendDag = @(
     @{ Level = 3; Kind = "r"; Rel = "oracle_adapter" },
     @{ Level = 3; Kind = "r"; Rel = "adp_perp_lp" },
     @{ Level = 3; Kind = "r"; Rel = "swap_desk_v1" },
-    @{ Level = 3; Kind = "r"; Rel = "adp_astrolock" },
+    @{ Level = 3; Kind = "r"; Rel = "adp_astrolock_v1" },
     @{ Level = 3; Kind = "r"; Rel = "registry" },
     # Level 4: Curated Vault & 1-Click Leverage Router
     @{ Level = 4; Kind = "r"; Rel = "vault_v1" },
@@ -217,7 +217,7 @@ if (-not $SkipTests) {
             "./r/astrolend/core_v1", "./r/astrolend/irm_adaptive",
             "./r/astrolend/oracle_adapter", "./r/astrolend/registry",
             "./r/astrolend/vault_v1", "./r/astrolend/adp_perp_lp",
-            "./r/astrolend/adp_astrolock", "./r/astrolend/swap_desk_v1", "./r/astrolend/router_v1"
+            "./r/astrolend/adp_astrolock_v1", "./r/astrolend/swap_desk_v1", "./r/astrolend/router_v1"
         )
     } finally {
         Pop-Location
@@ -626,7 +626,7 @@ $CorePath      = "gno.land/r/$Namespace/$Prefix/core_v1"
 $IrmPath       = "gno.land/r/$Namespace/$Prefix/irm_adaptive"
 $AdapterPath   = "gno.land/r/$Namespace/$Prefix/oracle_adapter"
 $AdpPerpLpPath  = "gno.land/r/$Namespace/$Prefix/adp_perp_lp"
-$AdpLockPath    = "gno.land/r/$Namespace/$Prefix/adp_astrolock"
+$AdpLockPath    = "gno.land/r/$Namespace/$Prefix/adp_astrolock_v1"
 $DeskPath       = "gno.land/r/$Namespace/$Prefix/swap_desk_v1"
 $RegistryPath   = "gno.land/r/$Namespace/$Prefix/registry"
 $VaultPath      = "gno.land/r/$Namespace/$Prefix/vault_v1"

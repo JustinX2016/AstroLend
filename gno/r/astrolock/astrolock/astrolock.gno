@@ -17,7 +17,6 @@ type Lock struct {
 	Owner           address
 	Creator         address
 	FeeRecipient    address
-	pendingOwner    address
 	AdapterID       string
 	AssetPath       string
 	TokenID         string
@@ -134,35 +133,26 @@ func LockLPPosition(
 	return l.ID
 }
 
-func ProposeLockOwnershipTransfer(cur realm, lockID uint64, newOwner address) {
+func SetFeeRecipient(cur realm, lockID uint64, newRecipient address) {
 	caller := cur.Previous().Address()
 	l := mustGetLock(lockID)
-	if l.Withdrawn || l.Owner != caller || !newOwner.IsValid() || newOwner == realmAddr {
-		panic("cannot propose lock transfer")
+	if l.Withdrawn || l.Owner != caller || !newRecipient.IsValid() {
+		panic("unauthorized: cannot set fee recipient")
 	}
-	l.pendingOwner = newOwner
-}
-
-func AcceptLockOwnership(cur realm, lockID uint64) {
-	caller := cur.Previous().Address()
-	l := mustGetLock(lockID)
-	if l.Withdrawn || !l.pendingOwner.IsValid() || caller != l.pendingOwner {
-		panic("unauthorized: caller is not pending owner")
-	}
-	l.Owner = caller
-	l.FeeRecipient = caller
-	l.pendingOwner = ""
+	l.FeeRecipient = newRecipient
 }
 
 func TransferLockOwnership(cur realm, lockID uint64, newOwner address) {
 	caller := cur.Previous().Address()
 	l := mustGetLock(lockID)
-	if l.Withdrawn || l.Owner != caller || !newOwner.IsValid() || newOwner == realmAddr {
+	if l.Withdrawn || l.Owner != caller || !newOwner.IsValid() || newOwner == realmAddr || newOwner == l.Owner {
 		panic("cannot transfer lock ownership")
 	}
+	oldOwner := l.Owner
 	l.Owner = newOwner
-	l.FeeRecipient = newOwner
-	l.pendingOwner = ""
+	if l.FeeRecipient == oldOwner {
+		l.FeeRecipient = newOwner
+	}
 }
 
 func CollectLPFees(cur realm, lockID uint64) string {
@@ -211,14 +201,13 @@ func GetLockJSON(lockID uint64) string {
 		types.EscapeJSON(meta.Unclaimed1),
 	)
 	return ufmt.Sprintf(
-		`{"id":%d,"kind":"%s","status":"%s","owner":"%s","creator":"%s","feeRecipient":"%s","pendingOwner":"%s","adapterId":"%s","assetPath":"%s","tokenId":"%s","tokenName":"%s","tokenSymbol":"%s","tokenDecimals":%d,"amount":"%d","withdrawn":%t,"feeClaimCount":%d,"lastFeeSummary":"%s","title":"%s","position":%s}`,
+		`{"id":%d,"kind":"%s","status":"%s","owner":"%s","creator":"%s","feeRecipient":"%s","adapterId":"%s","assetPath":"%s","tokenId":"%s","tokenName":"%s","tokenSymbol":"%s","tokenDecimals":%d,"amount":"%d","withdrawn":%t,"feeClaimCount":%d,"lastFeeSummary":"%s","title":"%s","position":%s}`,
 		l.ID,
 		string(l.Kind),
 		string(status),
 		types.EscapeJSON(l.Owner.String()),
 		types.EscapeJSON(l.Creator.String()),
 		types.EscapeJSON(l.FeeRecipient.String()),
-		types.EscapeJSON(l.pendingOwner.String()),
 		types.EscapeJSON(l.AdapterID),
 		types.EscapeJSON(l.AssetPath),
 		types.EscapeJSON(l.TokenID),

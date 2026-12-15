@@ -1,14 +1,14 @@
-// Package adp_astrolock bridges AstroLend's immutable core_v1 to AstroLock & AstroSwap
+// Package adp_astrolock_v1 bridges AstroLend's immutable core_v1 to AstroLock & AstroSwap
 // for Self-Repaying LP Loans ("allp" collateral + "astrolock_nav_v1" Fair-LP NAV oracle).
 //
 // Key properties:
 //   - Non-destructive LP custody: LP Position NFTs remain locked inside AstroLock at all times.
-//   - 2-step safe custody: Borrower proposes ownership transfer -> PledgeLock calls AcceptLockOwnership,
-//     setting Owner = adp_astrolock and FeeRecipient = adp_astrolock.
+//   - Front-run-proof custody: Borrower calls ReservePledge(lockID) -> astrolock.TransferLockOwnership(lockID, selfAddr)
+//     -> PledgeLock(lockID, packedObs), which verifies pendingPledgers[lockID] == caller and ensures FeeRecipient == selfAddr.
 //   - Self-Repaying Loop: Anyone/Keeper calls HarvestAndRepay(lockID, marketID, packedObs) to collect
 //     accrued DEX trading fees, convert via swap_desk_v1 into aUSD, and repay core_v1 debt automatically.
 //   - Flash-swap-resistant Fair-LP valuation using 128-bit integer geometric mean + pool safety haircut.
-package adp_astrolock
+package adp_astrolock_v1
 
 import (
 	"chain"
@@ -53,6 +53,7 @@ const (
 var (
 	ErrAlreadyPledged  = errors.New("adp_astrolock: lock already pledged")
 	ErrLockNotPledged  = errors.New("adp_astrolock: lock not actively pledged")
+	ErrNotReserved     = errors.New("adp_astrolock: lock pledge not reserved by caller")
 	ErrPoolNotEnabled  = errors.New("adp_astrolock: pool not enabled")
 	ErrInvalidLock     = errors.New("adp_astrolock: lock does not meet custody/LP requirements")
 	ErrTooManyLocks    = errors.New("adp_astrolock: active pledged locks cap reached")
@@ -116,6 +117,7 @@ var (
 
 	poolConfigs       avl.Tree // poolKey -> *PoolConfig
 	poolOrder         []string
+	pendingPledgers   avl.Tree // padLockID(lockID) -> address
 	pledgedLocks      avl.Tree // padID(lockID) -> *PledgedLock
 	activeLockIDs     []uint64
 	balances          avl.Tree // addr -> uint64
@@ -532,7 +534,8 @@ func resolveVerifiedFeed(cur realm, feedID, obs string, cache map[string]uint64)
 	if oracle_adapter.OracleHandle().IsSafeMode(feedID) {
 		return 0, false
 	}
-	px, _, ok := oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), feedID, feedID, obs)
+	singleObs, _ := splitObsPair(obs)
+	px, _, ok := oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), feedID, feedID, singleObs)
 	if !ok || px == 0 {
 		return 0, false
 	}
@@ -693,10 +696,9 @@ func sumPortfolioValueVerified(cur realm, packedObs string) (uint64, bool) {
 
 // ---------------------------------------------------------------- Lock Custody Lifecycle
 
-// PledgeLock accepts custody of an AstroLock LP position NFT (after borrower calls
-// astrolock.ProposeLockOwnershipTransfer(lockID, adp_astrolock.Address())) and mints
-// proportional "allp" receipt collateral units to the caller.
-func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
+// ReservePledge commits the caller as the exclusive pledger of lockID before they call
+// astrolock.TransferLockOwnership(lockID, adp_astrolock_v1.Address()), eliminating any front-run window.
+func ReservePledge(cur realm, lockID uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
 	if paused {
@@ -714,22 +716,97 @@ func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
 		panic(ErrAlreadyPledged)
 	}
 
+	lockJSON := astrolock.GetLockJSON(lockID)
+	if jsonGetString(lockJSON, "kind") != "lp_nft" ||
+		jsonGetBool(lockJSON, "withdrawn") ||
+		jsonGetString(lockJSON, "owner") != caller.String() ||
+		jsonGetString(lockJSON, "adapterId") != "astroswap" {
+		panic(ErrInvalidLock)
+	}
+	pendingPledgers.Set(pkey, caller)
+	chain.Emit("AstroLockPledgeReserved", "lock_id", strconv.FormatUint(lockID, 10), "depositor", caller.String())
+}
+
+// CancelReservePledge clears a pending reservation by the reserver or protocol admin.
+func CancelReservePledge(cur realm, lockID uint64) {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	caller := cur.Previous().Address()
+	pkey := padLockID(lockID)
+	rv := pendingPledgers.Get(pkey)
+	if rv == nil {
+		panic(ErrNotReserved)
+	}
+	reserver := rv.(address)
+	if caller != reserver && caller != admin {
+		panic(types.ErrUnauthorized)
+	}
+	pendingPledgers.Remove(pkey)
+	chain.Emit("AstroLockPledgeCancelled", "lock_id", strconv.FormatUint(lockID, 10), "caller", caller.String())
+}
+
+// RescueUnpledgedLock lets admin recover an unpledged lock mistakenly transferred directly without PledgeLock.
+func RescueUnpledgedLock(cur realm, lockID uint64, to address) {
+	assertAdmin(cur)
+	enterNonReentrant()
+	defer exitNonReentrant()
+	if !to.IsValid() || to == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	pkey := padLockID(lockID)
+	if old := pledgedLocks.Get(pkey); old != nil && old.(*PledgedLock).Active {
+		panic(ErrAlreadyPledged)
+	}
+	lockJSON := astrolock.GetLockJSON(lockID)
+	if jsonGetBool(lockJSON, "withdrawn") || jsonGetString(lockJSON, "owner") != selfAddr.String() {
+		panic(ErrInvalidLock)
+	}
+	pendingPledgers.Remove(pkey)
+	astrolock.TransferLockOwnership(cross(cur), lockID, to)
+	chain.Emit("AstroLockUnpledgedRescued", "lock_id", strconv.FormatUint(lockID, 10), "to", to.String())
+}
+
+// PledgeLock finalizes custody of a reserved AstroLock LP position NFT after the borrower calls
+// astrolock.TransferLockOwnership(lockID, adp_astrolock_v1.Address()), ensures FeeRecipient == selfAddr,
+// and mints proportional "allp" receipt collateral units to the reserving caller.
+func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	if paused {
+		panic(types.ErrPaused)
+	}
+	caller := cur.Previous().Address()
+	if !caller.IsValid() || caller == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	if len(activeLockIDs) >= MaxPledgedLocks {
+		panic(ErrTooManyLocks)
+	}
+	pkey := padLockID(lockID)
+	if old := pledgedLocks.Get(pkey); old != nil && old.(*PledgedLock).Active {
+		panic(ErrAlreadyPledged)
+	}
+	rv := pendingPledgers.Get(pkey)
+	if rv == nil || rv.(address) != caller {
+		panic(ErrNotReserved)
+	}
+
 	prePortfolioUSD6, okPre := sumPortfolioValueVerified(cur, packedObs)
 	if !okPre {
 		panic(types.ErrStalePrice)
 	}
 
-	// Pull lock ownership atomically; AstroLock automatically sets FeeRecipient = selfAddr.
-	astrolock.AcceptLockOwnership(cross(cur), lockID)
-
 	lockJSON := astrolock.GetLockJSON(lockID)
 	if jsonGetString(lockJSON, "kind") != "lp_nft" ||
 		jsonGetBool(lockJSON, "withdrawn") ||
 		jsonGetString(lockJSON, "owner") != selfAddr.String() ||
-		jsonGetString(lockJSON, "feeRecipient") != selfAddr.String() ||
 		jsonGetString(lockJSON, "adapterId") != "astroswap" {
 		panic(ErrInvalidLock)
 	}
+	if jsonGetString(lockJSON, "feeRecipient") != selfAddr.String() {
+		astrolock.SetFeeRecipient(cross(cur), lockID, selfAddr)
+	}
+	pendingPledgers.Remove(pkey)
 	poolKey := jsonGetString(lockJSON, "poolKey")
 	tokenID := jsonGetString(lockJSON, "tokenId")
 	liq, okLiq := jsonGetU64(lockJSON, "liquidity")
@@ -1353,7 +1430,7 @@ func ExportAstroLockAdapterJSON() string {
 func Render(_ string) string {
 	nav, _ := QuoteShareNavUSD8()
 	var b strings.Builder
-	b.WriteString("# AstroLend × AstroLock Self-Repaying LP Adapter (`adp_astrolock`)\n\n")
+	b.WriteString("# AstroLend × AstroLock Self-Repaying LP Adapter (`adp_astrolock_v1`)\n\n")
 	b.WriteString("- **`allp` NAV (USD8)**: `" + strconv.FormatUint(nav, 10) + "`\n")
 	b.WriteString("- **Active Pledged Locks**: `" + strconv.Itoa(len(activeLockIDs)) + "`\n")
 	b.WriteString("- **Total `allp` Receipt Supply**: `" + strconv.FormatUint(totalSupply, 10) + "`\n")

@@ -1,4 +1,4 @@
-package adp_astrolock
+package adp_astrolock_v1
 
 import (
 	"chain"
@@ -149,10 +149,25 @@ func TestSelfRepayingLPLoanAndNonDestructiveLiquidation(cur realm, t *testing.T)
 	ausd.Approve(cross(cur), astroswap.VaultAddress(), 20_000_000)
 	nftID := astroswap.AddLiquidity(cross(cur), mock_weth.RegistryKey, ausd.RegistryKey, 30, 1_000_000_000, 20_000_000, 0, 0)
 	astroswap.Approve(cross(cur), astroswap.VaultAddress(), nftID)
-	lockID := astrolock.LockLPPosition(cross(cur), "astroswap", nftID, t0+86400*180, false, 0, alice, "Test LP", "Self-repaying")
-	astrolock.ProposeLockOwnershipTransfer(cross(cur), lockID, Address())
+	// Intentionally set initial feeRecipient = trader (third party) to verify PledgeLock forces FeeRecipient = Address().
+	lockID := astrolock.LockLPPosition(cross(cur), "astroswap", nftID, t0+86400*180, false, 0, trader, "Test LP", "Self-repaying")
+	ReservePledge(cross(cur), lockID)
+	astrolock.TransferLockOwnership(cross(cur), lockID, Address())
 
+	// Front-runner trying to steal Alice's newly transferred lock MUST fail ErrNotReserved.
+	setCtx(liq, t0+1)
+	rFrontRun := revive(func() {
+		PledgeLock(cross(cur), lockID, testGnot200)
+	})
+	if rFrontRun == nil {
+		t.Fatal("expected front-runner PledgeLock without reservation to fail")
+	}
+
+	setCtx(alice, t0+1)
 	shares := PledgeLock(cross(cur), lockID, testGnot200)
+	if jsonGetString(astrolock.GetLockJSON(lockID), "feeRecipient") != Address().String() {
+		t.Fatalf("expected PledgeLock to normalize feeRecipient to adapter %s, got %s", Address().String(), astrolock.GetLockJSON(lockID))
+	}
 	if shares == 0 || BalanceOf(alice) != shares {
 		t.Fatalf("unexpected pledged shares: %d bal=%d", shares, BalanceOf(alice))
 	}

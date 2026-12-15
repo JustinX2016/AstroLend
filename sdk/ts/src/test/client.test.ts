@@ -43,6 +43,25 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   assert.equal(salpTx.messages[0]!.value.func, "SeniorApprove");
   assert.equal(salpTx.messages[0]!.value.args[0], derivePkgAddress(cl.config.realms.adpPerpLp!));
 
+  // ALLP (kind=2) skips perpLpVault.Approve and emits atomic 3-msg ReservePledge -> TransferLockOwnership -> PledgeLock
+  const allpColTx = cl.buildSupplyCollateralTx({
+    caller: ALICE,
+    market: { marketId: "mkt_allp_ausd", collKind: 2, collAsset: "allp", collTokenKey: "allp" },
+    amount: 10_000_000n,
+  });
+  assert.equal(allpColTx.messages.length, 1);
+  assert.equal(allpColTx.messages[0]!.value.func, "SupplyCollateral");
+
+  const pledgeTx = cl.buildProposeAndPledgeLock({ caller: ALICE, lockId: 2, packedObs: "obs_gnot" });
+  assert.equal(pledgeTx.messages.length, 3);
+  assert.equal(pledgeTx.messages[0]!.value.pkg_path, cl.config.realms.adpAstroLock);
+  assert.equal(pledgeTx.messages[0]!.value.func, "ReservePledge");
+  assert.equal(pledgeTx.messages[1]!.value.pkg_path, cl.config.realms.astrolock);
+  assert.equal(pledgeTx.messages[1]!.value.func, "TransferLockOwnership");
+  assert.equal(pledgeTx.messages[1]!.value.args[1], derivePkgAddress(cl.config.realms.adpAstroLock!));
+  assert.equal(pledgeTx.messages[2]!.value.pkg_path, cl.config.realms.adpAstroLock);
+  assert.equal(pledgeTx.messages[2]!.value.func, "PledgeLock");
+
   // Wave 3 1-Click LeverageLong bundles SeniorApprove + SetAuth(true) + LeverageLong + SetAuth(false)
   const levTx = cl.buildLeverageLongTx({
     caller: ALICE,

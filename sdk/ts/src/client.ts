@@ -496,6 +496,10 @@ export class AstroLendClient {
       return { pre: [], send: `${amount.toString()}ugnot` };
     }
     if (kind === 2) {
+      // "allp" receipts live inside adp_astrolock_v1's internal ledger; TransferIn debits directly without lp_vault approval.
+      if (tokenKey === "allp") {
+        return { pre: [], send: "" };
+      }
       const lpVault = this.config.realms.perpLpVault;
       if (!lpVault) throw new Error("perpLpVault realm is not configured for AssetCustomAdapter");
       // core_v1 pulls sALP/ALP through adpPerpLp (which calls lp_vault.SeniorTransferFrom/TransferFrom).
@@ -833,7 +837,8 @@ export class AstroLendClient {
     return this.manifest(
       "Pledge AstroLock LP",
       [
-        this.call(caller, locker, "ProposeLockOwnershipTransfer", [id.toString(), adpAddr]),
+        this.call(caller, adp, "ReservePledge", [id.toString()]),
+        this.call(caller, locker, "TransferLockOwnership", [id.toString(), adpAddr]),
         this.call(caller, adp, "PledgeLock", [id.toString(), assertPackedObs(p.packedObs)]),
       ],
       GAS_PRESETS.pledgeLock
