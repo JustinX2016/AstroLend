@@ -424,7 +424,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         desc: "Increasing vault exposure caps waits a mandatory 24 hours; cutting caps or draining stressed liquidity executes immediately with zero delay.",
       },
       {
-        title: "Perp LP Cooldown & Cooldown Guard",
+        title: "Perp LP NAV & Cooldown Guard",
         badge: "Perp Integration",
         desc: "Values sALP and ALP strictly from AstroPerpetual vault net equity and enforces cooldown maturity so unstaked tokens remain safe for liquidators.",
       },
@@ -451,7 +451,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
     roadmapSubtitle: "Transparent delivery track from live testnet validation to full ecosystem credit and gnoland-1 mainnet.",
     roadmapPhases: [
       {
-        phase: "Live Now · Baseline + Wave 3 + Gói A",
+        phase: "Live Now · Baseline + Wave 3 + Unwind UX",
         status: "live",
         statusLabel: "Live on Onyx-1",
         title: "Core, Curated Vault, 1-Click Router & Portfolio",

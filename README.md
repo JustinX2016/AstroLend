@@ -124,7 +124,7 @@ cd ..
 
 - **6 Real-Yield Revenue Streams:** Protocol Reserve Cut (`10%–15%`), Liquidation Insurance Split (`20%` of LIF), Flash-Loan Fee (`0.05%`), Prime Vault Dual Fees (`0.5%` Mgmt + `10%` Perf on net yield), B2B White-Label Vaults (`80%` Curator / `20%` Platform), and Swap Desk Spreads (`0.20%`) + Future LP Credit Fees.
 - **Execution Track:**
-  1. **Done (`astrolend_v2` + Gói A):** 3-layer core, `adp_perp_lp`, `swap_desk_v1`, `router_v1` `LeverageLong`/`Deleverage`, `1-Click Unwind` UI, `Portfolio` Watch Mode, and full `EN/VI/ZH/TR` Docs.
+  1. **Done (`astrolend_v2` + Unwind & Portfolio UX):** 3-layer core, `adp_perp_lp`, `swap_desk_v1`, `router_v1` `LeverageLong`/`Deleverage`, `1-Click Unwind` UI, `Portfolio` Watch Mode, and full `EN/VI/ZH/TR` Docs.
   2. **Phase 1 (Next):** Same-block verified oracle price caching (target `< 200M` loop gas), funded live Keeper (`DRY_RUN=false`), PoR & liquidation chaos drills, VPS watchdogs.
   3. **Phase 2:** `adp_astrolock` Self-Repaying LP loans + `router_v1` GnoSwap AMM / AstroUSD PSM aggregation.
   4. **Phase 3–4:** B2B Vault Factory (`80/20`), Multisig Timelock handover, differential fuzzing (`1M+` runs), external security audit & guarded `gnoland-1` Mainnet launch.
