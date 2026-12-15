@@ -19,6 +19,7 @@ import type {
   AdenaProvider,
   Amount,
   AstroLendNetworkConfig,
+  AstroLockAdapterOverview,
   AssetKind,
   BorrowPositionRow,
   InvariantResult,
@@ -52,6 +53,9 @@ export const GAS_PRESETS = {
   vaultDeposit: 70_000_000,
   vaultWithdraw: 70_000_000,
   faucet: 15_000_000,
+  pledgeLock: 180_000_000,
+  unpledgeLock: 90_000_000,
+  harvestRepay: 180_000_000,
   leverageLong: 450_000_000,
   deleverage: 450_000_000,
 } as const;
@@ -256,6 +260,37 @@ export function decodeSwapDesk(o: JsonObj): SwapDeskOverview {
   };
 }
 
+export function decodeAstroLockAdapter(o: JsonObj): AstroLockAdapterOverview {
+  const locks = Array.isArray(o.locks) ? o.locks : [];
+  return {
+    paused: toBool(o.paused),
+    address: toStr(o.address),
+    boundMarketId: toStr(o.bound_market_id),
+    allpNavUsd8: toBig(o.allp_nav_usd8),
+    allpValid: toBool(o.allp_valid),
+    safeMode: toBool(o.safe_mode),
+    totalSupply: toBig(o.total_supply),
+    activeLockCount: toNum(o.active_lock_count),
+    harvestFeeBps: toNum(o.harvest_fee_bps),
+    keeperBountyBps: toNum(o.keeper_bounty_bps),
+    totalRepaidAusd: toBig(o.total_repaid_ausd),
+    totalHarvests: toBig(o.total_harvests),
+    locks: locks.map((l) => {
+      const obj = l as JsonObj;
+      return {
+        lockId: toBig(obj.lock_id),
+        poolKey: toStr(obj.pool_key),
+        tokenId: toStr(obj.token_id),
+        liquidity: toBig(obj.liquidity),
+        depositor: toStr(obj.depositor),
+        shares: toBig(obj.shares),
+        harvestCount: toBig(obj.harvest_count),
+        totalRepaidAusd: toBig(obj.total_repaid_ausd),
+      };
+    }),
+  };
+}
+
 // ---------------- Client ----------------
 
 export interface AstroLendClientOptions {
@@ -367,6 +402,21 @@ export class AstroLendClient {
   async getSwapDesk(): Promise<SwapDeskOverview | null> {
     if (!this.config.realms.swapDeskV1) return null;
     return decodeSwapDesk(await this.qevalJSON<JsonObj>(`${this.config.realms.swapDeskV1}.ExportSwapDeskJSON()`));
+  }
+
+  async getAstroLockAdapter(): Promise<AstroLockAdapterOverview | null> {
+    if (!this.config.realms.adpAstroLock) return null;
+    return decodeAstroLockAdapter(
+      await this.qevalJSON<JsonObj>(`${this.config.realms.adpAstroLock}.ExportAstroLockAdapterJSON()`)
+    );
+  }
+
+  async getAstroLockBalance(owner: string): Promise<bigint> {
+    if (!this.config.realms.adpAstroLock) return 0n;
+    const addr = assertAddress(owner, "owner");
+    const raw = await this.qevalRaw(`${this.config.realms.adpAstroLock}.BalanceOf(${quoteGno(addr)})`);
+    const v = raw.match(/\((-?\d+)\s+uint64\)/)?.[1];
+    return v ? BigInt(v) : 0n;
   }
 
   async getPoRSnapshot(): Promise<PoRSnapshot> {
@@ -773,9 +823,66 @@ export class AstroLendClient {
     );
   }
 
+  buildProposeAndPledgeLock(p: { caller: string; lockId: Amount; packedObs?: string }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    const locker = this.config.realms.astrolock;
+    if (!adp || !locker) throw new Error("adpAstroLock or astrolock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const id = toU64(p.lockId, "lockId");
+    const adpAddr = derivePkgAddress(adp);
+    return this.manifest(
+      "Pledge AstroLock LP",
+      [
+        this.call(caller, locker, "ProposeLockOwnershipTransfer", [id.toString(), adpAddr]),
+        this.call(caller, adp, "PledgeLock", [id.toString(), assertPackedObs(p.packedObs)]),
+      ],
+      GAS_PRESETS.pledgeLock
+    );
+  }
+
+  buildUnpledgeLock(p: { caller: string; lockId: Amount }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    if (!adp) throw new Error("adpAstroLock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const id = toU64(p.lockId, "lockId");
+    return this.manifest(
+      "Unpledge AstroLock LP",
+      [this.call(caller, adp, "UnpledgeLock", [id.toString()])],
+      GAS_PRESETS.unpledgeLock
+    );
+  }
+
+  buildClaimLock(p: { caller: string; lockId: Amount }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    if (!adp) throw new Error("adpAstroLock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const id = toU64(p.lockId, "lockId");
+    return this.manifest(
+      "Claim Seized AstroLock LP",
+      [this.call(caller, adp, "ClaimLock", [id.toString()])],
+      GAS_PRESETS.unpledgeLock
+    );
+  }
+
+  buildHarvestAndRepay(p: { caller: string; lockId: Amount; marketId?: string; packedObs?: string }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    if (!adp) throw new Error("adpAstroLock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const id = toU64(p.lockId, "lockId");
+    const mId = p.marketId ? assertSafeId(p.marketId, "marketId") : "";
+    return this.manifest(
+      "Harvest LP Fees & Auto-Repay",
+      [this.call(caller, adp, "HarvestAndRepay", [id.toString(), mId, assertPackedObs(p.packedObs)])],
+      GAS_PRESETS.harvestRepay
+    );
+  }
+
   private resolveOracleFeedId(feedId: string): string {
     if (feedId === "AUSD/USD" || feedId === "SALP/USD" || feedId === "ALP/USD") {
       return "USDC/USD";
+    }
+    if (feedId === "ALLP/USD") {
+      return "GNOT/USD";
     }
     return feedId;
   }

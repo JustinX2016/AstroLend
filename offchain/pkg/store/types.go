@@ -165,6 +165,33 @@ type PerpAdapterSnapshot struct {
 	AlpValid    bool   `json:"alp_valid"`
 }
 
+type PledgedLockSummary struct {
+	LockID          uint64 `json:"lock_id"`
+	PoolKey         string `json:"pool_key"`
+	TokenID         string `json:"token_id"`
+	Liquidity       uint64 `json:"liquidity"`
+	Depositor       string `json:"depositor"`
+	Shares          uint64 `json:"shares"`
+	HarvestCount    uint64 `json:"harvest_count"`
+	TotalRepaidAusd uint64 `json:"total_repaid_ausd"`
+}
+
+type AstroLockAdapterSnapshot struct {
+	Paused          bool                 `json:"paused"`
+	Address         string               `json:"address"`
+	BoundMarketID   string               `json:"bound_market_id"`
+	AllpNavUSD8     uint64               `json:"allp_nav_usd8"`
+	AllpValid       bool                 `json:"allp_valid"`
+	SafeMode        bool                 `json:"safe_mode"`
+	TotalSupply     uint64               `json:"total_supply"`
+	ActiveLockCount int                  `json:"active_lock_count"`
+	HarvestFeeBps   uint64               `json:"harvest_fee_bps"`
+	KeeperBountyBps uint64               `json:"keeper_bounty_bps"`
+	TotalRepaidAusd uint64               `json:"total_repaid_ausd"`
+	TotalHarvests   uint64               `json:"total_harvests"`
+	Locks           []PledgedLockSummary `json:"locks"`
+}
+
 type InvariantResult struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error"`
@@ -181,6 +208,7 @@ type ProtocolSnapshot struct {
 	Vault           VaultSnapshot                 `json:"vault"`
 	Registry        RegistrySnapshot              `json:"registry"`
 	OracleAdapter   OracleAdapterSnapshot         `json:"oracle_adapter"`
+	AstroLock       *AstroLockAdapterSnapshot     `json:"astro_lock,omitempty"`
 	PoR             oracle.PoRRealmState          `json:"por"`
 	Prices          map[string]oracle.PriceBundle `json:"prices"`
 	CoreInvariant   InvariantResult               `json:"core_invariant"`
@@ -214,9 +242,10 @@ type SolvencyReport struct {
 	BlockHeight       int64                `json:"block_height"`
 	CheckedAt         time.Time            `json:"checked_at"`
 	Healthy           bool                 `json:"healthy"`
-	CoreInvariant     InvariantResult      `json:"core_invariant"`
-	VaultInvariant    InvariantResult      `json:"vault_invariant"`
-	SwapDeskInvariant *InvariantResult     `json:"swap_desk_invariant,omitempty"`
+	CoreInvariant      InvariantResult      `json:"core_invariant"`
+	VaultInvariant     InvariantResult      `json:"vault_invariant"`
+	SwapDeskInvariant  *InvariantResult     `json:"swap_desk_invariant,omitempty"`
+	AstroLockInvariant *InvariantResult     `json:"astro_lock_invariant,omitempty"`
 	Bridges           []BridgeHealthReport `json:"bridges"`
 	Markets           []MarketRiskSummary  `json:"markets"`
 	VaultTotalAssets  uint64               `json:"vault_total_assets"`

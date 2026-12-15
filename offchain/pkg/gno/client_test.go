@@ -91,7 +91,14 @@ func TestBroadcasterValidationAndGasOverride(t *testing.T) {
 		t.Fatalf("CallWithGas = %q, err=%v", out, err)
 	}
 	joined := strings.Join(capturedArgs, " ")
-	if !strings.Contains(joined, "-gas-wanted=140000000") || capturedStdin != "secret\n" {
+	if !strings.Contains(joined, "-gas-wanted=140000000") || !strings.Contains(joined, "-gas-fee=1000000ugnot") || capturedStdin != "secret\n" {
 		t.Fatalf("unexpected args=%q stdin=%q", joined, capturedStdin)
+	}
+	out2, err2 := b.CallWithGas(context.Background(), "gno.land/r/astrolend/core_v1", "Liquidate", []string{"mkt1", "g1abc", "0", "100", "g1rec", ""}, "", 300_000_000)
+	if err2 != nil || out2 != "OK" {
+		t.Fatalf("CallWithGas 300M = %q, err=%v", out2, err2)
+	}
+	if !strings.Contains(strings.Join(capturedArgs, " "), "-gas-fee=1500000ugnot") {
+		t.Fatalf("expected scaled -gas-fee=1500000ugnot for 300M gas, got %v", capturedArgs)
 	}
 }

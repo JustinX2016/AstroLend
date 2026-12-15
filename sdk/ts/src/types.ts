@@ -14,10 +14,13 @@ export interface AstroLendRealms {
   mockWeth?: string;
   mockIbcUsdc?: string;
   adpPerpLp?: string;
+  adpAstroLock?: string;
   swapDeskV1?: string;
   routerV1?: string;
   perpLpVault?: string;
   perpEngine?: string;
+  astrolock?: string;
+  astroswap?: string;
 }
 
 export interface TokenConfig {
@@ -60,6 +63,7 @@ export interface DeploymentManifest {
   perpPrefix?: string;
   oracleNamespace?: string;
   perpNamespace?: string;
+  lockNamespace?: string;
   submissionStatus?: string;
   deployedAtUtc?: string;
   realms?: Partial<AstroLendRealms>;
@@ -213,6 +217,33 @@ export interface SwapDeskOverview {
   ausdInventory: bigint;
   ugnotInventory: bigint;
   assets: SwapDeskAssetView[];
+}
+
+export interface PledgedLockView {
+  lockId: bigint;
+  poolKey: string;
+  tokenId: string;
+  liquidity: bigint;
+  depositor: string;
+  shares: bigint;
+  harvestCount: bigint;
+  totalRepaidAusd: bigint;
+}
+
+export interface AstroLockAdapterOverview {
+  paused: boolean;
+  address: string;
+  boundMarketId: string;
+  allpNavUsd8: bigint;
+  allpValid: boolean;
+  safeMode: boolean;
+  totalSupply: bigint;
+  activeLockCount: number;
+  harvestFeeBps: number;
+  keeperBountyBps: number;
+  totalRepaidAusd: bigint;
+  totalHarvests: bigint;
+  locks: PledgedLockView[];
 }
 
 export interface InvariantResult {

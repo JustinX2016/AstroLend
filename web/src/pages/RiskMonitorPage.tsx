@@ -6,7 +6,7 @@ import { useApp } from "../lib/useProtocolData";
 
 export function RiskMonitorPage() {
   const { t } = useI18n();
-  const { invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor } = useApp();
+  const { invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor, astroLockAdapter } = useApp();
 
   const reserveList = por?.reserves?.length
     ? por.reserves
@@ -66,7 +66,7 @@ export function RiskMonitorPage() {
           )}
         </div>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="mt-4 grid gap-4 md:grid-cols-3">
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
             <div className="flex items-center gap-3">
               <Database size={18} className="text-[#0B63F6]" />
@@ -92,6 +92,22 @@ export function RiskMonitorPage() {
             <Badge tone={invariants.vault.ok ? "ok" : "danger"}>
               {invariants.vault.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
               {invariants.vault.ok ? t.risk.passed : t.risk.failed}
+            </Badge>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center gap-3">
+              <Database size={18} className="text-emerald-600" />
+              <div>
+                <div className="font-bold text-slate-900">{t.risk.astroLockLedger}</div>
+                <div className="text-xs text-slate-500">
+                  Locks: {astroLockAdapter?.activeLockCount ?? 0} · Harvests: {(astroLockAdapter?.totalHarvests ?? 0n).toString()}
+                </div>
+              </div>
+            </div>
+            <Badge tone={(invariants.astroLock?.ok ?? true) ? "ok" : "danger"}>
+              {(invariants.astroLock?.ok ?? true) ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+              {(invariants.astroLock?.ok ?? true) ? t.risk.passed : t.risk.failed}
             </Badge>
           </div>
         </div>

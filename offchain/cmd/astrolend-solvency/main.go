@@ -29,6 +29,7 @@ func main() {
 	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/vault_v1"), "vault_v1 realm path")
 	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter"), "oracle_adapter realm path")
 	swapDeskRealm := flag.String("swap-desk", envOr("ASTROLEND_SWAP_DESK_REALM", ""), "swap_desk_v1 realm path")
+	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock realm path")
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"), "por_v2 realm path")
 	reservesCSV := flag.String("reserves", envOr("ASTROLEND_POR_RESERVES", "WETH_BRIDGE,IBCUSDC_BRIDGE"), "comma-separated required PoR reserve IDs")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_SOLVENCY_LISTEN", "127.0.0.1:8196"), "HTTP listen address")
@@ -55,6 +56,7 @@ func main() {
 		VaultRealm:         *vaultRealm,
 		OracleAdapterRealm: *adapterRealm,
 		SwapDeskRealm:      *swapDeskRealm,
+		AdpAstroLockRealm:  *adpAstroLockRealm,
 		PoRRealm:           *porRealm,
 		RequiredReserves:   reserves,
 		PollInterval:       time.Duration(*pollSec) * time.Second,

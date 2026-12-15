@@ -39,6 +39,7 @@ type Config struct {
 	RegistryRealm      string
 	OracleAdapterRealm string
 	AdpPerpLpRealm     string
+	AdpAstroLockRealm  string
 	PoRRealm           string
 	PollInterval       time.Duration
 	CORSOrigin         string
@@ -157,6 +158,18 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 			}
 		}
 	}
+	var lockSnap *store.AstroLockAdapterSnapshot
+	if s.cfg.AdpAstroLockRealm != "" {
+		var tmp store.AstroLockAdapterSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpAstroLockRealm+".ExportAstroLockAdapterJSON()", &tmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn adp_astrolock export: %v", err)
+		} else {
+			lockSnap = &tmp
+			if tmp.AllpValid && tmp.AllpNavUSD8 > 0 {
+				adapterPrice["ALLP/USD"] = tmp.AllpNavUSD8
+			}
+		}
+	}
 	resolvePriceUSD8 := func(feedID string) uint64 {
 		k := strings.ToUpper(strings.TrimSpace(feedID))
 		if f, ok := adapterPrice[k]; ok && f > 0 {
@@ -204,6 +217,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		Vault:           vaultSnap,
 		Registry:        regSnap,
 		OracleAdapter:   oraSnap,
+		AstroLock:       lockSnap,
 		PoR:             porSnap,
 		Prices:          prices,
 		CoreInvariant:   coreInv,

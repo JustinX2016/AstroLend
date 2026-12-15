@@ -11,7 +11,8 @@ export function buildRealmsForNamespace(
   ausdPrefix = DEFAULT_AUSD_PREFIX,
   oracleNs = ns,
   perpNs = ns,
-  perpPrefix = DEFAULT_PERP_PREFIX
+  perpPrefix = DEFAULT_PERP_PREFIX,
+  lockNs = ns
 ) {
   const ast = `gno.land/r/${ns}/${prefix}`;
   const ausdBase = `gno.land/r/${ns}/${ausdPrefix}`;
@@ -24,6 +25,7 @@ export function buildRealmsForNamespace(
     registry: `${ast}/registry`,
     vaultV1: `${ast}/vault_v1`,
     adpPerpLp: `${ast}/adp_perp_lp`,
+    adpAstroLock: `${ast}/adp_astrolock`,
     swapDeskV1: `${ast}/swap_desk_v1`,
     routerV1: `${ast}/router_v1`,
     oracleV2: `${oraBase}/oracle_v2`,
@@ -33,6 +35,8 @@ export function buildRealmsForNamespace(
     mockIbcUsdc: `${ausdBase}/mock_bridged/mock_ibcusdc`,
     perpLpVault: `${perpBase}/lp_vault`,
     perpEngine: `${perpBase}/engine`,
+    astrolock: `gno.land/r/${lockNs}/astrolock`,
+    astroswap: `gno.land/r/${lockNs}/astroswap`,
   };
 }
 
@@ -103,6 +107,16 @@ export function buildDefaultTokens(
       registryKey: "alp",
       oracleFeedId: "ALP/USD",
     },
+    allp: {
+      id: "allp",
+      symbol: "ALLP",
+      name: "AstroLock Self-Repaying LP",
+      decimals: 6,
+      kind: 2,
+      realmPath: realms.adpAstroLock ?? "",
+      registryKey: "allp",
+      oracleFeedId: "ALLP/USD",
+    },
   };
 }
 
@@ -115,6 +129,7 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       registry: "gno.land/r/astrolend/registry",
       vaultV1: "gno.land/r/astrolend/vault_v1",
       adpPerpLp: "gno.land/r/astrolend/adp_perp_lp",
+      adpAstroLock: "gno.land/r/astrolend/adp_astrolock",
       swapDeskV1: "gno.land/r/astrolend/swap_desk_v1",
       routerV1: "gno.land/r/astrolend/router_v1",
       oracleV2: "gno.land/r/astrooracle/oracle_v2",
@@ -124,6 +139,8 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       mockIbcUsdc: "gno.land/r/ausd/mock_bridged/mock_ibcusdc",
       perpLpVault: "gno.land/r/astroperp/lp_vault",
       perpEngine: "gno.land/r/astroperp/engine",
+      astrolock: "gno.land/r/astrolock/astrolock",
+      astroswap: "gno.land/r/astrolock/astroswap",
     };
     return {
       id: "local",
@@ -168,7 +185,8 @@ export function applyDeploymentManifest(
   const oraNs = manifest.oracleNamespace || ns;
   const perpNs = manifest.perpNamespace || ns;
   const perpPrefix = manifest.perpPrefix || base.perpPrefix || DEFAULT_PERP_PREFIX;
-  const derived = buildRealmsForNamespace(ns, prefix, ausdPrefix, oraNs, perpNs, perpPrefix);
+  const lockNs = manifest.lockNamespace || ns;
+  const derived = buildRealmsForNamespace(ns, prefix, ausdPrefix, oraNs, perpNs, perpPrefix, lockNs);
   const realms = { ...derived, ...(manifest.realms ?? {}) };
   return {
     ...base,

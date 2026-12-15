@@ -192,6 +192,7 @@ export function PortfolioPage({
     { symbol: "wETH", amount: activeBalances.weth, decimals: 8, usd8: toUsd8(activeBalances.weth, 8, priceOf("ETH/USD")) },
     { symbol: "sALP", amount: activeBalances.salp, decimals: 6, usd8: toUsd8(activeBalances.salp, 6, priceOf("SALP/USD")) },
     { symbol: "ALP", amount: activeBalances.alp, decimals: 6, usd8: toUsd8(activeBalances.alp, 6, priceOf("ALP/USD")) },
+    { symbol: "ALLP", amount: activeBalances.allp, decimals: 6, usd8: toUsd8(activeBalances.allp, 6, priceOf("ALLP/USD")) },
   ];
 
   const totalSuppliedUsd8 =

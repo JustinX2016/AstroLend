@@ -1,0 +1,9 @@
+[Unit]
+Description=Astro Stack Auto-Healing Watchdog (Oracle, aUSD, AstroLend, AstroPerp)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/astro-watchdog.sh
+StandardOutput=journal
+StandardError=journal

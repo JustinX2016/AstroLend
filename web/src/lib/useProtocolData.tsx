@@ -6,6 +6,7 @@ import {
   getNetworkPreset,
   porHealthFor,
   type AstroLendNetworkConfig,
+  type AstroLockAdapterOverview,
   type DeploymentManifest,
   type InvariantResult,
   type MarketOverview,
@@ -48,6 +49,7 @@ export interface ProtocolBalances {
   alAusd: bigint;
   salp: bigint;
   alp: bigint;
+  allp: bigint;
 }
 
 export interface SolvencySnapshot {
@@ -70,9 +72,10 @@ export interface AppContextValue {
   registry: RegistryOverview | null;
   oracleAdapter: OracleAdapterOverview | null;
   por: PoRSnapshot | null;
-  invariants: { core: InvariantResult; vault: InvariantResult };
+  invariants: { core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult };
   solvency: SolvencySnapshot | null;
   swapDesk: SwapDeskOverview | null;
+  astroLockAdapter: AstroLockAdapterOverview | null;
   routerActive: boolean;
   pricesUsd8: Record<string, bigint>;
   positions: Record<string, PositionView>;
@@ -279,12 +282,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [registry, setRegistry] = useState<RegistryOverview | null>(null);
   const [oracleAdapter, setOracleAdapter] = useState<OracleAdapterOverview | null>(null);
   const [por, setPor] = useState<PoRSnapshot | null>(null);
-  const [invariants, setInvariants] = useState<{ core: InvariantResult; vault: InvariantResult }>({
+  const [invariants, setInvariants] = useState<{ core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult }>({
     core: { ok: true, error: "" },
     vault: { ok: true, error: "" },
   });
   const [solvency, setSolvency] = useState<SolvencySnapshot | null>(null);
   const [swapDesk, setSwapDesk] = useState<SwapDeskOverview | null>(null);
+  const [astroLockAdapter, setAstroLockAdapter] = useState<AstroLockAdapterOverview | null>(null);
   const [routerActive, setRouterActive] = useState(false);
   const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
     "AUSD/USD": 100_000_000n,
@@ -300,6 +304,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     alAusd: 0n,
     salp: 0n,
     alp: 0n,
+    allp: 0n,
   });
   const [watchAddr, setWatchAddrState] = useState<string | null>(null);
   const [txHistory, setTxHistory] = useState<TxHistoryItem[]>([]);
@@ -348,7 +353,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const m = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
         return m ? BigInt(m) : 0n;
       };
-      const [ug, au, we, al, sa, ja, ...posArr] = await Promise.all([
+      const [ug, au, we, al, sa, ja, llp, ...posArr] = await Promise.all([
         client.getUgnotBalance(address).catch(() => 0n),
         client.getTokenBalance(net.realms.ausd, address).catch(() => 0n),
         net.realms.mockWeth
@@ -359,6 +364,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         net.realms.perpLpVault
           ? client.getTokenBalance(net.realms.perpLpVault, address).catch(() => 0n)
           : Promise.resolve(0n),
+        client.getAstroLockBalance(address).catch(() => 0n),
         ...marketList.map((m) => client.getPosition(m.marketId, address).catch(() => null)),
       ]);
       const posMap: Record<string, PositionView> = {};
@@ -366,7 +372,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (p) posMap[p.marketId] = p;
       }
       return {
-        balances: { ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja },
+        balances: { ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja, allp: llp },
         positions: posMap,
       };
     },
@@ -387,7 +393,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setWatchAddrState(clean);
       const target = clean || adena.address;
       if (!target) {
-        setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n });
+        setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n });
         setPositions({});
         return;
       }
@@ -431,7 +437,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setVault(vSnap);
       setRegistry(regSnap);
       setOracleAdapter(oraSnap);
-      setInvariants(inv);
+      let nextInv: { core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult } = inv;
+      if (net.realms.adpAstroLock) {
+        try {
+          const [lockSnap, lockInv] = await Promise.all([
+            client.getAstroLockAdapter(),
+            client.qevalJSON<InvariantResult>(`${net.realms.adpAstroLock}.CheckInvariantsJSON()`),
+          ]);
+          setAstroLockAdapter(lockSnap);
+          if (lockSnap?.allpValid && lockSnap.allpNavUsd8 > 0n) {
+            setPricesUsd8((prev) => ({ ...prev, "ALLP/USD": lockSnap.allpNavUsd8 }));
+          }
+          nextInv = { ...inv, astroLock: lockInv };
+        } catch {
+          setAstroLockAdapter(null);
+        }
+      }
+      setInvariants(nextInv);
 
       // Optional Wave 3 probes: Perp NAV adapter + 1-Click Router availability
       if (net.realms.adpPerpLp) {
@@ -482,7 +504,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           client.getTokenBalance(net.realms.ausd, targetAccount).catch(() => 0n),
           net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, targetAccount).catch(() => 0n) : Promise.resolve(0n),
         ]);
-        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n, salp: 0n, alp: 0n });
+        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n });
       }
     } finally {
       try {
@@ -496,7 +518,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLastSync(Date.now());
       setLoading(false);
     }
-  }, [client, adena.address, watchAddr, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
+  }, [client, adena.address, watchAddr, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.adpAstroLock, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
@@ -570,6 +592,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         invariants,
         solvency,
         swapDesk,
+        astroLockAdapter,
         routerActive,
         pricesUsd8,
         positions,

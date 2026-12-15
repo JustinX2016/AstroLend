@@ -29,6 +29,7 @@ param(
     [string]$AusdPrefix = "ausd_v3",
     [string]$PerpNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
     [string]$PerpPrefix = "astroperp_v3",
+    [string]$LockNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
 
     [string]$KeyName,
     [string]$Password,
@@ -70,6 +71,7 @@ if ($AusdNamespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -Aus
 if ($AusdPrefix -notmatch '^[a-z][a-z0-9_]{0,31}$') { throw "Invalid -AusdPrefix '$AusdPrefix'" }
 if ($PerpNamespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -PerpNamespace '$PerpNamespace'" }
 if ($PerpPrefix -notmatch '^[a-z][a-z0-9_]{0,31}$') { throw "Invalid -PerpPrefix '$PerpPrefix'" }
+if ($LockNamespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -LockNamespace '$LockNamespace'" }
 
 function Write-Utf8NoBom {
     param(
@@ -132,6 +134,14 @@ $RewriteAstroPerp = {
     return $t
 }
 
+$RewriteAstroLock = {
+    param([string]$Text)
+    $t = $Text.Replace("gno.land/p/astrolock/", "gno.land/p/$LockNamespace/")
+    $t = $t.Replace("gno.land/r/astrolock/astrolock", "gno.land/r/$LockNamespace/astrolock")
+    $t = $t.Replace("gno.land/r/astrolock/astroswap", "gno.land/r/$LockNamespace/astroswap")
+    return $t
+}
+
 $RewriteAstroLend = {
     param([string]$Text)
     $t = $Text.Replace("gno.land/p/astrolend/", "gno.land/p/$Namespace/$Prefix/")
@@ -142,6 +152,9 @@ $RewriteAstroLend = {
     $t = $t.Replace("gno.land/r/astrooracle/", "gno.land/r/$OracleNamespace/astrooracle/")
     $t = $t.Replace("gno.land/p/astroperp/", "gno.land/p/$PerpNamespace/$PerpPrefix/")
     $t = $t.Replace("gno.land/r/astroperp/", "gno.land/r/$PerpNamespace/$PerpPrefix/")
+    $t = $t.Replace("gno.land/p/astrolock/", "gno.land/p/$LockNamespace/")
+    $t = $t.Replace("gno.land/r/astrolock/astrolock", "gno.land/r/$LockNamespace/astrolock")
+    $t = $t.Replace("gno.land/r/astrolock/astroswap", "gno.land/r/$LockNamespace/astroswap")
     return $t
 }
 
@@ -158,6 +171,7 @@ $AstroLendDag = @(
     @{ Level = 3; Kind = "r"; Rel = "oracle_adapter" },
     @{ Level = 3; Kind = "r"; Rel = "adp_perp_lp" },
     @{ Level = 3; Kind = "r"; Rel = "swap_desk_v1" },
+    @{ Level = 3; Kind = "r"; Rel = "adp_astrolock" },
     @{ Level = 3; Kind = "r"; Rel = "registry" },
     # Level 4: Curated Vault & 1-Click Leverage Router
     @{ Level = 4; Kind = "r"; Rel = "vault_v1" },
@@ -203,7 +217,7 @@ if (-not $SkipTests) {
             "./r/astrolend/core_v1", "./r/astrolend/irm_adaptive",
             "./r/astrolend/oracle_adapter", "./r/astrolend/registry",
             "./r/astrolend/vault_v1", "./r/astrolend/adp_perp_lp",
-            "./r/astrolend/swap_desk_v1", "./r/astrolend/router_v1"
+            "./r/astrolend/adp_astrolock", "./r/astrolend/swap_desk_v1", "./r/astrolend/router_v1"
         )
     } finally {
         Pop-Location
@@ -283,6 +297,20 @@ foreach ($perpRel in @(
     }
 }
 
+# 2c-ter. Live AstroLock & AstroSwap mirrors (deps for adp_astrolock)
+foreach ($lockRel in @(
+    "p\astrolock\astrolock_types",
+    "r\astrolock\astrolock",
+    "r\astrolock\astroswap"
+)) {
+    $src = Join-Path $GnoRoot $lockRel
+    if (Test-Path $src) {
+        $kind = $lockRel.Substring(0, 1)
+        $leaf = Split-Path -Leaf $lockRel
+        Copy-StageDir -SourceDir $src -DestDir (Join-Path $StageRoot "$kind\$LockNamespace\$leaf") -Transform $RewriteAstroLock
+    }
+}
+
 # 2d. Stage AstroLend Levels 1-4
 foreach ($item in $AstroLendDag) {
     $relWin = $item.Rel.Replace("/", "\")
@@ -300,7 +328,7 @@ foreach ($scanDir in @(
     if (Test-Path $scanDir) {
         Get-ChildItem -Path $scanDir -Recurse -File | ForEach-Object {
             $content = [System.IO.File]::ReadAllText($_.FullName, $Utf8NoBom)
-            if ($content -match 'gno\.land/(p|r)/(astrolend|ausd|astrooracle|astroperp)/') {
+            if ($content -match 'gno\.land/(p|r)/(astrolend|ausd|astrooracle|astroperp|astrolock)/') {
                 $leakHits += "$($_.FullName): matched $($Matches[0])"
             }
         }
@@ -511,8 +539,10 @@ $MockWethPath    = "gno.land/r/$AusdNamespace/$AusdPrefix/mock_bridged/mock_weth
 $MockUsdcPath    = "gno.land/r/$AusdNamespace/$AusdPrefix/mock_bridged/mock_ibcusdc"
 $PerpLpVaultPath = "gno.land/r/$PerpNamespace/$PerpPrefix/lp_vault"
 $PerpEnginePath  = "gno.land/r/$PerpNamespace/$PerpPrefix/engine"
+$AstroLockPath   = "gno.land/r/$LockNamespace/astrolock"
+$AstroSwapPath   = "gno.land/r/$LockNamespace/astroswap"
 
-foreach ($dep in @($OraclePath, $PorPath, $AusdPath, $MockWethPath, $PerpLpVaultPath, $PerpEnginePath)) {
+foreach ($dep in @($OraclePath, $PorPath, $AusdPath, $MockWethPath, $PerpLpVaultPath, $PerpEnginePath, $AstroLockPath, $AstroSwapPath)) {
     if (-not (Test-PkgDeployed -PkgPath $dep)) {
         if ($AllowInert) {
             Write-Host "[INERT] Upstream dependency $dep not active yet (-AllowInert)." -ForegroundColor DarkYellow
@@ -595,17 +625,19 @@ if ($SimulateOnly) {
 $CorePath      = "gno.land/r/$Namespace/$Prefix/core_v1"
 $IrmPath       = "gno.land/r/$Namespace/$Prefix/irm_adaptive"
 $AdapterPath   = "gno.land/r/$Namespace/$Prefix/oracle_adapter"
-$AdpPerpLpPath = "gno.land/r/$Namespace/$Prefix/adp_perp_lp"
-$DeskPath      = "gno.land/r/$Namespace/$Prefix/swap_desk_v1"
-$RegistryPath  = "gno.land/r/$Namespace/$Prefix/registry"
-$VaultPath     = "gno.land/r/$Namespace/$Prefix/vault_v1"
-$RouterPath    = "gno.land/r/$Namespace/$Prefix/router_v1"
+$AdpPerpLpPath  = "gno.land/r/$Namespace/$Prefix/adp_perp_lp"
+$AdpLockPath    = "gno.land/r/$Namespace/$Prefix/adp_astrolock"
+$DeskPath       = "gno.land/r/$Namespace/$Prefix/swap_desk_v1"
+$RegistryPath   = "gno.land/r/$Namespace/$Prefix/registry"
+$VaultPath      = "gno.land/r/$Namespace/$Prefix/vault_v1"
+$RouterPath     = "gno.land/r/$Namespace/$Prefix/router_v1"
 
-$CoreAddr      = Derive-GnoPkgAddress $CorePath
-$IrmAddr       = Derive-GnoPkgAddress $IrmPath
-$AdapterAddr   = Derive-GnoPkgAddress $AdapterPath
-$AdpPerpLpAddr = Derive-GnoPkgAddress $AdpPerpLpPath
-$DeskAddr      = Derive-GnoPkgAddress $DeskPath
+$CoreAddr       = Derive-GnoPkgAddress $CorePath
+$IrmAddr        = Derive-GnoPkgAddress $IrmPath
+$AdapterAddr    = Derive-GnoPkgAddress $AdapterPath
+$AdpPerpLpAddr  = Derive-GnoPkgAddress $AdpPerpLpPath
+$AdpLockAddr    = Derive-GnoPkgAddress $AdpLockPath
+$DeskAddr       = Derive-GnoPkgAddress $DeskPath
 $RegistryAddr  = Derive-GnoPkgAddress $RegistryPath
 $VaultAddr     = Derive-GnoPkgAddress $VaultPath
 $RouterAddr    = Derive-GnoPkgAddress $RouterPath
@@ -630,6 +662,7 @@ ASTROLEND_CORE_REALM=$CorePath
 ASTROLEND_IRM_REALM=$IrmPath
 ASTROLEND_ADAPTER_REALM=$AdapterPath
 ASTROLEND_ADP_PERP_LP_REALM=$AdpPerpLpPath
+ASTROLEND_ADP_ASTROLOCK_REALM=$AdpLockPath
 ASTROLEND_SWAP_DESK_REALM=$DeskPath
 ASTROLEND_REGISTRY_REALM=$RegistryPath
 ASTROLEND_VAULT_REALM=$VaultPath
@@ -660,6 +693,7 @@ $DeployManifest = [ordered]@{
     perpPrefix       = $PerpPrefix
     oracleNamespace  = $OracleNamespace
     perpNamespace    = $PerpNamespace
+    lockNamespace    = $LockNamespace
     submissionStatus = if ($AllActive) { "active" } else { "inert" }
     deployedAtUtc    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     realms           = [ordered]@{
@@ -667,6 +701,7 @@ $DeployManifest = [ordered]@{
         irmAdaptive   = $IrmPath
         oracleAdapter = $AdapterPath
         adpPerpLp     = $AdpPerpLpPath
+        adpAstroLock  = $AdpLockPath
         swapDeskV1    = $DeskPath
         registry      = $RegistryPath
         vaultV1       = $VaultPath
@@ -678,12 +713,15 @@ $DeployManifest = [ordered]@{
         mockIbcUsdc   = $MockUsdcPath
         perpLpVault   = $PerpLpVaultPath
         perpEngine    = $PerpEnginePath
+        astrolock     = $AstroLockPath
+        astroswap     = $AstroSwapPath
     }
     addresses        = [ordered]@{
         coreV1        = $CoreAddr
         irmAdaptive   = $IrmAddr
         oracleAdapter = $AdapterAddr
         adpPerpLp     = $AdpPerpLpAddr
+        adpAstroLock  = $AdpLockAddr
         swapDeskV1    = $DeskAddr
         registry      = $RegistryAddr
         vaultV1       = $VaultAddr
@@ -721,16 +759,16 @@ if ($Bootstrap) {
         $null = Invoke-GnoKeyTx -TxArgs $callCmd
     }
 
-    # 1. Authorize IRM, Oracle Adapter, Perp LP Adapter & Router modules in core_v1
-    foreach ($modAddr in @($IrmAddr, $AdapterAddr, $AdpPerpLpAddr, $RouterAddr)) {
+    # 1. Authorize IRM, Oracle Adapter, Perp LP Adapter, AstroLock Adapter & Router modules in core_v1
+    foreach ($modAddr in @($IrmAddr, $AdapterAddr, $AdpPerpLpAddr, $AdpLockAddr, $RouterAddr)) {
         $isMod = Query-RealmEval "$CorePath.IsModuleAuthorized(`"$modAddr`")"
         if ($isMod -notmatch '\(true\s+bool\)') {
             Invoke-RealmCall -PkgPath $CorePath -Func "AuthorizeModule" -CallArgs @($modAddr, "true")
         }
     }
 
-    # 2. Enable LLTVs (8200 = 82%, 7500 = 75%, 7000 = 70%, 6000 = 60%)
-    foreach ($lltv in @("8200", "7500", "7000", "6000")) {
+    # 2. Enable LLTVs (8200 = 82%, 7500 = 75%, 7000 = 70%, 6000 = 60%, 4000 = 40%)
+    foreach ($lltv in @("8200", "7500", "7000", "6000", "4000")) {
         $enOut = Query-RealmEval "$CorePath.IsLLTVEnabled($lltv)"
         if ($enOut -notmatch '\(true\s+bool\)') {
             Invoke-RealmCall -PkgPath $CorePath -Func "EnableLLTV" -CallArgs @($lltv, "true")
@@ -751,6 +789,9 @@ if ($Bootstrap) {
     if ((Query-RealmEval "$CorePath.HasOracle(`"perp_nav_v1`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $AdpPerpLpPath -Func "RegisterInCore" -CallArgs @()
     }
+    if ((Query-RealmEval "$CorePath.HasOracle(`"astrolock_nav_v1`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $AdpLockPath -Func "RegisterInCore" -CallArgs @()
+    }
 
     # 3b. Wire swap_desk_v1 assets + authorize router_v1
     Invoke-RealmCall -PkgPath $DeskPath -Func "AuthorizeCaller" -CallArgs @($RouterAddr, "true")
@@ -758,6 +799,9 @@ if ($Bootstrap) {
     Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("weth", "1", $WethRegKey, "8", "ETH/USD", "adapter", "20", "200000000000", "true")
     Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("salp", "2", "salp", "6", "SALP/USD", "perp_nav", "20", "100000000000", "true")
     Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("alp", "2", "alp", "6", "ALP/USD", "perp_nav", "30", "50000000000", "true")
+    if (Test-PkgDeployed -PkgPath "gno.land/r/gnoland/wugnot") {
+        Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("wugnot", "1", "gno.land/r/gnoland/wugnot.wugnot", "6", "GNOT/USD", "adapter", "20", "100000000000", "true")
+    }
 
     # 4. Create Isolated Launch Markets (wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD, ALP/aUSD)
     $mktsJSON = Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()")
@@ -801,9 +845,24 @@ if ($Bootstrap) {
             "6000", "150000000000", "100000000000", "1500"
         )
     }
+    if ($mktsJSON -notmatch '"coll_asset":"allp"') {
+        Invoke-RealmCall -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @(
+            "1", "ausd", $AusdRegKey, "6",
+            "2", "allp", "allp", "6",
+            "astrolock_nav_v1", "ALLP/USD", "AUSD/USD", "", "", "adaptive_v1",
+            "4000", "100000000000", "80000000000", "1000"
+        )
+    }
 
     # 5. Parse live MarketIDs, register in Registry & set zero-supply Prime Vault caps
     $mktsParsed = (Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()") | ConvertFrom-Json).markets
+    $allpMkt = $mktsParsed | Where-Object { $_.coll_asset -eq "allp" } | Select-Object -First 1
+    if ($allpMkt) {
+        $boundOut = Extract-QuotedString (Query-RealmEval "$AdpLockPath.BoundMarketID()")
+        if ($boundOut -ne $allpMkt.market_id) {
+            Invoke-RealmCall -PkgPath $AdpLockPath -Func "SetBoundMarket" -CallArgs @($allpMkt.market_id)
+        }
+    }
     $regJSON = Extract-QuotedString (Query-RealmEval "$RegistryPath.ExportRegistryJSON()")
     $vaultSupplyOut = Query-RealmEval "$VaultPath.TotalSupply()"
     $isZeroSupply = ($vaultSupplyOut -match '\(0\s+int64\)')
@@ -831,8 +890,8 @@ if ($Bootstrap) {
         }
     }
 
-    # 6. Verify CheckInvariants() on core_v1, vault_v1, and swap_desk_v1
-    foreach ($invRealm in @($CorePath, $VaultPath, $DeskPath)) {
+    # 6. Verify CheckInvariants() on core_v1, vault_v1, swap_desk_v1, and adp_astrolock
+    foreach ($invRealm in @($CorePath, $VaultPath, $DeskPath, $AdpLockPath)) {
         $invOut = Query-RealmEval "$invRealm.CheckInvariants()"
         if ($invOut -notmatch '(\(nil|\(undefined\))') {
             throw "CheckInvariants() failed on ${invRealm}: $invOut"

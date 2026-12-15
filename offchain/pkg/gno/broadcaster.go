@@ -202,11 +202,27 @@ func (b *Broadcaster) BuildCallArgs(pkgPath, fn string, args []string, send, rem
 	return b.BuildCallArgsWithGas(pkgPath, fn, args, send, remote, b.cfg.GasWanted)
 }
 
+func effectiveGasFee(baseGasFee string, gasWanted uint64) string {
+	if !strings.HasSuffix(baseGasFee, "ugnot") {
+		return baseGasFee
+	}
+	baseAmt, err := strconv.ParseUint(strings.TrimSuffix(baseGasFee, "ugnot"), 10, 64)
+	if err != nil {
+		return baseGasFee
+	}
+	minAmt := (gasWanted + 199) / 200 // >= 0.005 ugnot/gas
+	if minAmt > baseAmt {
+		return strconv.FormatUint(minAmt, 10) + "ugnot"
+	}
+	return baseGasFee
+}
+
 // BuildCallArgsWithGas returns the exact gnokey argv with an explicit gasWanted override.
 func (b *Broadcaster) BuildCallArgsWithGas(pkgPath, fn string, args []string, send, remote string, gasWanted uint64) []string {
 	if gasWanted == 0 {
 		gasWanted = b.cfg.GasWanted
 	}
+	gasFee := effectiveGasFee(b.cfg.GasFee, gasWanted)
 	out := []string{
 		"maketx", "call",
 		"-pkgpath=" + pkgPath,
@@ -219,7 +235,7 @@ func (b *Broadcaster) BuildCallArgsWithGas(pkgPath, fn string, args []string, se
 		out = append(out, "-args="+a)
 	}
 	out = append(out,
-		"-gas-fee="+b.cfg.GasFee,
+		"-gas-fee="+gasFee,
 		"-gas-wanted="+strconv.FormatUint(gasWanted, 10),
 		"-max-deposit="+b.cfg.MaxDeposit,
 		"-chainid="+b.cfg.ChainID,

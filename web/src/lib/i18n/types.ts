@@ -132,6 +132,14 @@ export interface Translations {
     ausdOnlyNotice: string;
     debtFree: string;
     perpBadge: string;
+    selfRepayBadge: string;
+    astroLockTitle: string;
+    pledgeLockBtn: string;
+    unpledgeLockBtn: string;
+    harvestRepayBtn: string;
+    lockIdLabel: string;
+    activeLocksLabel: string;
+    totalRepaidLabel: string;
     priceLoading: string;
     myPosition: string;
     mySupplied: string;
@@ -152,6 +160,7 @@ export interface Translations {
     invTitle: string;
     coreLedger: string;
     vaultLedger: string;
+    astroLockLedger: string;
     passed: string;
     failed: string;
     porTitle: string;

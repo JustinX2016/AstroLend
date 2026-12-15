@@ -56,11 +56,13 @@ export function MarketsPage({
     adena,
     routerActive,
     swapDesk,
+    astroLockAdapter,
   } = useApp();
 
   const [selectedId, setSelectedId] = useState<string>(initialMarketId ?? "");
   const [actionTab, setActionTab] = useState<ActionTab>(initialTab ?? "collateral");
   const [amountStr, setAmountStr] = useState("1");
+  const [lockIdStr, setLockIdStr] = useState("1");
   const [isMax, setIsMax] = useState(false);
   const [leverageBps, setLeverageBps] = useState(20_000);
   const [unwindMode, setUnwindMode] = useState<DeleverageMode>("close_to_ausd");
@@ -126,7 +128,7 @@ export function MarketsPage({
     Math.min(35_000, Math.floor((10_000 / Math.max(0.15, 1 - selected.lltvBps / 10_000)) * 0.85))
   );
   const effectiveLevBps = Math.min(maxLevBps, Math.max(12_000, leverageBps));
-  const isLeverageSupported = selected.loanAsset === "ausd";
+  const isLeverageSupported = selected.loanAsset === "ausd" && selected.collAsset !== "allp";
   const deskAsset = swapDesk?.assets.find((a) => a.assetId === selected.collAsset);
   const deskSpreadBps = deskAsset?.spreadBps ?? 20;
 
@@ -235,7 +237,11 @@ export function MarketsPage({
 
   const walletAvailFor = (kind: number, tokenKey: string): bigint => {
     if (kind === 0) return balances.ugnot;
-    if (kind === 2) return tokenKey === "alp" ? balances.alp : balances.salp;
+    if (kind === 2) {
+      if (tokenKey === "alp") return balances.alp;
+      if (tokenKey === "allp") return balances.allp;
+      return balances.salp;
+    }
     if (tokenKey === client.config.tokens.weth?.registryKey || tokenKey === "weth") return balances.weth;
     return balances.ausd;
   };
@@ -536,7 +542,11 @@ export function MarketsPage({
                         <span>
                           {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
                         </span>
-                        {m.collKind === 2 && <Badge tone="info">{t.markets.perpBadge}</Badge>}
+                        {m.collKind === 2 && (
+                          <Badge tone={m.collAsset === "allp" ? "ok" : "info"}>
+                            {m.collAsset === "allp" ? t.markets.selfRepayBadge : t.markets.perpBadge}
+                          </Badge>
+                        )}
                       </div>
                     </td>
                     <td className="num px-5 py-4">{(m.lltvBps / 100).toFixed(0)}%</td>
@@ -970,7 +980,7 @@ export function MarketsPage({
                 <span className="num text-xs text-slate-500">
                   {t.markets.lifBonus}: +{(lifBps / 100).toFixed(2)}%
                 </span>
-                {pos.borrowShares > 0n && selected.loanAsset === "ausd" && (
+                {pos.borrowShares > 0n && isLeverageSupported && (
                   <button
                     type="button"
                     onClick={() => handleTabChange("deleverage")}
@@ -1011,6 +1021,128 @@ export function MarketsPage({
               </div>
             </div>
           </Card>
+
+          {selected.collAsset === "allp" && (
+            <Card className="border-[#BBF7D0] bg-[#F0FDF4]/60">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap size={18} className="text-emerald-600" />
+                  <h2 className="text-lg font-bold text-slate-900">{t.markets.astroLockTitle}</h2>
+                </div>
+                <Badge tone="ok">{t.markets.selfRepayBadge}</Badge>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-emerald-200 bg-white p-3.5">
+                  <div className="label">{t.markets.activeLocksLabel}</div>
+                  <div className="num mt-1 text-xl font-bold text-slate-900">
+                    {astroLockAdapter?.activeLockCount ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-white p-3.5">
+                  <div className="label">ALLP NAV</div>
+                  <div className="num mt-1 text-xl font-bold text-slate-900">
+                    {formatUsd8(astroLockAdapter?.allpNavUsd8 ?? pricesUsd8["ALLP/USD"] ?? 100_000_000n)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-white p-3.5">
+                  <div className="label">{t.markets.totalRepaidLabel}</div>
+                  <div className="num mt-1 text-xl font-bold text-emerald-700">
+                    {formatUnits(astroLockAdapter?.totalRepaidAusd ?? 0n, 6, 4)} aUSD
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-end gap-2">
+                <div className="flex-1 min-w-[140px]">
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">{t.markets.lockIdLabel}</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={lockIdStr}
+                    onChange={(e) => setLockIdStr(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idNum = Number(lockIdStr);
+                    if (!Number.isInteger(idNum) || idNum <= 0) return;
+                    requestTx({
+                      title: `${t.markets.pledgeLockBtn} #${idNum}`,
+                      feedId: "ALLP/USD",
+                      summary: [
+                        { label: t.markets.lockIdLabel, value: `#${idNum}` },
+                        { label: t.markets.pair, value: "ALLP / aUSD" },
+                      ],
+                      build: (caller, packedObs) =>
+                        client.buildProposeAndPledgeLock({ caller, lockId: idNum, packedObs }),
+                    });
+                  }}
+                  className="btn-primary px-3.5 py-2 text-xs"
+                >
+                  {t.markets.pledgeLockBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idNum = Number(lockIdStr);
+                    if (!Number.isInteger(idNum) || idNum <= 0) return;
+                    requestTx({
+                      title: `${t.markets.unpledgeLockBtn} #${idNum}`,
+                      summary: [{ label: t.markets.lockIdLabel, value: `#${idNum}` }],
+                      build: (caller) => client.buildUnpledgeLock({ caller, lockId: idNum }),
+                    });
+                  }}
+                  className="btn-ghost px-3.5 py-2 text-xs"
+                >
+                  {t.markets.unpledgeLockBtn}
+                </button>
+              </div>
+
+              {astroLockAdapter && astroLockAdapter.locks.length > 0 && (
+                <div className="mt-4 space-y-2">
+                  {astroLockAdapter.locks.map((lk) => (
+                    <div
+                      key={lk.lockId.toString()}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-xs"
+                    >
+                      <div>
+                        <span className="num font-bold text-slate-900">Lock #{lk.lockId.toString()}</span>
+                        <span className="ml-2 text-slate-500">{shortAddr(lk.depositor)}</span>
+                        <span className="num ml-2 font-semibold text-emerald-700">
+                          {formatUnits(lk.shares, 6, 2)} ALLP · {formatUnits(lk.totalRepaidAusd, 6, 4)} aUSD repaid
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          requestTx({
+                            title: `${t.markets.harvestRepayBtn} (Lock #${lk.lockId.toString()})`,
+                            feedId: "ALLP/USD",
+                            summary: [
+                              { label: t.markets.lockIdLabel, value: `#${lk.lockId.toString()}` },
+                              { label: t.markets.pair, value: "ALLP / aUSD" },
+                            ],
+                            build: (caller, packedObs) =>
+                              client.buildHarvestAndRepay({
+                                caller,
+                                lockId: lk.lockId,
+                                marketId: selected.marketId,
+                                packedObs,
+                              }),
+                          })
+                        }
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white transition hover:bg-emerald-700"
+                      >
+                        {t.markets.harvestRepayBtn}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
 
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">

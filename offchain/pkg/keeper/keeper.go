@@ -28,7 +28,8 @@ const (
 	bpsScale      uint64 = 10_000
 
 	GasAccrueInterest uint64 = 45_000_000
-	GasLiquidate      uint64 = 140_000_000
+	GasHarvestRepay   uint64 = 180_000_000
+	GasLiquidate      uint64 = 300_000_000
 )
 
 type Config struct {
@@ -39,10 +40,12 @@ type Config struct {
 	VaultRealm         string
 	OracleAdapterRealm string
 	AdpPerpLpRealm     string
+	AdpAstroLockRealm  string
 	ReceiverAddress    string
 	TickInterval       time.Duration
 	AccrueInterval     time.Duration
 	VaultFeeInterval   time.Duration
+	HarvestInterval    time.Duration
 	BaseBackoff        time.Duration
 	MaxBackoff         time.Duration
 	DryRun             bool
@@ -58,6 +61,7 @@ type TickReport struct {
 	Timestamp     time.Time `json:"timestamp"`
 	MarketsScanned int      `json:"markets_scanned"`
 	AccrualsSent  int       `json:"accruals_sent"`
+	HarvestsSent  int       `json:"harvests_sent"`
 	Liquidations  int       `json:"liquidations"`
 	DryRun        bool      `json:"dry_run"`
 	LastError     string    `json:"last_error,omitempty"`
@@ -68,14 +72,16 @@ type Service struct {
 
 	mu           sync.Mutex
 	lastVaultFee time.Time
+	lastHarvest  time.Time
 	backoff      map[string]failState
 	lastReport   TickReport
 
-	ticksOK      atomic.Uint64
-	ticksFail    atomic.Uint64
-	accrualsOK   atomic.Uint64
-	liqsOK       atomic.Uint64
-	liqsFail     atomic.Uint64
+	ticksOK    atomic.Uint64
+	ticksFail  atomic.Uint64
+	accrualsOK atomic.Uint64
+	harvestsOK atomic.Uint64
+	liqsOK     atomic.Uint64
+	liqsFail   atomic.Uint64
 }
 
 func New(cfg Config) (*Service, error) {
@@ -93,6 +99,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.VaultFeeInterval <= 0 {
 		cfg.VaultFeeInterval = 6 * time.Hour
+	}
+	if cfg.HarvestInterval <= 0 {
+		cfg.HarvestInterval = 30 * time.Minute
 	}
 	if cfg.BaseBackoff <= 0 {
 		cfg.BaseBackoff = 30 * time.Second
@@ -159,8 +168,19 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			s.cfg.Logger.Printf("keeper: warn adp_perp_lp export: %v", err)
 		}
 	}
+	var lockSnap store.AstroLockAdapterSnapshot
+	if s.cfg.AdpAstroLockRealm != "" {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpAstroLockRealm+".ExportAstroLockAdapterJSON()", &lockSnap); err == nil {
+			if lockSnap.AllpValid && lockSnap.AllpNavUSD8 > 0 {
+				perpNav["ALLP/USD"] = lockSnap.AllpNavUSD8
+			}
+		} else {
+			s.cfg.Logger.Printf("keeper: warn adp_astrolock export: %v", err)
+		}
+	}
 
 	coreAddr := gno.DerivePkgAddress(s.cfg.CoreRealm)
+	boundDebtors := make(map[string]bool)
 
 	// 1. Periodic interest accrual on borrowed markets
 	for _, m := range mktsResp.Markets {
@@ -193,6 +213,9 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			for _, pos := range posResp.Positions {
 				if pos.BorrowShares == 0 {
 					continue
+				}
+				if lockSnap.BoundMarketID != "" && m.MarketID == lockSnap.BoundMarketID {
+					boundDebtors[pos.User] = true
 				}
 				hfWad, ok := HealthFactorWad(
 					pos.Collateral, collPrice, loanPrice,
@@ -268,6 +291,25 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		}
 	}
 
+	// 4. Periodic Self-Repaying LP fee sweep on pledged AstroLock NFTs
+	if s.cfg.AdpAstroLockRealm != "" && lockSnap.BoundMarketID != "" && !lockSnap.Paused && len(lockSnap.Locks) > 0 && s.shouldHarvestLocks(now) {
+		_, gnotObs, _ := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+		for _, lk := range lockSnap.Locks {
+			if !boundDebtors[lk.Depositor] {
+				continue
+			}
+			if err := s.execCall(ctx, s.cfg.AdpAstroLockRealm, "HarvestAndRepay", []string{
+				strconv.FormatUint(lk.LockID, 10), lockSnap.BoundMarketID, gnotObs,
+			}, "", GasHarvestRepay); err != nil {
+				s.cfg.Logger.Printf("keeper: HarvestAndRepay(lock=%d) error: %v", lk.LockID, err)
+			} else {
+				rep.HarvestsSent++
+				s.harvestsOK.Add(1)
+			}
+		}
+		s.markHarvest(now)
+	}
+
 	s.ticksOK.Add(1)
 	s.setReport(rep)
 	return rep, nil
@@ -292,6 +334,18 @@ func (s *Service) markVaultFee(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastVaultFee = now
+}
+
+func (s *Service) shouldHarvestLocks(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastHarvest.IsZero() || now.Sub(s.lastHarvest) >= s.cfg.HarvestInterval
+}
+
+func (s *Service) markHarvest(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastHarvest = now
 }
 
 func (s *Service) shouldAttempt(key string, now time.Time) bool {
@@ -361,6 +415,7 @@ func (s *Service) Handler() http.Handler {
 			"ticks_ok":    s.ticksOK.Load(),
 			"ticks_fail":  s.ticksFail.Load(),
 			"accruals_ok": s.accrualsOK.Load(),
+			"harvests_ok": s.harvestsOK.Load(),
 			"liqs_ok":     s.liqsOK.Load(),
 			"liqs_fail":   s.liqsFail.Load(),
 		})
@@ -377,6 +432,7 @@ func (s *Service) Handler() http.Handler {
 		fmt.Fprintf(w, "astrolend_keeper_ticks_ok %d\n", s.ticksOK.Load())
 		fmt.Fprintf(w, "astrolend_keeper_ticks_fail %d\n", s.ticksFail.Load())
 		fmt.Fprintf(w, "astrolend_keeper_accruals_ok %d\n", s.accrualsOK.Load())
+		fmt.Fprintf(w, "astrolend_keeper_harvests_ok %d\n", s.harvestsOK.Load())
 		fmt.Fprintf(w, "astrolend_keeper_liquidations_ok %d\n", s.liqsOK.Load())
 		fmt.Fprintf(w, "astrolend_keeper_liquidations_fail %d\n", s.liqsFail.Load())
 	})
@@ -393,6 +449,16 @@ func resolveFeed(feedID string, fixed map[string]uint64, guards map[string]strin
 			}
 		}
 		return f, obs, true
+	}
+	if k == "ALLP/USD" {
+		if nav := perpNav[k]; nav > 0 {
+			obs := ""
+			if gb, gOk := prices["GNOT/USD"]; gOk {
+				obs = gb.PackedObservations
+			}
+			return nav, obs, true
+		}
+		return 0, "", false
 	}
 	if k == "SALP/USD" || k == "ALP/USD" {
 		gb, gOk := prices["USDC/USD"]
@@ -506,7 +572,7 @@ func quoteRepayFromSeize(seizedColl, collUSD8, loanUSD8 uint64, collDec, loanDec
 }
 
 func buildPackedObs(collObs, loanObs string) string {
-	if loanObs == "" {
+	if loanObs == "" || loanObs == collObs {
 		return collObs
 	}
 	return collObs + "||" + loanObs

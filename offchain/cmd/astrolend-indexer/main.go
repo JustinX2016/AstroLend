@@ -33,6 +33,7 @@ func main() {
 	regRealm := flag.String("registry", envOr("ASTROLEND_REGISTRY_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/registry"), "registry realm path")
 	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter"), "oracle_adapter realm path")
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
+	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock realm path")
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"), "por_v2 realm path")
 	storePath := flag.String("store", envOr("ASTROLEND_INDEXER_STORE", "/var/lib/astrolend/indexer.json"), "atomic JSON snapshot path")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_INDEXER_LISTEN", "127.0.0.1:8195"), "HTTP listen address")
@@ -67,6 +68,7 @@ func main() {
 		RegistryRealm:      *regRealm,
 		OracleAdapterRealm: *adapterRealm,
 		AdpPerpLpRealm:     *adpPerpLpRealm,
+		AdpAstroLockRealm:  *adpAstroLockRealm,
 		PoRRealm:           *porRealm,
 		PollInterval:       time.Duration(*pollSec) * time.Second,
 		CORSOrigin:         *corsOrigin,

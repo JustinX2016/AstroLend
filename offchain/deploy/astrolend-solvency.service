@@ -2,6 +2,7 @@
 Description=AstroLend Solvency Monitor Service (Gno.land Onyx - astrolend_v2)
 After=network-online.target astrooracle-api.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -11,7 +12,8 @@ WorkingDirectory=/opt/astrolend
 EnvironmentFile=/etc/astrolend/astrolend.env
 ExecStart=/opt/astrolend/astrolend-solvency
 Restart=always
-RestartSec=5
+RestartSec=3
+MemoryMax=512M
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

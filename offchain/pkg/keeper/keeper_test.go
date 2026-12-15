@@ -87,7 +87,7 @@ func TestHealthFactorAndLiquidationTrigger(t *testing.T) {
 	if rep.AccrualsSent != 1 || rep.Liquidations != 1 || len(calls) != 2 {
 		t.Fatalf("unexpected report=%+v calls=%v", rep, calls)
 	}
-	if !strings.Contains(calls[1], "-func=Liquidate") || !strings.Contains(calls[1], "-gas-wanted=140000000") || !strings.Contains(calls[1], "eth_obs") {
+	if !strings.Contains(calls[1], "-func=Liquidate") || !strings.Contains(calls[1], "-gas-wanted=300000000") || !strings.Contains(calls[1], "-gas-fee=1500000ugnot") || !strings.Contains(calls[1], "eth_obs") {
 		t.Fatalf("unexpected liquidate args: %s", calls[1])
 	}
 }
