@@ -799,9 +799,7 @@ if ($Bootstrap) {
     Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("weth", "1", $WethRegKey, "8", "ETH/USD", "adapter", "20", "200000000000", "true")
     Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("salp", "2", "salp", "6", "SALP/USD", "perp_nav", "20", "100000000000", "true")
     Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("alp", "2", "alp", "6", "ALP/USD", "perp_nav", "30", "50000000000", "true")
-    if (Test-PkgDeployed -PkgPath "gno.land/r/gnoland/wugnot") {
-        Invoke-RealmCall -PkgPath $DeskPath -Func "ConfigureAsset" -CallArgs @("wugnot", "1", "gno.land/r/gnoland/wugnot.wugnot", "6", "GNOT/USD", "adapter", "20", "100000000000", "true")
-    }
+    # Note: r/gnoland/wugnot registers GRC20 decimals=0, so adp_astrolock_v1 forwards wugnot LP fees directly to depositor while aUSD fee legs auto-repay core_v1 debt.
 
     # 4. Create Isolated Launch Markets (wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD, ALP/aUSD)
     $mktsJSON = Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()")
