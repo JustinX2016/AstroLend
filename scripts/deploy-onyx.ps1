@@ -492,6 +492,9 @@ function Extract-QuotedString {
     if ($EvalOutput -match 'data:\s*\(?"((?:[^"\\]|\\.)*)"') {
         return [System.Text.RegularExpressions.Regex]::Unescape($Matches[1])
     }
+    if ($EvalOutput -match 'data:\s*\(\s*string\)') {
+        return ""
+    }
     throw "Could not parse quoted string from qeval output: $EvalOutput"
 }
 
