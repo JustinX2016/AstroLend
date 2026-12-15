@@ -137,8 +137,8 @@ func CheckInvariants() error {
 	// Accumulate required escrow by asset key across all markets + flash fees
 	var reqByAsset avl.Tree // key -> uint64
 	var addReq = func(k string, v uint64) error {
-		cur := getTreeU64(&reqByAsset, k)
-		next, ok := fp.AddU64(cur, v)
+		curReq := getTreeU64(&reqByAsset, k)
+		next, ok := fp.AddU64(curReq, v)
 		if !ok {
 			return errors.New("core_v1 invariant: req overflow")
 		}
