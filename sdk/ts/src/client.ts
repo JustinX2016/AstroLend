@@ -51,8 +51,8 @@ export const GAS_PRESETS = {
   vaultDeposit: 70_000_000,
   vaultWithdraw: 70_000_000,
   faucet: 15_000_000,
-  leverageLong: 190_000_000,
-  deleverage: 190_000_000,
+  leverageLong: 450_000_000,
+  deleverage: 450_000_000,
 } as const;
 
 export function toU64(value: Amount, name: string): bigint {
