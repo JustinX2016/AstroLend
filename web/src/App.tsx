@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Info } from "lucide-react";
 import { Header, type PageTab } from "./components/Header";
 import { TxModal } from "./components/TxModal";
@@ -25,6 +25,10 @@ function AppShell() {
   const clearMarketIntent = useCallback(() => {
     setMarketIntent(null);
   }, []);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab]);
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
