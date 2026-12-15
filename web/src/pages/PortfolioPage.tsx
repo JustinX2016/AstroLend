@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -25,11 +25,10 @@ import {
   toAssetsDown,
   toAssetsUp,
   utilizationBps,
-  type PositionView,
 } from "@astrolend/sdk";
 import { Badge, Card, StatTile, shortAddr } from "../components/ui";
 import { useI18n } from "../lib/i18n";
-import { useApp, type ProtocolBalances } from "../lib/useProtocolData";
+import { useApp } from "../lib/useProtocolData";
 import type { ActionTab } from "./MarketsPage";
 
 export function PortfolioPage({
@@ -48,20 +47,16 @@ export function PortfolioPage({
     pricesUsd8,
     positions,
     balances,
+    watchAddr,
+    setWatchAddr,
     txHistory,
     clearTxHistory,
-    fetchAccountSnapshot,
     routerActive,
   } = useApp();
 
-  const [watchInput, setWatchInput] = useState("");
-  const [watchAddr, setWatchAddr] = useState<string | null>(null);
+  const [watchInput, setWatchInput] = useState(watchAddr ?? "");
   const [watchErr, setWatchErr] = useState<string | null>(null);
   const [watchLoading, setWatchLoading] = useState(false);
-  const [watchData, setWatchData] = useState<{
-    balances: ProtocolBalances;
-    positions: Record<string, PositionView>;
-  } | null>(null);
 
   const loadWatchAddress = useCallback(
     async (addr: string) => {
@@ -73,37 +68,20 @@ export function PortfolioPage({
       setWatchErr(null);
       setWatchLoading(true);
       try {
-        const snap = await fetchAccountSnapshot(clean);
-        setWatchAddr(clean);
+        await setWatchAddr(clean);
         setWatchInput(clean);
-        setWatchData(snap);
       } catch (e) {
         setWatchErr((e as Error).message);
       } finally {
         setWatchLoading(false);
       }
     },
-    [fetchAccountSnapshot, t.portfolio.invalidAddr]
+    [setWatchAddr, t.portfolio.invalidAddr]
   );
 
-  useEffect(() => {
-    if (!watchAddr) return;
-    let active = true;
-    fetchAccountSnapshot(watchAddr)
-      .then((snap) => {
-        if (active) setWatchData(snap);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [watchAddr, markets, fetchAccountSnapshot]);
-
   const effectiveAddr = watchAddr ?? (adena.connected ? adena.address : null);
-  const activeBalances: ProtocolBalances = watchAddr
-    ? watchData?.balances ?? { ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n }
-    : balances;
-  const activePositions: Record<string, PositionView> = watchAddr ? watchData?.positions ?? {} : positions;
+  const activeBalances = balances;
+  const activePositions = positions;
 
   const priceOf = (feed: string): bigint => {
     const px = pricesUsd8[feed];
@@ -291,9 +269,8 @@ export function PortfolioPage({
             <button
               type="button"
               onClick={() => {
-                setWatchAddr(null);
-                setWatchData(null);
                 setWatchErr(null);
+                void setWatchAddr(null);
               }}
               className="btn-ghost px-3 py-2 text-xs"
             >

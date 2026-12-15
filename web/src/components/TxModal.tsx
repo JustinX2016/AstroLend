@@ -6,7 +6,7 @@ import { useI18n } from "../lib/i18n";
 import { Badge, cx, shortAddr } from "./ui";
 
 export function TxModal() {
-  const { pending, closeTx, confirmTx, client, adena, net, directRpcUrl } = useApp();
+  const { pending, closeTx, confirmTx, client, adena, net, directRpcUrl, watchAddr } = useApp();
   const { t } = useI18n();
   const [manifest, setManifest] = useState<TxManifest | null>(null);
   const [buildErr, setBuildErr] = useState<string | null>(null);
@@ -29,6 +29,9 @@ export function TxModal() {
     (async () => {
       try {
         if (!caller) throw new Error(t.txModal.connectPrompt);
+        if (watchAddr && watchAddr !== caller) {
+          throw new Error(`${t.portfolio.watchModeBadge}: ${shortAddr(watchAddr)} — ${t.portfolio.exitWatchBtn}.`);
+        }
         const resolvePullFeed = (fid?: string) => {
           if (!fid) return "";
           return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
@@ -51,7 +54,7 @@ export function TxModal() {
     return () => {
       cancelled = true;
     };
-  }, [pending, client, caller, t.txModal.connectPrompt]);
+  }, [pending, client, caller, watchAddr, t.txModal.connectPrompt, t.portfolio.watchModeBadge, t.portfolio.exitWatchBtn]);
 
   if (!pending) return null;
 

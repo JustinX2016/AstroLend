@@ -77,6 +77,8 @@ export interface AppContextValue {
   pricesUsd8: Record<string, bigint>;
   positions: Record<string, PositionView>;
   balances: ProtocolBalances;
+  watchAddr: string | null;
+  setWatchAddr: (addr: string | null) => Promise<void>;
   txHistory: TxHistoryItem[];
   pending: PendingTxRequest | null;
   lastTxHash: string | null;
@@ -299,6 +301,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     salp: 0n,
     alp: 0n,
   });
+  const [watchAddr, setWatchAddrState] = useState<string | null>(null);
   const [txHistory, setTxHistory] = useState<TxHistoryItem[]>([]);
   const [pending, setPending] = useState<PendingTxRequest | null>(null);
   const [lastTxHash, setLastTxHash] = useState<string | null>(null);
@@ -378,6 +381,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [liveOnChain, markets, client, queryAccountSnapshot]
   );
 
+  const setWatchAddr = useCallback(
+    async (addr: string | null) => {
+      const clean = addr ? addr.trim() : null;
+      setWatchAddrState(clean);
+      const target = clean || adena.address;
+      if (!target) {
+        setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n });
+        setPositions({});
+        return;
+      }
+      const snap = await fetchAccountSnapshot(target);
+      setBalances(snap.balances);
+      setPositions(snap.positions);
+    },
+    [adena.address, fetchAccountSnapshot]
+  );
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -444,8 +464,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSwapDesk(deskSnap);
       }
 
-      if (adena.address) {
-        const acc = await queryAccountSnapshot(adena.address, mkts);
+      const targetAccount = watchAddr || adena.address;
+      if (targetAccount) {
+        const acc = await queryAccountSnapshot(targetAccount, mkts);
         setBalances(acc.balances);
         setPositions(acc.positions);
       }
@@ -454,11 +475,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLiveOnChain(false);
       setRouterActive(false);
       setSwapDesk(null);
-      if (adena.address) {
+      const targetAccount = watchAddr || adena.address;
+      if (targetAccount) {
         const [ug, au, we] = await Promise.all([
-          client.getUgnotBalance(adena.address).catch(() => 0n),
-          client.getTokenBalance(net.realms.ausd, adena.address).catch(() => 0n),
-          net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, adena.address).catch(() => 0n) : Promise.resolve(0n),
+          client.getUgnotBalance(targetAccount).catch(() => 0n),
+          client.getTokenBalance(net.realms.ausd, targetAccount).catch(() => 0n),
+          net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, targetAccount).catch(() => 0n) : Promise.resolve(0n),
         ]);
         setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n, salp: 0n, alp: 0n });
       }
@@ -474,7 +496,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLastSync(Date.now());
       setLoading(false);
     }
-  }, [client, adena.address, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
+  }, [client, adena.address, watchAddr, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
@@ -552,6 +574,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         pricesUsd8,
         positions,
         balances,
+        watchAddr,
+        setWatchAddr,
         txHistory,
         pending,
         lastTxHash,

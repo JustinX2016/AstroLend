@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, ShieldCheck, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Eye, ShieldCheck, Zap } from "lucide-react";
 import {
   WAD,
   adaptiveCurveAprBps,
@@ -20,7 +20,7 @@ import {
   utilizationBps,
   type DeleverageMode,
 } from "@astrolend/sdk";
-import { Badge, Card, cx } from "../components/ui";
+import { Badge, Card, cx, shortAddr } from "../components/ui";
 import { useI18n } from "../lib/i18n";
 import { useApp } from "../lib/useProtocolData";
 
@@ -44,8 +44,19 @@ export function MarketsPage({
   onConsumedIntent?: () => void;
 } = {}) {
   const { t } = useI18n();
-  const { markets, positions, balances, pricesUsd8, client, requestTx, bridgeHealthFor, adena, routerActive, swapDesk } =
-    useApp();
+  const {
+    markets,
+    positions,
+    balances,
+    watchAddr,
+    pricesUsd8,
+    client,
+    requestTx,
+    bridgeHealthFor,
+    adena,
+    routerActive,
+    swapDesk,
+  } = useApp();
 
   const [selectedId, setSelectedId] = useState<string>(initialMarketId ?? "");
   const [actionTab, setActionTab] = useState<ActionTab>(initialTab ?? "collateral");
@@ -945,10 +956,15 @@ export function MarketsPage({
         {/* Right Side: Position Summary + Adaptive Curve Chart */}
         <div className="space-y-6">
           <Card>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <ShieldCheck size={18} className="text-[#0B63F6]" />
                 <h2 className="text-lg font-bold text-slate-900">{t.markets.myPosition}</h2>
+                {watchAddr && (
+                  <Badge tone="warn">
+                    <Eye size={12} /> {t.portfolio.watchModeBadge}: {shortAddr(watchAddr)}
+                  </Badge>
+                )}
               </div>
               <div className="flex items-center gap-3">
                 <span className="num text-xs text-slate-500">
