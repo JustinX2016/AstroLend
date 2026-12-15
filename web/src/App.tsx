@@ -57,7 +57,9 @@ function AppShell() {
           </div>
         )}
 
-        {tab === "overview" && <OverviewPage onNavigate={setTab} />}
+        {tab === "overview" && (
+          <OverviewPage onNavigate={setTab} onOpenMarket={(id) => openMarket(id)} />
+        )}
         {tab === "earn" && <EarnVaultPage />}
         {tab === "markets" && (
           <MarketsPage

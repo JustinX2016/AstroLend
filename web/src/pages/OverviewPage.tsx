@@ -1,14 +1,15 @@
 import {
   ArrowRight,
   Blocks,
+  BookOpen,
   CheckCircle2,
   Coins,
   Layers,
-  Lock,
   Shield,
   Sliders,
   Sparkles,
   TrendingUp,
+  Wallet,
 } from "lucide-react";
 import {
   borrowRateToAprBps,
@@ -20,15 +21,29 @@ import {
   utilizationBps,
 } from "@astrolend/sdk";
 import type { PageTab } from "../components/Header";
-import { Badge, Card, StatTile } from "../components/ui";
+import { Badge, Card, StatTile, cx } from "../components/ui";
 import { useI18n } from "../lib/i18n";
+import { OVERVIEW_VISUALS } from "../lib/i18n/overviewVisuals";
 import { useApp } from "../lib/useProtocolData";
 
-export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => void }) {
-  const { t } = useI18n();
-  const { markets, vault, pricesUsd8 } = useApp();
+const SPOTLIGHT_IMAGES = [
+  "/images/feature-vault.webp",
+  "/images/feature-loop.webp",
+  "/images/feature-security.webp",
+] as const;
 
-  const priceOf = (feed: string) => pricesUsd8[feed] ?? (feed.includes("AUSD") ? 100_000_000n : 100_000_000n);
+export function OverviewPage({
+  onNavigate,
+  onOpenMarket,
+}: {
+  onNavigate: (tab: PageTab) => void;
+  onOpenMarket?: (marketId: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const { markets, vault, pricesUsd8 } = useApp();
+  const vis = OVERVIEW_VISUALS[locale] ?? OVERVIEW_VISUALS.en;
+
+  const priceOf = (feed: string) => pricesUsd8[feed] ?? 100_000_000n;
 
   let totalTvlUsd8 = 0n;
   let totalBorrowUsd8 = 0n;
@@ -56,16 +71,16 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => voi
     : 0;
 
   return (
-    <div className="space-y-12 pb-16">
-      {/* Hero Section */}
-      <section className="relative overflow-hidden rounded-3xl border border-[#DBEAFE] bg-linear-to-br from-[#F4F8FF] via-white to-[#EFF6FF] p-7 sm:p-11">
+    <div className="space-y-14 pb-16">
+      {/* 1. Hero Section with Framed 3-Layer Visual */}
+      <section className="relative overflow-hidden rounded-3xl border border-[#DBEAFE] bg-linear-to-br from-[#F4F8FF] via-white to-[#EFF6FF] p-6 sm:p-10 lg:p-11">
         <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#0B63F6]/10 blur-3xl" />
-        <div className="relative grid items-center gap-10 lg:grid-cols-[1.35fr_1fr]">
+        <div className="relative grid items-center gap-8 lg:grid-cols-[1.12fr_1fr] lg:gap-10">
           <div>
             <Badge tone="info">
               <Sparkles size={12} /> {t.overview.badge}
             </Badge>
-            <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl sm:leading-[1.12]">
+            <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl sm:leading-[1.1]">
               {t.overview.title}
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
@@ -76,43 +91,46 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => voi
                 <TrendingUp size={17} /> {t.overview.ctaEarn}
                 <ArrowRight size={16} />
               </button>
-              <button type="button" onClick={() => onNavigate("markets")} className="btn-ghost px-6 py-3">
+              <button type="button" onClick={() => onNavigate("markets")} className="btn-ghost px-5 py-3">
                 <Coins size={17} /> {t.overview.ctaBorrow}
               </button>
+              <button type="button" onClick={() => onNavigate("portfolio")} className="btn-ghost px-4 py-3">
+                <Wallet size={16} className="text-[#0B63F6]" /> {vis.ctaPortfolio}
+              </button>
+            </div>
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              {vis.heroTrustPills.map((pill) => (
+                <span
+                  key={pill}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#DBEAFE] bg-white/90 px-3 py-1 text-xs font-semibold text-slate-700"
+                >
+                  <CheckCircle2 size={13} className="text-emerald-600" /> {pill}
+                </span>
+              ))}
             </div>
           </div>
 
-          {/* 3-Layer Visual Stack Graphic */}
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-[#BFDBFE] bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="label text-[#1D4ED8]">Layer 3 · Vaults</span>
-                <Badge tone="ok">24h Timelock</Badge>
-              </div>
-              <div className="mt-1 font-bold text-slate-900">Astro Prime Yield (alAUSD)</div>
-              <div className="mt-0.5 text-xs text-slate-500">Auto-allocated · Emergency Exit 0s</div>
+          <div className="relative overflow-hidden rounded-2xl border border-[#BFDBFE] bg-white shadow-[0_20px_50px_-24px_rgba(11,99,246,0.28)]">
+            <div className="aspect-video w-full overflow-hidden bg-[#F4F8FF]">
+              <img
+                src="/images/hero-3layer.webp"
+                alt={vis.heroCaptionTitle}
+                className="h-full w-full object-cover transition duration-500 hover:scale-[1.02]"
+              />
             </div>
-            <div className="mx-3 rounded-2xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
-              <div className="flex items-center justify-between">
-                <span className="label text-[#0B63F6]">Layer 2 · Adapters</span>
-                <Badge tone="info">Hot-Swappable</Badge>
+            <div className="border-t border-[#DBEAFE] bg-white/95 px-5 py-3.5 backdrop-blur-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="label text-[#0B63F6]">{vis.heroCaptionTag}</span>
+                <Badge tone="ok">v2 · Onyx-1</Badge>
               </div>
-              <div className="mt-1 font-bold text-slate-900">Adaptive Curve + AstroOracle PoR</div>
-              <div className="mt-0.5 text-xs text-slate-500">90% target utilization · Depeg & Bridge guards</div>
-            </div>
-            <div className="mx-6 rounded-2xl border border-slate-300 bg-slate-900 p-4 text-white">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-300">Layer 1 · Immutable Core</span>
-                <Lock size={14} className="text-blue-300" />
-              </div>
-              <div className="mt-1 font-bold">Isolated Markets Ledger</div>
-              <div className="mt-0.5 text-xs text-slate-300">Zero contagion · Escrow & reserve verification</div>
+              <div className="mt-1 text-sm font-bold text-slate-900">{vis.heroCaptionTitle}</div>
+              <div className="text-xs text-slate-500">{vis.heroCaptionSub}</div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Protocol KPI Row */}
+      {/* 2. Protocol KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label={t.overview.kpiTvl} value={formatUsd8(totalTvlUsd8)} sub="100% physically escrowed" />
         <StatTile label={t.overview.kpiBorrowed} value={formatUsd8(totalBorrowUsd8)} sub="Overcollateralized debt" />
@@ -120,7 +138,121 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => voi
         <StatTile label={t.overview.kpiMarkets} value={String(markets.length)} sub="Isolated per-pair risk" />
       </section>
 
-      {/* 3-Layer Architecture Detail */}
+      {/* 3. Alternating Visual Feature Spotlights */}
+      <section className="space-y-6">
+        <div className="max-w-2xl">
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{vis.spotlightsTitle}</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{vis.spotlightsSubtitle}</p>
+        </div>
+
+        <div className="space-y-6">
+          {vis.spotlights.map((spot, idx) => {
+            const imgRight = idx % 2 === 1;
+            const imgSrc = SPOTLIGHT_IMAGES[idx];
+            return (
+              <div
+                key={spot.title}
+                className="grid items-center gap-6 overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-5 shadow-[0_12px_36px_-22px_rgba(11,99,246,0.18)] sm:p-7 lg:grid-cols-2 lg:gap-10"
+              >
+                <div className={cx("overflow-hidden rounded-2xl border border-[#DBEAFE] bg-[#F4F8FF]", imgRight && "lg:order-2")}>
+                  <div className="aspect-video w-full overflow-hidden">
+                    <img
+                      src={imgSrc}
+                      alt={spot.imageAlt}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-500 hover:scale-[1.03]"
+                    />
+                  </div>
+                </div>
+
+                <div className={cx("space-y-4", imgRight && "lg:order-1")}>
+                  <Badge tone="info">{spot.badge}</Badge>
+                  <h3 className="text-2xl font-extrabold tracking-tight text-slate-900">{spot.title}</h3>
+                  <p className="text-sm leading-relaxed text-slate-600">{spot.desc}</p>
+                  <ul className="space-y-2.5 pt-1">
+                    {spot.bullets.map((b) => (
+                      <li key={b} className="flex items-start gap-2.5 text-sm text-slate-700">
+                        <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-[#0B63F6]" />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(spot.targetTab)}
+                      className="btn-ghost px-5 py-2.5 text-sm"
+                    >
+                      {spot.cta} <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4. Featured Launch Markets */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900">{t.overview.featuredTitle}</h2>
+            <p className="mt-1 text-sm text-slate-600">{t.overview.featuredSubtitle}</p>
+          </div>
+          <button type="button" onClick={() => onNavigate("markets")} className="btn-ghost text-xs">
+            {t.overview.ctaBorrow} <ArrowRight size={14} />
+          </button>
+        </div>
+        <div className="card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-[#F8FAFF] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">{t.markets.pair}</th>
+                  <th className="px-5 py-3.5">{t.markets.lltv}</th>
+                  <th className="px-5 py-3.5">{t.markets.totalSupply}</th>
+                  <th className="px-5 py-3.5">{t.markets.utilization}</th>
+                  <th className="px-5 py-3.5">{t.markets.supplyApr}</th>
+                  <th className="px-5 py-3.5">{t.markets.borrowApr}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {markets.map((m) => {
+                  const util = utilizationBps(m.totalSupplyAssets, m.totalBorrowAssets);
+                  const bApr = borrowRateToAprBps(m.borrowRatePerSecWad);
+                  const sApr = supplyAprBps(bApr, util, m.feeBps);
+                  const px = priceOf(m.loanFeedId);
+                  const supUsd = collateralValueInLoan(m.totalSupplyAssets, px, 100_000_000n, m.loanDecimals, 8);
+                  return (
+                    <tr
+                      key={m.marketId}
+                      onClick={() => (onOpenMarket ? onOpenMarket(m.marketId) : onNavigate("markets"))}
+                      className="cursor-pointer transition hover:bg-[#F4F8FF]/80"
+                    >
+                      <td className="px-5 py-4 font-bold text-slate-900">
+                        <div className="flex items-center gap-2">
+                          <span>
+                            {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
+                          </span>
+                          {m.collKind === 2 && <Badge tone="info">{t.markets.perpBadge}</Badge>}
+                        </div>
+                      </td>
+                      <td className="num px-5 py-4">{(m.lltvBps / 100).toFixed(0)}%</td>
+                      <td className="num px-5 py-4">{formatUsd8(supUsd)}</td>
+                      <td className="num px-5 py-4">{formatBpsPct(util, 1)}</td>
+                      <td className="num px-5 py-4 font-semibold text-emerald-600">{formatBpsPct(sApr)}</td>
+                      <td className="num px-5 py-4 text-[#1D4ED8]">{formatBpsPct(bApr)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* 5. 3-Layer Architecture Detail */}
       <section className="space-y-5">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t.overview.archTitle}</h2>
@@ -151,7 +283,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => voi
         </div>
       </section>
 
-      {/* Ecosystem Flywheel */}
+      {/* 6. Ecosystem Flywheel */}
       <section className="card p-6 sm:p-8">
         <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
           <div>
@@ -176,57 +308,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => voi
         </div>
       </section>
 
-      {/* Featured Launch Markets */}
-      <section className="space-y-4">
-        <div className="flex items-end justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">{t.overview.featuredTitle}</h2>
-            <p className="mt-1 text-sm text-slate-600">{t.overview.featuredSubtitle}</p>
-          </div>
-          <button type="button" onClick={() => onNavigate("markets")} className="btn-ghost text-xs">
-            {t.overview.ctaBorrow} <ArrowRight size={14} />
-          </button>
-        </div>
-        <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-[#F8FAFF] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-5 py-3.5">{t.markets.pair}</th>
-                  <th className="px-5 py-3.5">{t.markets.lltv}</th>
-                  <th className="px-5 py-3.5">{t.markets.totalSupply}</th>
-                  <th className="px-5 py-3.5">{t.markets.utilization}</th>
-                  <th className="px-5 py-3.5">{t.markets.supplyApr}</th>
-                  <th className="px-5 py-3.5">{t.markets.borrowApr}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {markets.map((m) => {
-                  const util = utilizationBps(m.totalSupplyAssets, m.totalBorrowAssets);
-                  const bApr = borrowRateToAprBps(m.borrowRatePerSecWad);
-                  const sApr = supplyAprBps(bApr, util, m.feeBps);
-                  const px = priceOf(m.loanFeedId);
-                  const supUsd = collateralValueInLoan(m.totalSupplyAssets, px, 100_000_000n, m.loanDecimals, 8);
-                  return (
-                    <tr key={m.marketId} className="hover:bg-[#F4F8FF]/60">
-                      <td className="px-5 py-4 font-bold text-slate-900">
-                        {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
-                      </td>
-                      <td className="num px-5 py-4">{(m.lltvBps / 100).toFixed(0)}%</td>
-                      <td className="num px-5 py-4">{formatUsd8(supUsd)}</td>
-                      <td className="num px-5 py-4">{formatBpsPct(util, 1)}</td>
-                      <td className="num px-5 py-4 font-semibold text-emerald-600">{formatBpsPct(sApr)}</td>
-                      <td className="num px-5 py-4 text-[#1D4ED8]">{formatBpsPct(bApr)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      {/* Security Guarantees Strip */}
+      {/* 7. Security Guarantees & Final CTA Banner */}
       <section className="grid gap-4 md:grid-cols-3">
         {t.overview.guarantees.map((g) => (
           <div key={g.title} className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-5">
@@ -240,6 +322,31 @@ export function OverviewPage({ onNavigate }: { onNavigate: (tab: PageTab) => voi
             </div>
           </div>
         ))}
+      </section>
+
+      <section className="rounded-3xl border border-[#BFDBFE] bg-linear-to-r from-[#0B63F6] to-[#1D4ED8] p-7 text-white shadow-[0_20px_50px_-20px_rgba(11,99,246,0.5)] sm:p-9">
+        <div className="flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
+          <div className="max-w-2xl">
+            <h2 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{vis.bottomCtaTitle}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-blue-100">{vis.bottomCtaSubtitle}</p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate("portfolio")}
+              className="btn bg-white px-5 py-3 text-sm font-bold text-[#0B63F6] shadow-xs hover:bg-blue-50"
+            >
+              <Wallet size={16} /> {vis.bottomCtaPortfolio}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("docs")}
+              className="btn border border-blue-300/60 bg-white/10 px-5 py-3 text-sm font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+            >
+              <BookOpen size={16} /> {vis.bottomCtaDocs}
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );
