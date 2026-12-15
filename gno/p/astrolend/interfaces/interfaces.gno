@@ -43,6 +43,7 @@ type LendingCore interface {
 	GetMarket(id types.MarketID) (types.MarketParams, types.MarketState, bool)
 	GetPosition(id types.MarketID, user address) types.Position
 	ExpectedSupplyAssets(id types.MarketID, user address, nowUnix int64) uint64
+	AccrueInterest(cur realm, marketID string)
 	Supply(cur realm, marketID string, assets uint64, minShares uint64, onBehalf address) (uint64, uint64)
 	Withdraw(cur realm, marketID string, assets uint64, shares uint64, onBehalf address, receiver address) (uint64, uint64)
 }

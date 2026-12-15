@@ -29,17 +29,17 @@ export function TxModal() {
     (async () => {
       try {
         if (!caller) throw new Error(t.txModal.connectPrompt);
+        const resolvePullFeed = (fid?: string) => {
+          if (!fid) return "";
+          return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
+        };
+        const fC = resolvePullFeed(pending.feedId);
+        const fL = resolvePullFeed(pending.loanFeedId);
         let packed = "";
-        if (pending.feedId && pending.feedId !== "AUSD/USD") {
-          const obsC = await client.oracle.fetchPackedObs(pending.feedId, { maxAgeSec: 300 });
-          let obsL = "";
-          if (pending.loanFeedId && pending.loanFeedId !== "AUSD/USD" && pending.loanFeedId !== pending.feedId) {
-            obsL = await client.oracle.fetchPackedObs(pending.loanFeedId, { maxAgeSec: 300 });
-          }
+        if (fC || fL) {
+          const obsC = fC ? await client.oracle.fetchPackedObs(fC, { maxAgeSec: 300 }) : "";
+          const obsL = fL ? (fL === fC ? obsC : await client.oracle.fetchPackedObs(fL, { maxAgeSec: 300 })) : "";
           packed = packObsPair(obsC, obsL);
-        } else if (pending.loanFeedId && pending.loanFeedId !== "AUSD/USD") {
-          const obsL = await client.oracle.fetchPackedObs(pending.loanFeedId, { maxAgeSec: 300 });
-          packed = packObsPair("", obsL);
         }
         const m = pending.build(caller, packed);
         if (!cancelled) setManifest(m);
@@ -58,6 +58,8 @@ export function TxModal() {
   const stepDescription = (funcName: string): string => {
     const map: Record<string, string> = {
       Approve: t.txModal.stepApprove,
+      SeniorApprove: t.txModal.stepSeniorApprove,
+      SetAuthorization: t.txModal.stepSetAuth,
       Supply: t.txModal.stepSupply,
       Withdraw: t.txModal.stepWithdraw,
       SupplyCollateral: t.txModal.stepCollateral,
@@ -65,6 +67,8 @@ export function TxModal() {
       Borrow: t.txModal.stepBorrow,
       Repay: t.txModal.stepRepay,
       Deposit: t.txModal.stepVaultDeposit,
+      LeverageLong: t.txModal.stepLeverage,
+      Deleverage: t.txModal.stepDeleverage,
       Faucet: t.txModal.stepFaucet,
     };
     return map[funcName] ?? funcName;

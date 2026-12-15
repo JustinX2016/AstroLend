@@ -143,6 +143,11 @@ func getPolicy(feedID string) *FeedPolicy {
 	return v.(*FeedPolicy)
 }
 
+func isFeedPausedInOracle(feedID string) bool {
+	cfg, err := oracle_v2.GetFeedConfig(feedID)
+	return err != nil || cfg.Paused
+}
+
 func checkPriceFormat(pd types_v2.PriceData) bool {
 	return pd.Decimals == 8 && pd.Price > 0 && pd.Timestamp > 0
 }
@@ -153,13 +158,17 @@ func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
 
 	if pol.FixedUSD8 > 0 {
 		if pol.DepegGuardFeedID != "" {
+			guardPol := getPolicy(pol.DepegGuardFeedID)
 			var gp uint64
 			var gOk bool
 			if obs != "" {
-				gp, gOk = verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, DefaultMaxAgeSec, pol.MaxDevOverrideBp, now)
+				gp, gOk = verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, guardPol.MaxAgeSec, pol.MaxDevOverrideBp, now)
 			} else {
-				pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
-				if err == nil && checkPriceFormat(pd) && now-pd.Timestamp <= pol.SafeModeStaleSec {
+				if paused || oracle_v2.IsPaused() {
+					return 0, false
+				}
+				pd, err := oracle_v2.GetPriceStrict(pol.DepegGuardFeedID, guardPol.SafeModeStaleSec)
+				if err == nil && checkPriceFormat(pd) {
 					gp, gOk = pd.Price, true
 				}
 			}
@@ -174,28 +183,29 @@ func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
 }
 
 func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverride uint64, now int64) (uint64, bool) {
-	if paused || oracle_v2.IsPaused() {
+	if paused || oracle_v2.IsPaused() || isFeedPausedInOracle(feedID) {
 		return 0, false
 	}
 	if obs == "" {
-		pd, err := oracle_v2.GetLatestPrice(feedID)
+		pd, err := oracle_v2.GetPriceStrict(feedID, maxAgeSec)
 		if err != nil || !checkPriceFormat(pd) {
-			return 0, false
-		}
-		if now > pd.Timestamp && now-pd.Timestamp > maxAgeSec {
 			return 0, false
 		}
 		return pd.Price, true
 	}
 
 	prev, prevErr := oracle_v2.GetLatestPrice(feedID)
-	pd, err := oracle_v2.VerifyAndUpdateIfNewer(cross(cur), feedID, obs, 0, maxAgeSec)
+	var minTs int64
+	if prevErr == nil && prev.Timestamp > 0 {
+		minTs = prev.Timestamp
+	}
+	pd, err := oracle_v2.VerifyAndUpdateIfNewer(cross(cur), feedID, obs, minTs, maxAgeSec)
 	if err != nil || !checkPriceFormat(pd) {
 		return 0, false
 	}
 	// GNO-C4 stateless deviation guard when oracle_v2 returns RoundID == 0
 	if pd.RoundID == 0 && prevErr == nil && prev.Price > 0 {
-		if pd.Timestamp < prev.Timestamp {
+		if pd.Timestamp < prev.Timestamp || (pd.Timestamp == prev.Timestamp && pd.Price != prev.Price) {
 			return 0, false
 		}
 		maxDev := devOverride
@@ -243,16 +253,29 @@ func (a *astroOracle) GetPriceReadOnly(collFeedID, loanFeedID string) (uint64, u
 }
 
 func readFeedLatest(feedID string) (uint64, bool) {
+	if paused || oracle_v2.IsPaused() {
+		return 0, true
+	}
 	pol := getPolicy(feedID)
 	now := time.Now().Unix()
 	if pol.FixedUSD8 > 0 {
 		if pol.DepegGuardFeedID != "" {
+			if isFeedPausedInOracle(pol.DepegGuardFeedID) {
+				return 0, true
+			}
+			guardPol := getPolicy(pol.DepegGuardFeedID)
 			pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
-			if err != nil || !checkPriceFormat(pd) || (pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
+			stale := err != nil || !checkPriceFormat(pd) ||
+				(now > pd.Timestamp && now-pd.Timestamp > guardPol.SafeModeStaleSec) ||
+				(pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8)
+			if stale {
 				return 0, true
 			}
 		}
 		return pol.FixedUSD8, false
+	}
+	if isFeedPausedInOracle(feedID) {
+		return 0, true
 	}
 	pd, err := oracle_v2.GetLatestPrice(feedID)
 	if err != nil || !checkPriceFormat(pd) {
@@ -277,20 +300,29 @@ func (a *astroOracle) IsSafeMode(feedID string) bool {
 		return true
 	}
 	pol := getPolicy(feedID)
+	now := time.Now().Unix()
 	if pol.FixedUSD8 > 0 {
 		if pol.DepegGuardFeedID != "" {
+			if isFeedPausedInOracle(pol.DepegGuardFeedID) {
+				return true
+			}
+			guardPol := getPolicy(pol.DepegGuardFeedID)
 			pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
-			if err != nil || !checkPriceFormat(pd) || (pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
+			if err != nil || !checkPriceFormat(pd) ||
+				(now > pd.Timestamp && now-pd.Timestamp > guardPol.SafeModeStaleSec) ||
+				(pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
 				return true
 			}
 		}
 		return false
 	}
+	if isFeedPausedInOracle(feedID) {
+		return true
+	}
 	pd, err := oracle_v2.GetLatestPrice(feedID)
 	if err != nil || !checkPriceFormat(pd) {
 		return true
 	}
-	now := time.Now().Unix()
 	return now > pd.Timestamp && now-pd.Timestamp > pol.SafeModeStaleSec
 }
 

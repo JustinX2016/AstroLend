@@ -23,7 +23,7 @@ import (
 
 const (
 	wad           uint64 = 1_000_000_000_000_000_000
-	virtualAssets uint64 = 1
+	virtualAssets uint64 = 1_000_000
 	virtualShares uint64 = 1_000_000
 	bpsScale      uint64 = 10_000
 
@@ -38,6 +38,7 @@ type Config struct {
 	CoreRealm          string
 	VaultRealm         string
 	OracleAdapterRealm string
+	AdpPerpLpRealm     string
 	ReceiverAddress    string
 	TickInterval       time.Duration
 	AccrueInterval     time.Duration
@@ -125,9 +126,14 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap)
 	}
 	fixedFeeds := make(map[string]uint64, len(oraSnap.Feeds))
+	fixedGuards := make(map[string]string, len(oraSnap.Feeds))
 	for _, f := range oraSnap.Feeds {
+		fid := strings.ToUpper(f.FeedID)
 		if f.FixedUSD8 > 0 {
-			fixedFeeds[strings.ToUpper(f.FeedID)] = f.FixedUSD8
+			fixedFeeds[fid] = f.FixedUSD8
+			if f.DepegGuardFeedID != "" {
+				fixedGuards[fid] = strings.ToUpper(f.DepegGuardFeedID)
+			}
 		}
 	}
 
@@ -138,10 +144,28 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		}
 	}
 
+	usePerpAdapter := s.cfg.AdpPerpLpRealm != ""
+	perpNav := make(map[string]uint64, 2)
+	if usePerpAdapter {
+		var perpSnap store.PerpAdapterSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpPerpLpRealm+".ExportPerpAdapterJSON()", &perpSnap); err == nil {
+			if perpSnap.SalpValid && perpSnap.SalpNavUSD8 > 0 {
+				perpNav["SALP/USD"] = perpSnap.SalpNavUSD8
+			}
+			if perpSnap.AlpValid && perpSnap.AlpNavUSD8 > 0 {
+				perpNav["ALP/USD"] = perpSnap.AlpNavUSD8
+			}
+		} else {
+			s.cfg.Logger.Printf("keeper: warn adp_perp_lp export: %v", err)
+		}
+	}
+
+	coreAddr := gno.DerivePkgAddress(s.cfg.CoreRealm)
+
 	// 1. Periodic interest accrual on borrowed markets
 	for _, m := range mktsResp.Markets {
 		if m.TotalBorrowAssets > 0 && now.Unix()-m.LastUpdate >= int64(s.cfg.AccrueInterval/time.Second) {
-			if err := s.execCall(ctx, s.cfg.CoreRealm, "AccrueInterest", []string{m.MarketID}, GasAccrueInterest); err != nil {
+			if err := s.execCall(ctx, s.cfg.CoreRealm, "AccrueInterest", []string{m.MarketID}, "", GasAccrueInterest); err != nil {
 				s.cfg.Logger.Printf("keeper: AccrueInterest(%s) error: %v", m.MarketID, err)
 			} else {
 				rep.AccrualsSent++
@@ -149,56 +173,95 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			}
 		}
 
-		// 2. Borrower HF scan & liquidation
+		// 2. Borrower HF scan & liquidation across ALL pages (offset += 100)
 		if m.TotalBorrowShares == 0 || m.LiquidationPaused {
 			continue
 		}
-		collPrice, collObs, okC := resolveFeed(m.CollFeedID, fixedFeeds, prices)
-		loanPrice, loanObs, okL := resolveFeed(m.LoanFeedID, fixedFeeds, prices)
+		collPrice, collObs, okC := resolveFeed(m.CollFeedID, fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+		loanPrice, loanObs, okL := resolveFeed(m.LoanFeedID, fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 		if !okC || !okL || collPrice == 0 || loanPrice == 0 {
 			continue
 		}
 
-		var posResp store.BorrowPositionsResponse
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, 0, 100)`, s.cfg.CoreRealm, m.MarketID), &posResp); err != nil {
-			continue
-		}
-		for _, pos := range posResp.Positions {
-			if pos.BorrowShares == 0 {
-				continue
-			}
-			hfWad, ok := HealthFactorWad(
-				pos.Collateral, collPrice, loanPrice,
-				m.CollDecimals, m.LoanDecimals, m.LLTVBps,
-				m.TotalBorrowAssets, m.TotalBorrowShares, pos.BorrowShares,
-			)
-			if !ok || hfWad >= wad {
-				continue
-			}
-			key := m.MarketID + ":" + pos.User
-			if !s.shouldAttempt(key, now) {
-				continue
-			}
+		projBorrowAssets := projectBorrowAssets(m.TotalBorrowAssets, m.BorrowRatePerSecWad, m.LastUpdate, now.Unix())
 
-			packedObs := buildPackedObs(collObs, loanObs)
-			repayShares := strconv.FormatUint(pos.BorrowShares, 10)
-			if err := s.execCall(ctx, s.cfg.CoreRealm, "Liquidate", []string{
-				m.MarketID, pos.User, "0", repayShares, s.cfg.ReceiverAddress, packedObs,
-			}, GasLiquidate); err != nil {
-				s.recordFailure(key, now)
-				s.liqsFail.Add(1)
-				s.cfg.Logger.Printf("keeper: Liquidate(%s, %s) failed: %v", m.MarketID, pos.User, err)
-			} else {
-				s.clearFailure(key)
-				rep.Liquidations++
-				s.liqsOK.Add(1)
+		for offset := 0; ; {
+			var posResp store.BorrowPositionsResponse
+			if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, %d, 100)`, s.cfg.CoreRealm, m.MarketID, offset), &posResp); err != nil {
+				break
 			}
+			for _, pos := range posResp.Positions {
+				if pos.BorrowShares == 0 {
+					continue
+				}
+				hfWad, ok := HealthFactorWad(
+					pos.Collateral, collPrice, loanPrice,
+					m.CollDecimals, m.LoanDecimals, m.LLTVBps,
+					projBorrowAssets, m.TotalBorrowShares, pos.BorrowShares,
+				)
+				if !ok || hfWad >= wad {
+					continue
+				}
+				key := m.MarketID + ":" + pos.User
+				if !s.shouldAttempt(key, now) {
+					continue
+				}
+
+				userDebt := toAssetsUpUint64(pos.BorrowShares, projBorrowAssets, m.TotalBorrowShares)
+				seizeQuote, okQ := quoteSeizeFromRepay(userDebt, collPrice, loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
+
+				seizedArg := "0"
+				repaySharesArg := strconv.FormatUint(pos.BorrowShares, 10)
+				repayBudget := (userDebt*101)/100 + 10
+				if okQ && seizeQuote >= pos.Collateral {
+					// Underwater borrower: seize exact collateral to limit keeper payout & allow core bad-debt absorption
+					seizedArg = strconv.FormatUint(pos.Collateral, 10)
+					repaySharesArg = "0"
+					estRepay := quoteRepayFromSeize(pos.Collateral, collPrice, loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
+					if estRepay > 0 {
+						repayBudget = (estRepay*101)/100 + 10
+					}
+				}
+
+				var approveErr error
+				sendCoins := ""
+				if m.LoanKind == 1 && m.LoanTokenKey != "" {
+					if tokRealm := realmPathFromTokenKey(m.LoanTokenKey); tokRealm != "" {
+						approveErr = s.execCall(ctx, tokRealm, "Approve", []string{coreAddr, strconv.FormatUint(repayBudget, 10)}, "", GasAccrueInterest)
+					}
+				} else if m.LoanKind == 0 {
+					sendCoins = fmt.Sprintf("%dugnot", repayBudget)
+				}
+				if approveErr != nil {
+					s.recordFailure(key, now)
+					s.liqsFail.Add(1)
+					s.cfg.Logger.Printf("keeper: Approve(%s) for Liquidate(%s, %s) failed: %v", m.LoanTokenKey, m.MarketID, pos.User, approveErr)
+					continue
+				}
+
+				packedObs := buildPackedObs(collObs, loanObs)
+				if err := s.execCall(ctx, s.cfg.CoreRealm, "Liquidate", []string{
+					m.MarketID, pos.User, seizedArg, repaySharesArg, s.cfg.ReceiverAddress, packedObs,
+				}, sendCoins, GasLiquidate); err != nil {
+					s.recordFailure(key, now)
+					s.liqsFail.Add(1)
+					s.cfg.Logger.Printf("keeper: Liquidate(%s, %s) failed: %v", m.MarketID, pos.User, err)
+				} else {
+					s.clearFailure(key)
+					rep.Liquidations++
+					s.liqsOK.Add(1)
+				}
+			}
+			if len(posResp.Positions) == 0 || offset+len(posResp.Positions) >= posResp.Total {
+				break
+			}
+			offset += len(posResp.Positions)
 		}
 	}
 
 	// 3. Periodic Vault fee accrual
 	if s.cfg.VaultRealm != "" && s.shouldAccrueVaultFee(now) {
-		if err := s.execCall(ctx, s.cfg.VaultRealm, "AccrueFees", nil, GasAccrueInterest); err == nil {
+		if err := s.execCall(ctx, s.cfg.VaultRealm, "AccrueFees", nil, "", GasAccrueInterest); err == nil {
 			s.markVaultFee(now)
 			rep.AccrualsSent++
 			s.accrualsOK.Add(1)
@@ -210,12 +273,12 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	return rep, nil
 }
 
-func (s *Service) execCall(ctx context.Context, pkg, fn string, args []string, gas uint64) error {
+func (s *Service) execCall(ctx context.Context, pkg, fn string, args []string, send string, gas uint64) error {
 	if s.cfg.DryRun || s.cfg.Broadcaster == nil {
-		s.cfg.Logger.Printf("keeper [dry-run]: %s.%s(%v) gas=%d", pkg, fn, args, gas)
+		s.cfg.Logger.Printf("keeper [dry-run]: %s.%s(%v) send=%q gas=%d", pkg, fn, args, send, gas)
 		return nil
 	}
-	_, err := s.cfg.Broadcaster.CallWithGas(ctx, pkg, fn, args, "", gas)
+	_, err := s.cfg.Broadcaster.CallWithGas(ctx, pkg, fn, args, send, gas)
 	return err
 }
 
@@ -320,15 +383,126 @@ func (s *Service) Handler() http.Handler {
 	return mux
 }
 
-func resolveFeed(feedID string, fixed map[string]uint64, prices map[string]oracle.PriceBundle) (uint64, string, bool) {
+func resolveFeed(feedID string, fixed map[string]uint64, guards map[string]string, perpNav map[string]uint64, usePerpAdapter bool, prices map[string]oracle.PriceBundle) (uint64, string, bool) {
 	k := strings.ToUpper(strings.TrimSpace(feedID))
 	if f, ok := fixed[k]; ok && f > 0 {
-		return f, "", true
+		obs := ""
+		if gf := guards[k]; gf != "" {
+			if gb, gOk := prices[gf]; gOk {
+				obs = gb.PackedObservations
+			}
+		}
+		return f, obs, true
+	}
+	if k == "SALP/USD" || k == "ALP/USD" {
+		gb, gOk := prices["USDC/USD"]
+		if !gOk || gb.MedianPrice == 0 {
+			return 0, "", false
+		}
+		if usePerpAdapter {
+			nav := perpNav[k]
+			if nav == 0 {
+				return 0, "", false
+			}
+			return nav, gb.PackedObservations, true
+		}
+		return 100_000_000, gb.PackedObservations, true
 	}
 	if b, ok := prices[k]; ok && b.MedianPrice > 0 {
 		return b.MedianPrice, b.PackedObservations, true
 	}
 	return 0, "", false
+}
+
+func realmPathFromTokenKey(tokenKey string) string {
+	idx := strings.LastIndex(tokenKey, ".")
+	if idx <= 0 {
+		return ""
+	}
+	return tokenKey[:idx]
+}
+
+func projectBorrowAssets(totalBorrowAssets, ratePerSecWad uint64, lastUpdate, nowUnix int64) uint64 {
+	if totalBorrowAssets == 0 || ratePerSecWad == 0 || nowUnix <= lastUpdate {
+		return totalBorrowAssets
+	}
+	dt := uint64(nowUnix - lastUpdate)
+	num := new(big.Int).SetUint64(totalBorrowAssets)
+	num.Mul(num, new(big.Int).SetUint64(ratePerSecWad))
+	num.Mul(num, new(big.Int).SetUint64(dt))
+	interest := num.Div(num, new(big.Int).SetUint64(wad))
+	projected := new(big.Int).Add(new(big.Int).SetUint64(totalBorrowAssets), interest)
+	if !projected.IsUint64() {
+		return ^uint64(0)
+	}
+	return projected.Uint64()
+}
+
+func toAssetsUpUint64(shares, totAssets, totShares uint64) uint64 {
+	if shares == 0 {
+		return 0
+	}
+	q := mulDivUp(
+		new(big.Int).SetUint64(shares),
+		new(big.Int).SetUint64(totAssets+virtualAssets),
+		new(big.Int).SetUint64(totShares+virtualShares),
+	)
+	if !q.IsUint64() {
+		return ^uint64(0)
+	}
+	return q.Uint64()
+}
+
+func lifWadBig(lltvBps uint64) *big.Int {
+	if lltvBps > 9_500 {
+		lltvBps = 9_500
+	}
+	denom := int64(1_000_000) - 30*int64(bpsScale-lltvBps)
+	lif := mulDivDown(new(big.Int).SetUint64(wad), big.NewInt(1_000_000), big.NewInt(denom))
+	maxLif := new(big.Int).SetUint64(1_150_000_000_000_000_000)
+	if lif.Cmp(maxLif) > 0 {
+		return maxLif
+	}
+	return lif
+}
+
+func convertScaledDown(amt, fromUSD8, toUSD8 *big.Int, fromDec, toDec uint8) *big.Int {
+	if toDec == fromDec {
+		return mulDivDown(amt, fromUSD8, toUSD8)
+	}
+	if toDec > fromDec {
+		scale := pow10Big(toDec - fromDec)
+		num := new(big.Int).Mul(amt, fromUSD8)
+		num.Mul(num, scale)
+		return num.Div(num, toUSD8)
+	}
+	scale := pow10Big(fromDec - toDec)
+	q1 := mulDivDown(amt, fromUSD8, toUSD8)
+	return q1.Div(q1, scale)
+}
+
+func quoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8 uint64, collDec, loanDec uint8, lltvBps uint64) (uint64, bool) {
+	if repaidAssets == 0 || collUSD8 == 0 || loanUSD8 == 0 {
+		return 0, false
+	}
+	incentiveLoan := mulDivUp(new(big.Int).SetUint64(repaidAssets), lifWadBig(lltvBps), new(big.Int).SetUint64(wad))
+	seized := convertScaledDown(incentiveLoan, new(big.Int).SetUint64(loanUSD8), new(big.Int).SetUint64(collUSD8), loanDec, collDec)
+	if !seized.IsUint64() {
+		return 0, false
+	}
+	return seized.Uint64(), true
+}
+
+func quoteRepayFromSeize(seizedColl, collUSD8, loanUSD8 uint64, collDec, loanDec uint8, lltvBps uint64) uint64 {
+	if seizedColl == 0 || collUSD8 == 0 || loanUSD8 == 0 {
+		return 0
+	}
+	collLoan := convertScaledDown(new(big.Int).SetUint64(seizedColl), new(big.Int).SetUint64(collUSD8), new(big.Int).SetUint64(loanUSD8), collDec, loanDec)
+	repay := mulDivUp(collLoan, new(big.Int).SetUint64(wad), lifWadBig(lltvBps))
+	if !repay.IsUint64() {
+		return 0
+	}
+	return repay.Uint64()
 }
 
 func buildPackedObs(collObs, loanObs string) string {

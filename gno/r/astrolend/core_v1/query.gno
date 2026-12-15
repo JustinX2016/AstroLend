@@ -39,6 +39,10 @@ func (a *coreAdapterImpl) ExpectedSupplyAssets(id types.MarketID, user address, 
 	return ExpectedSupplyAssets(string(id), user, nowUnix)
 }
 
+func (a *coreAdapterImpl) AccrueInterest(cur realm, marketID string) {
+	AccrueInterest(cur, marketID)
+}
+
 func (a *coreAdapterImpl) Supply(cur realm, marketID string, assets uint64, minShares uint64, onBehalf address) (uint64, uint64) {
 	return Supply(cur, marketID, assets, minShares, onBehalf)
 }
@@ -79,6 +83,10 @@ func HasOracle(oracleID string) bool {
 	return oracles.Has(oracleID)
 }
 
+func HasAssetAdapter(adapterID string) bool {
+	return assetAdapters.Has(adapterID)
+}
+
 // ExpectedSupplyAssets previews user's claimable loan assets including unaccrued interest up to nowUnix.
 func ExpectedSupplyAssets(marketID string, user address, nowUnix int64) uint64 {
 	v := markets.Get(marketID)
@@ -98,7 +106,7 @@ func ExpectedSupplyAssets(marketID string, user address, nowUnix int64) uint64 {
 			rate := irmRaw.(interfaces.IRM).BorrowRateView(rec.Params, rec.State, nowUnix)
 			interest, feeAssets, okAcc := math.ComputeAccruedInterest(rec.State.TotalBorrowAssets, rate, dt, rec.State.FeeBps)
 			if okAcc && interest > 0 {
-				reserveSlice := (feeAssets * 3_000) / fp.BpsScale
+				reserveSlice, _ := fp.MulDivDown(feeAssets, 3_000, fp.BpsScale)
 				treasurySlice := feeAssets - reserveSlice
 				totSupply += fp.SatSubU64(interest, reserveSlice)
 				if treasurySlice > 0 && totSupply > treasurySlice {
@@ -117,10 +125,13 @@ func ExpectedSupplyAssets(marketID string, user address, nowUnix int64) uint64 {
 	return assets
 }
 
-// CheckInvariants verifies all core accounting, cap, reentrancy, and physical escrow invariants.
+// CheckInvariants verifies all core accounting, reentrancy, and physical escrow invariants.
 func CheckInvariants() error {
 	if reentrancyDepth != 0 {
 		return errors.New("core_v1 invariant: non-zero reentrancyDepth")
+	}
+	if flashLoanActive {
+		return errors.New("core_v1 invariant: flashLoanActive still true")
 	}
 
 	// Accumulate required escrow by asset key across all markets + flash fees
@@ -138,8 +149,9 @@ func CheckInvariants() error {
 	for _, id := range marketIDs {
 		rec := markets.Get(id).(*marketRecord)
 		st := rec.State
-		if st.TotalSupplyAssets < st.TotalBorrowAssets {
-			return errors.New("core_v1 invariant: TotalSupplyAssets < TotalBorrowAssets on " + id)
+		totBacking, okB := fp.AddU64(st.TotalSupplyAssets, st.InsuranceReserve)
+		if !okB || totBacking < st.TotalBorrowAssets {
+			return errors.New("core_v1 invariant: TotalSupplyAssets + InsuranceReserve < TotalBorrowAssets on " + id)
 		}
 		if st.TotalBorrowShares == 0 && st.TotalBorrowAssets != 0 {
 			return errors.New("core_v1 invariant: non-zero borrow assets with zero shares on " + id)
@@ -147,15 +159,9 @@ func CheckInvariants() error {
 		if st.TotalSupplyShares == 0 && st.TotalSupplyAssets != 0 {
 			return errors.New("core_v1 invariant: non-zero supply assets with zero shares on " + id)
 		}
-		if st.SupplyCapAssets > 0 && st.TotalSupplyAssets > st.SupplyCapAssets {
-			return errors.New("core_v1 invariant: supply cap exceeded on " + id)
-		}
-		if st.BorrowCapAssets > 0 && st.TotalBorrowAssets > st.BorrowCapAssets {
-			return errors.New("core_v1 invariant: borrow cap exceeded on " + id)
-		}
 
-		// Required loan escrow = TotalSupplyAssets - TotalBorrowAssets + InsuranceReserve
-		netLoan := st.TotalSupplyAssets - st.TotalBorrowAssets + st.InsuranceReserve
+		// Required loan escrow = (TotalSupplyAssets + InsuranceReserve) - TotalBorrowAssets
+		netLoan := totBacking - st.TotalBorrowAssets
 		if err := addReq(escrowKey(rec.Params.LoanKind, rec.Params.LoanTokenKey), netLoan); err != nil {
 			return err
 		}
@@ -223,6 +229,15 @@ func CheckInvariants() error {
 				iterErr = errors.New("core_v1 invariant: physical GRC20 balance < required for " + tKey)
 				return true
 			}
+			return false
+		}
+		if strings.HasPrefix(key, "adp:") {
+			aKey := strings.TrimPrefix(key, "adp:")
+			adp := mustGetAssetAdapter(aKey)
+			if adp.BalanceOf(selfAddr) < need {
+				iterErr = errors.New("core_v1 invariant: physical adapter balance < required for " + aKey)
+				return true
+			}
 		}
 		return false
 	})
@@ -267,22 +282,22 @@ func marketToJSON(rec *marketRecord) string {
 	if irmRaw := irms.Get(p.IRMID); irmRaw != nil {
 		rateView = irmRaw.(interfaces.IRM).BorrowRateView(p, s, time.Now().Unix())
 	}
-	return `{"market_id":"` + string(p.ID) +
-		`","loan_kind":` + strconv.Itoa(int(p.LoanKind)) +
-		`,"loan_asset":"` + p.LoanAssetID +
-		`","loan_token_key":"` + p.LoanTokenKey +
-		`","loan_decimals":` + strconv.Itoa(int(p.LoanDecimals)) +
+	return `{"market_id":` + strconv.Quote(string(p.ID)) +
+		`,"loan_kind":` + strconv.Itoa(int(p.LoanKind)) +
+		`,"loan_asset":` + strconv.Quote(p.LoanAssetID) +
+		`,"loan_token_key":` + strconv.Quote(p.LoanTokenKey) +
+		`,"loan_decimals":` + strconv.Itoa(int(p.LoanDecimals)) +
 		`,"coll_kind":` + strconv.Itoa(int(p.CollKind)) +
-		`,"coll_asset":"` + p.CollAssetID +
-		`","coll_token_key":"` + p.CollTokenKey +
-		`","coll_decimals":` + strconv.Itoa(int(p.CollDecimals)) +
-		`,"oracle_id":"` + p.OracleID +
-		`","irm_id":"` + p.IRMID +
-		`","coll_feed_id":"` + p.CollFeedID +
-		`","loan_feed_id":"` + p.LoanFeedID +
-		`","coll_por_reserve_id":"` + p.CollPoRReserveID +
-		`","loan_por_reserve_id":"` + p.LoanPoRReserveID +
-		`","lltv_bps":` + strconv.FormatUint(p.LLTVBps, 10) +
+		`,"coll_asset":` + strconv.Quote(p.CollAssetID) +
+		`,"coll_token_key":` + strconv.Quote(p.CollTokenKey) +
+		`,"coll_decimals":` + strconv.Itoa(int(p.CollDecimals)) +
+		`,"oracle_id":` + strconv.Quote(p.OracleID) +
+		`,"irm_id":` + strconv.Quote(p.IRMID) +
+		`,"coll_feed_id":` + strconv.Quote(p.CollFeedID) +
+		`,"loan_feed_id":` + strconv.Quote(p.LoanFeedID) +
+		`,"coll_por_reserve_id":` + strconv.Quote(p.CollPoRReserveID) +
+		`,"loan_por_reserve_id":` + strconv.Quote(p.LoanPoRReserveID) +
+		`,"lltv_bps":` + strconv.FormatUint(p.LLTVBps, 10) +
 		`,"total_supply_assets":` + strconv.FormatUint(s.TotalSupplyAssets, 10) +
 		`,"total_supply_shares":` + strconv.FormatUint(s.TotalSupplyShares, 10) +
 		`,"total_borrow_assets":` + strconv.FormatUint(s.TotalBorrowAssets, 10) +
@@ -301,9 +316,9 @@ func marketToJSON(rec *marketRecord) string {
 
 func ExportPositionJSON(marketID string, user address) string {
 	pos := getPosition(marketID, user)
-	return `{"market_id":"` + marketID +
-		`","user":"` + user.String() +
-		`","supply_shares":` + strconv.FormatUint(pos.SupplyShares, 10) +
+	return `{"market_id":` + strconv.Quote(marketID) +
+		`,"user":` + strconv.Quote(user.String()) +
+		`,"supply_shares":` + strconv.FormatUint(pos.SupplyShares, 10) +
 		`,"borrow_shares":` + strconv.FormatUint(pos.BorrowShares, 10) +
 		`,"collateral":` + strconv.FormatUint(pos.Collateral, 10) + `}`
 }

@@ -1,5 +1,5 @@
 [Unit]
-Description=AstroLend Solvency Monitor Service (Gno.land Onyx - astrolend_v1)
+Description=AstroLend Solvency Monitor Service (Gno.land Onyx - astrolend_v2)
 After=network-online.target astrooracle-api.service
 Wants=network-online.target
 

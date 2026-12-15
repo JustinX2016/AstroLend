@@ -31,17 +31,18 @@ var (
 )
 
 type Config struct {
-	GnoClient    *gno.Client
-	OracleClient *oracle.Client
-	Store        *store.Store
-	CoreRealm    string
-	VaultRealm   string
-	RegistryRealm string
+	GnoClient          *gno.Client
+	OracleClient       *oracle.Client
+	Store              *store.Store
+	CoreRealm          string
+	VaultRealm         string
+	RegistryRealm      string
 	OracleAdapterRealm string
-	PoRRealm     string
-	PollInterval time.Duration
-	CORSOrigin   string
-	Logger       *log.Logger
+	AdpPerpLpRealm     string
+	PoRRealm           string
+	PollInterval       time.Duration
+	CORSOrigin         string
+	Logger             *log.Logger
 }
 
 type Service struct {
@@ -135,12 +136,25 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		}
 	}
 
-	adapterPrice := make(map[string]uint64, len(oraSnap.Feeds))
+	adapterPrice := make(map[string]uint64, len(oraSnap.Feeds)+2)
 	for _, f := range oraSnap.Feeds {
 		if f.FixedUSD8 > 0 {
 			adapterPrice[strings.ToUpper(f.FeedID)] = f.FixedUSD8
 		} else if f.LatestPriceUSD8 > 0 {
 			adapterPrice[strings.ToUpper(f.FeedID)] = f.LatestPriceUSD8
+		}
+	}
+	if s.cfg.AdpPerpLpRealm != "" {
+		var perpSnap store.PerpAdapterSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpPerpLpRealm+".ExportPerpAdapterJSON()", &perpSnap); err != nil {
+			s.cfg.Logger.Printf("indexer: warn adp_perp_lp export: %v", err)
+		} else {
+			if perpSnap.SalpNavUSD8 > 0 {
+				adapterPrice["SALP/USD"] = perpSnap.SalpNavUSD8
+			}
+			if perpSnap.AlpNavUSD8 > 0 {
+				adapterPrice["ALP/USD"] = perpSnap.AlpNavUSD8
+			}
 		}
 	}
 	resolvePriceUSD8 := func(feedID string) uint64 {
@@ -172,7 +186,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		totalBorrow += assetsToUSD8(m.TotalBorrowAssets, m.LoanDecimals, m.LoanPriceUSD8)
 
 		var posResp store.BorrowPositionsResponse
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, 0, 100)`, s.cfg.CoreRealm, m.MarketID), &posResp); err == nil {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, 0, 1)`, s.cfg.CoreRealm, m.MarketID), &posResp); err == nil {
 			m.BorrowerCount = posResp.Total
 		}
 	}
@@ -371,15 +385,16 @@ func computeVaultApyBps(v store.VaultSnapshot, supplyApyByMkt map[string]uint64)
 	if v.TotalAssets == 0 {
 		return 0
 	}
-	var weightedSum uint64
+	weightedSum := new(big.Int)
 	for _, a := range v.Allocations {
 		if a.AllocatedAssets == 0 {
 			continue
 		}
 		apy := supplyApyByMkt[a.MarketID]
-		weightedSum += a.AllocatedAssets * apy
+		term := new(big.Int).Mul(new(big.Int).SetUint64(a.AllocatedAssets), new(big.Int).SetUint64(apy))
+		weightedSum.Add(weightedSum, term)
 	}
-	gross := weightedSum / v.TotalAssets
+	gross := weightedSum.Div(weightedSum, new(big.Int).SetUint64(v.TotalAssets)).Uint64()
 	afterPerf := (gross * (bpsScale - v.PerfFeeBps)) / bpsScale
 	if afterPerf > v.MgmtFeeBps {
 		return afterPerf - v.MgmtFeeBps

@@ -103,4 +103,14 @@ func TestWCompound(t *testing.T) {
 	if diff := absDiffU64(c, want); diff > 1_000_000_000_000 {
 		t.Fatalf("WCompound = %d, want ~%d (diff %d)", c, want, diff)
 	}
+
+	// 800% APR for 1 year => exp(8) - 1 ~ 2979.958 WAD (overflows uint64, must succeed in WCompoundU128)
+	rateHigh := (8 * WAD) / SecPerYear
+	if _, ok := WCompound(rateHigh, SecPerYear); ok {
+		t.Fatal("expected WCompound uint64 narrowing overflow for 800% APR / 1y")
+	}
+	cHigh, ok := WCompoundU128(rateHigh, SecPerYear)
+	if !ok || cHigh.Hi == 0 {
+		t.Fatalf("expected WCompoundU128 success for 800%% APR / 1y, got %v, ok=%v", cHigh, ok)
+	}
 }

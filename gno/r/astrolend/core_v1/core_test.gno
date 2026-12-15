@@ -281,3 +281,158 @@ func TestCoreLifecyclePoRBadDebtAndFlashLoan(cur realm, t *testing.T) {
 		t.Fatalf("unexpected ExportBorrowPositionsJSON: %s", bPosJSON)
 	}
 }
+
+type mockAtomicLoopReceiver struct {
+	addr         address
+	marketID     string
+	attackSupply bool
+}
+
+func (r *mockAtomicLoopReceiver) ReceiverAddress() address { return r.addr }
+
+func (r *mockAtomicLoopReceiver) OnAstroFlashLoan(cur realm, initiator address, assetKey string, amount, fee uint64, _ string) error {
+	if r.attackSupply {
+		// Return nil without repaying -> FlashLoan's postBal < reqPost check MUST panic ErrInvalidFlashLoan!
+		return nil
+	}
+	// Atomic loop: use flash-borrowed cash + own equity collateral to Borrow(receiver=coreAddr)
+	Borrow(cur, r.marketID, amount+fee, 0, initiator, selfAddr, "")
+	return nil
+}
+
+func TestP0_LiquidateSeizeClampPhantomDebtUgnotAndFlashLoop(cur realm, t *testing.T) {
+	// Replenish Test 1's escrowed 500 GNOT in fresh per-test bank store so CheckInvariants() matches Test 1's realm state
+	testing.IssueCoins(selfAddr, chain.Coins{{Denom: "ugnot", Amount: 500_000_000}})
+	adm := Admin()
+	t2 := int64(1_755_000_000)
+	lender := chain.PackageAddress("gno.land/r/test/p0_lender")
+	borrower := chain.PackageAddress("gno.land/r/test/p0_borrower")
+	liq := chain.PackageAddress("gno.land/r/test/p0_liq")
+	loopUser := chain.PackageAddress("gno.land/r/test/p0_loopuser")
+
+	setCtx(adm, t2, nil)
+	ausd.Mint(cross(cur), lender, 50_000_000_000)
+	ausd.Mint(cross(cur), liq, 20_000_000_000)
+	setCtx(mock_weth.Admin(), t2, nil)
+	mock_weth.AdminMint(cross(cur), borrower, 1_000_000_000) // 10 wETH
+	mock_weth.AdminMint(cross(cur), loopUser, 1_000_000_000) // 10 wETH
+
+	// Use fresh oracle & irm keys (P1-6: duplicate registration rejected)
+	ora := &mockOracle{collUSD8: 2000_00000000, loanUSD8: 1_00000000, bridgeHealthy: true}
+	irm := &mockIRM{ratePerSecWad: (100_000_000_000_000_000) / fp.SecPerYear}
+	setCtx(adm, t2, nil)
+	assertPanicErr(t, "duplicate IRM rejected", types.ErrInvalidConfig, func() {
+		RegisterIRM(cross(cur), "mock_irm", irm)
+	})
+	RegisterIRM(cross(cur), "p0_irm", irm)
+	RegisterOracle(cross(cur), "p0_ora", ora)
+	EnableLLTV(cross(cur), 7000, true)
+
+	mkt := CreateMarketParams(
+		cross(cur),
+		uint8(types.AssetGRC20), "ausd", ausd.RegistryKey, 6,
+		uint8(types.AssetGRC20), "weth", mock_weth.RegistryKey, 8,
+		"p0_ora", "ETH/USD", "AUSD/USD", "", "", "p0_irm",
+		7000, 100_000_000_000, 80_000_000_000, 1000,
+	)
+
+	// Lender supplies 10,000 aUSD
+	setCtx(lender, t2, nil)
+	ausd.Approve(cross(cur), selfAddr, 20_000_000_000)
+	Supply(cross(cur), mkt, 10_000_000_000, 0, lender)
+
+	// Borrower deposits 1 wETH ($2000), borrows 1,350 aUSD (70% LLTV => max $1400)
+	setCtx(borrower, t2, nil)
+	mock_weth.Approve(cross(cur), selfAddr, 200_000_000)
+	SupplyCollateral(cross(cur), mkt, 100_000_000, borrower, "")
+	Borrow(cross(cur), mkt, 1_350_000_000, 0, borrower, borrower, "")
+
+	// Drop ETH to $1,900 -> HF < 1.0 (max $1330 < debt $1350), equity ~$550 remains!
+	// Liquidator tries passing huge seizedAssets = 100_000_000 (entire 1 wETH).
+	// [P0-1]: seize MUST clamp down proportionally (~0.78 wETH), NOT steal 1.00 wETH!
+	ora.collUSD8 = 1900_00000000
+	setCtx(liq, t2, nil)
+	ausd.Approve(cross(cur), selfAddr, 5_000_000_000)
+	seized, repaid := Liquidate(cross(cur), mkt, borrower, 100_000_000, 0, liq, "")
+	if seized >= 100_000_000 {
+		t.Fatalf("P0-1 regression: over-seized all collateral (%d) when capping debt (%d)", seized, repaid)
+	}
+	if _, stAfter, _ := GetMarket(mkt); stAfter.TotalBorrowShares != 0 || stAfter.TotalBorrowAssets != 0 {
+		t.Fatalf("P0-3 regression: phantom borrow left after full liquidate shares=%d assets=%d", stAfter.TotalBorrowShares, stAfter.TotalBorrowAssets)
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("CheckInvariants after P0-1/P0-3: %v", err)
+	}
+
+	// [P0-3] 100% Utilization + Fee Reserve Accrual -> CheckInvariants() MUST hold!
+	setCtx(adm, t2, nil)
+	mkt100 := CreateMarketParams(
+		cross(cur),
+		uint8(types.AssetGRC20), "ausd", ausd.RegistryKey, 6,
+		uint8(types.AssetNativeUgnot), "ugnot", "", 6,
+		"p0_ora", "GNOT/USD", "AUSD/USD", "", "", "p0_irm",
+		7000, 10_000_000_000, 10_000_000_000, 2000,
+	)
+	setCtx(lender, t2, nil)
+	Supply(cross(cur), mkt100, 1_000_000_000, 0, lender) // 1,000 aUSD supply
+	// Deposit 10 GNOT with OVERPAY (12 GNOT) to test [P0-5] automatic excess refund!
+	overpayCoins := chain.Coins{{Denom: "ugnot", Amount: 12_000_000}}
+	testing.IssueCoins(selfAddr, overpayCoins) // simulate chain runtime delivering coins to realm
+	setCtx(borrower, t2, overpayCoins)
+	SupplyCollateral(cross(cur), mkt100, 10_000_000, borrower, "")
+	if err := CheckPhysicalUgnotBalance(); err != nil {
+		t.Fatalf("P0-5 physical ugnot check failed: %v", err)
+	}
+	setCtx(borrower, t2, nil)
+	Borrow(cross(cur), mkt100, 1_000_000_000, 0, borrower, borrower, "") // 100% utilization!
+	setCtx(lender, t2+30*86400, nil)
+	AccrueInterest(cross(cur), mkt100)
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("P0-3 100%% util invariant failed: %v", err)
+	}
+	// Exact full debt repayment via shares zeroes borrow assets cleanly
+	posB100 := GetPosition(mkt100, borrower)
+	setCtx(borrower, t2+30*86400, nil)
+	ausd.Approve(cross(cur), selfAddr, 2_000_000_000)
+	Repay(cross(cur), mkt100, 0, posB100.BorrowShares, borrower)
+	if _, st100, _ := GetMarket(mkt100); st100.TotalBorrowAssets != 0 || st100.TotalBorrowShares != 0 {
+		t.Fatalf("P0-3 full repay left debt: assets=%d shares=%d", st100.TotalBorrowAssets, st100.TotalBorrowShares)
+	}
+
+	// [P0/Wave3] FlashLoan atomic Borrow(receiver=coreAddr) + FlashLoan attack block + WithdrawFlashFees
+	ora.collUSD8 = 2000_00000000
+	setCtx(loopUser, t2+30*86400, nil)
+	mock_weth.Approve(cross(cur), selfAddr, 200_000_000)
+	SupplyCollateral(cross(cur), mkt, 100_000_000, loopUser, "") // 1 wETH ($2000 -> max $1400)
+	SetAuthorization(cross(cur), selfAddr, true)
+
+	// Valid atomic Borrow(receiver=coreAddr) inside OnAstroFlashLoan + WithdrawFlashFees ([P1-2])
+	loopRecv := &mockAtomicLoopReceiver{addr: loopUser, marketID: mkt, attackSupply: false}
+	fee := FlashLoan(cross(cur), ausd.RegistryKey, loopRecv, 500_000_000, "")
+	if fee == 0 {
+		t.Fatal("expected non-zero flash loan fee")
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("CheckInvariants after FlashLoan atomic Borrow: %v", err)
+	}
+	// Admin withdraws accumulated flash loan fees cleanly ([P1-2])
+	setCtx(adm, t2+30*86400, nil)
+	withdrawnFee := WithdrawFlashFees(cross(cur), ausd.RegistryKey, adm)
+	if withdrawnFee < fee {
+		t.Fatalf("expected WithdrawFlashFees >= %d, got %d", fee, withdrawnFee)
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("CheckInvariants after WithdrawFlashFees: %v", err)
+	}
+
+	// Reject unpaid / underpaying flash loan callback, then restore test bank balance after revive()
+	setCtx(loopUser, t2+30*86400, nil)
+	attacker := &mockAtomicLoopReceiver{addr: loopUser, marketID: mkt, attackSupply: true}
+	assertPanicErr(t, "flash loan underpay blocked", types.ErrInvalidFlashLoan, func() {
+		FlashLoan(cross(cur), ausd.RegistryKey, attacker, 500_000_000, "")
+	})
+	ausd.Transfer(cross(cur), selfAddr, 500_000_000)
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("final CheckInvariants: %v", err)
+	}
+}

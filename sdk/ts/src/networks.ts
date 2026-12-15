@@ -1,29 +1,38 @@
 import type { AstroLendNetworkConfig, DeploymentManifest, NetworkId, TokenConfig } from "./types.js";
 
 export const DEFAULT_ADMIN_NAMESPACE = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x";
-export const DEFAULT_ASTROLEND_PREFIX = "astrolend_v1";
+export const DEFAULT_ASTROLEND_PREFIX = "astrolend_v2";
 export const DEFAULT_AUSD_PREFIX = "ausd_v3";
+export const DEFAULT_PERP_PREFIX = "astroperp_v3";
 
 export function buildRealmsForNamespace(
   ns: string,
   prefix = DEFAULT_ASTROLEND_PREFIX,
   ausdPrefix = DEFAULT_AUSD_PREFIX,
-  oracleNs = ns
+  oracleNs = ns,
+  perpNs = ns,
+  perpPrefix = DEFAULT_PERP_PREFIX
 ) {
   const ast = `gno.land/r/${ns}/${prefix}`;
   const ausdBase = `gno.land/r/${ns}/${ausdPrefix}`;
   const oraBase = `gno.land/r/${oracleNs}/astrooracle`;
+  const perpBase = `gno.land/r/${perpNs}/${perpPrefix}`;
   return {
     coreV1: `${ast}/core_v1`,
     irmAdaptive: `${ast}/irm_adaptive`,
     oracleAdapter: `${ast}/oracle_adapter`,
     registry: `${ast}/registry`,
     vaultV1: `${ast}/vault_v1`,
+    adpPerpLp: `${ast}/adp_perp_lp`,
+    swapDeskV1: `${ast}/swap_desk_v1`,
+    routerV1: `${ast}/router_v1`,
     oracleV2: `${oraBase}/oracle_v2`,
     porV2: `${oraBase}/por_v2`,
     ausd: `${ausdBase}/ausd`,
     mockWeth: `${ausdBase}/mock_bridged/mock_weth`,
     mockIbcUsdc: `${ausdBase}/mock_bridged/mock_ibcusdc`,
+    perpLpVault: `${perpBase}/lp_vault`,
+    perpEngine: `${perpBase}/engine`,
   };
 }
 
@@ -74,6 +83,26 @@ export function buildDefaultTokens(
       porReserveId: "IBCUSDC_BRIDGE",
       oracleFeedId: "USDC/USD",
     },
+    salp: {
+      id: "salp",
+      symbol: "sALP",
+      name: "AstroPerp Senior LP",
+      decimals: 6,
+      kind: 2,
+      realmPath: realms.perpLpVault ?? "",
+      registryKey: "salp",
+      oracleFeedId: "SALP/USD",
+    },
+    alp: {
+      id: "alp",
+      symbol: "ALP",
+      name: "AstroPerp Junior LP",
+      decimals: 6,
+      kind: 2,
+      realmPath: realms.perpLpVault ?? "",
+      registryKey: "alp",
+      oracleFeedId: "ALP/USD",
+    },
   };
 }
 
@@ -85,11 +114,16 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       oracleAdapter: "gno.land/r/astrolend/oracle_adapter",
       registry: "gno.land/r/astrolend/registry",
       vaultV1: "gno.land/r/astrolend/vault_v1",
+      adpPerpLp: "gno.land/r/astrolend/adp_perp_lp",
+      swapDeskV1: "gno.land/r/astrolend/swap_desk_v1",
+      routerV1: "gno.land/r/astrolend/router_v1",
       oracleV2: "gno.land/r/astrooracle/oracle_v2",
       porV2: "gno.land/r/astrooracle/por_v2",
       ausd: "gno.land/r/ausd/ausd",
       mockWeth: "gno.land/r/ausd/mock_bridged/mock_weth",
       mockIbcUsdc: "gno.land/r/ausd/mock_bridged/mock_ibcusdc",
+      perpLpVault: "gno.land/r/astroperp/lp_vault",
+      perpEngine: "gno.land/r/astroperp/engine",
     };
     return {
       id: "local",
@@ -132,7 +166,9 @@ export function applyDeploymentManifest(
   const prefix = manifest.prefix || base.prefix;
   const ausdPrefix = manifest.ausdPrefix || base.ausdPrefix;
   const oraNs = manifest.oracleNamespace || ns;
-  const derived = buildRealmsForNamespace(ns, prefix, ausdPrefix, oraNs);
+  const perpNs = manifest.perpNamespace || ns;
+  const perpPrefix = manifest.perpPrefix || base.perpPrefix || DEFAULT_PERP_PREFIX;
+  const derived = buildRealmsForNamespace(ns, prefix, ausdPrefix, oraNs, perpNs, perpPrefix);
   const realms = { ...derived, ...(manifest.realms ?? {}) };
   return {
     ...base,
@@ -142,6 +178,7 @@ export function applyDeploymentManifest(
     namespace: ns,
     prefix,
     ausdPrefix,
+    perpPrefix,
     realms,
     tokens: buildDefaultTokens(realms, manifest.registryKeys),
   };

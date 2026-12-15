@@ -39,9 +39,10 @@ func main() {
 	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", "https://rpc.onyx.testnets.gno.land:443"), "comma-separated Gno RPC endpoints")
 	chainID := flag.String("chain-id", envOr("ASTROLEND_CHAIN_ID", "onyx-1"), "chain id")
 	pullCSV := flag.String("pull", envOr("ASTROLEND_ORACLE_PULL", oracle.DefaultPullURL), "comma-separated AstroOracle pull URLs")
-	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/core_v1"), "core_v1 realm path")
-	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/vault_v1"), "vault_v1 realm path")
-	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/oracle_adapter"), "oracle_adapter realm path")
+	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/core_v1"), "core_v1 realm path")
+	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/vault_v1"), "vault_v1 realm path")
+	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter"), "oracle_adapter realm path")
+	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	keyName := flag.String("key", envOr("ASTROLEND_KEEPER_KEY", ""), "gnokey account name")
 	keyPass := flag.String("password", envOr("ASTROLEND_KEEPER_PASSWORD", ""), "gnokey password (env recommended)")
 	homeDir := flag.String("home", envOr("ASTROLEND_GNOKEY_HOME", ""), "gnokey home dir")
@@ -85,6 +86,7 @@ func main() {
 		CoreRealm:          *coreRealm,
 		VaultRealm:         *vaultRealm,
 		OracleAdapterRealm: *adapterRealm,
+		AdpPerpLpRealm:     *adpPerpLpRealm,
 		ReceiverAddress:    *receiver,
 		TickInterval:       time.Duration(*tickSec) * time.Second,
 		DryRun:             *dryRun,

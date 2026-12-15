@@ -36,6 +36,8 @@ export interface ProtocolBalances {
   ausd: bigint;
   weth: bigint;
   alAusd: bigint;
+  salp: bigint;
+  alp: bigint;
 }
 
 export interface SolvencySnapshot {
@@ -60,6 +62,7 @@ export interface AppContextValue {
   por: PoRSnapshot | null;
   invariants: { core: InvariantResult; vault: InvariantResult };
   solvency: SolvencySnapshot | null;
+  routerActive: boolean;
   pricesUsd8: Record<string, bigint>;
   positions: Record<string, PositionView>;
   balances: ProtocolBalances;
@@ -91,9 +94,9 @@ const PREVIEW_MARKETS: MarketOverview[] = [
     loanPorReserveId: "",
     lltvBps: 8200,
     totalSupplyAssets: 120_000_000_000n,
-    totalSupplyShares: 120_000_000_000_000_000n,
+    totalSupplyShares: 120_000_000_000n,
     totalBorrowAssets: 84_000_000_000n,
-    totalBorrowShares: 84_000_000_000_000_000n,
+    totalBorrowShares: 84_000_000_000n,
     insuranceReserve: 1_450_000_000n,
     protocolFeeAssets: 4_820_000_000n,
     supplyCap: 500_000_000_000n,
@@ -123,9 +126,9 @@ const PREVIEW_MARKETS: MarketOverview[] = [
     loanPorReserveId: "",
     lltvBps: 7500,
     totalSupplyAssets: 85_000_000_000n,
-    totalSupplyShares: 85_000_000_000_000_000n,
+    totalSupplyShares: 85_000_000_000n,
     totalBorrowAssets: 55_250_000_000n,
-    totalBorrowShares: 55_250_000_000_000_000n,
+    totalBorrowShares: 55_250_000_000n,
     insuranceReserve: 880_000_000n,
     protocolFeeAssets: 2_900_000_000n,
     supplyCap: 350_000_000_000n,
@@ -155,9 +158,9 @@ const PREVIEW_MARKETS: MarketOverview[] = [
     loanPorReserveId: "",
     lltvBps: 7500,
     totalSupplyAssets: 45_000_000_000n,
-    totalSupplyShares: 45_000_000_000_000_000n,
+    totalSupplyShares: 45_000_000_000n,
     totalBorrowAssets: 22_500_000_000n,
-    totalBorrowShares: 22_500_000_000_000_000n,
+    totalBorrowShares: 22_500_000_000n,
     insuranceReserve: 340_000_000n,
     protocolFeeAssets: 1_120_000_000n,
     supplyCap: 200_000_000_000n,
@@ -265,6 +268,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     vault: { ok: true, error: "" },
   });
   const [solvency, setSolvency] = useState<SolvencySnapshot | null>(null);
+  const [routerActive, setRouterActive] = useState(false);
   const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
     "AUSD/USD": 100_000_000n,
     "ETH/USD": 320_000_000_000n,
@@ -277,6 +281,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ausd: 0n,
     weth: 0n,
     alAusd: 0n,
+    salp: 0n,
+    alp: 0n,
   });
   const [pending, setPending] = useState<PendingTxRequest | null>(null);
   const [lastTxHash, setLastTxHash] = useState<string | null>(null);
@@ -316,15 +322,50 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setOracleAdapter(oraSnap);
       setInvariants(inv);
 
+      // Optional Wave 3 probes: Perp NAV adapter + 1-Click Router availability
+      if (net.realms.adpPerpLp) {
+        try {
+          const perpRaw = await client.qevalJSON<{
+            salp_nav_usd8?: unknown;
+            alp_nav_usd8?: unknown;
+          }>(`${net.realms.adpPerpLp}.ExportPerpAdapterJSON()`);
+          const sNav = BigInt(String(perpRaw.salp_nav_usd8 ?? "0"));
+          const aNav = BigInt(String(perpRaw.alp_nav_usd8 ?? "0"));
+          setPricesUsd8((prev) => ({
+            ...prev,
+            ...(sNav > 0n ? { "SALP/USD": sNav } : {}),
+            ...(aNav > 0n ? { "ALP/USD": aNav } : {}),
+          }));
+        } catch {
+          // astrolend_v1 live without adp_perp_lp
+        }
+      }
+      if (net.realms.routerV1) {
+        try {
+          await client.qevalJSON(`${net.realms.routerV1}.ExportRouterJSON()`);
+          setRouterActive(true);
+        } catch {
+          setRouterActive(false);
+        }
+      }
+
       if (adena.address) {
-        const [ug, au, we, al, ...posArr] = await Promise.all([
+        const readLpSenior = async (): Promise<bigint> => {
+          if (!net.realms.perpLpVault) return 0n;
+          const raw = await client.qevalRaw(`${net.realms.perpLpVault}.SeniorBalanceOf(${JSON.stringify(adena.address)})`);
+          const m = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
+          return m ? BigInt(m) : 0n;
+        };
+        const [ug, au, we, al, sa, ja, ...posArr] = await Promise.all([
           client.getUgnotBalance(adena.address).catch(() => 0n),
           client.getTokenBalance(net.realms.ausd, adena.address).catch(() => 0n),
           net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, adena.address).catch(() => 0n) : Promise.resolve(0n),
           client.getTokenBalance(net.realms.vaultV1, adena.address).catch(() => 0n),
+          readLpSenior().catch(() => 0n),
+          net.realms.perpLpVault ? client.getTokenBalance(net.realms.perpLpVault, adena.address).catch(() => 0n) : Promise.resolve(0n),
           ...mkts.map((m) => client.getPosition(m.marketId, adena.address).catch(() => null)),
         ]);
-        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: al });
+        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja });
         const posMap: Record<string, PositionView> = {};
         for (const p of posArr) {
           if (p) posMap[p.marketId] = p;
@@ -334,13 +375,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       // Realm not yet deployed on Onyx-1 -> clean preview mode
       setLiveOnChain(false);
+      setRouterActive(false);
       if (adena.address) {
         const [ug, au, we] = await Promise.all([
           client.getUgnotBalance(adena.address).catch(() => 0n),
           client.getTokenBalance(net.realms.ausd, adena.address).catch(() => 0n),
           net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, adena.address).catch(() => 0n) : Promise.resolve(0n),
         ]);
-        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n });
+        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n, salp: 0n, alp: 0n });
       }
     } finally {
       try {
@@ -354,7 +396,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLastSync(Date.now());
       setLoading(false);
     }
-  }, [client, adena.address, net.realms.ausd, net.realms.mockWeth, net.realms.vaultV1]);
+  }, [client, adena.address, net.realms.ausd, net.realms.mockWeth, net.realms.vaultV1, net.realms.adpPerpLp, net.realms.routerV1, net.realms.perpLpVault]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
@@ -405,6 +447,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         por,
         invariants,
         solvency,
+        routerActive,
         pricesUsd8,
         positions,
         balances,

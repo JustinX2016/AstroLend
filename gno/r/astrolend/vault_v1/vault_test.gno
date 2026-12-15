@@ -56,6 +56,8 @@ func (m *mockCoreV2) ExpectedSupplyAssets(id types.MarketID, _ address, _ int64)
 	return m.supplied[id]
 }
 
+func (m *mockCoreV2) AccrueInterest(_ realm, _ string) {}
+
 func (m *mockCoreV2) Supply(cur realm, marketID string, assets uint64, _ uint64, _ address) (uint64, uint64) {
 	grc20reg.Transfer(0, cur, ausd.RegistryKey, m.addr, int64(assets))
 	m.supplied[types.MarketID(marketID)] += assets
@@ -280,6 +282,26 @@ func TestVaultEndToEndWithAdaptiveIRMOralcePoRAndCoreUpgrade(cur realm, t *testi
 
 	// Verify MAX_MARKETS_PER_VAULT = 5 enforcement
 	_ = fp.WAD
+}
+
+func TestP0_VaultQueuesAndHWMRegression(cur realm, t *testing.T) {
+	vOwner := Owner()
+	tNow := int64(1700600000)
+	setCtx(vOwner, tNow, nil)
+
+	// [P0-4] Supply queue MUST be a subset of withdraw queue
+	if len(withdrawQueue) >= 2 {
+		assertErr(t, "supply outside withdrawQueue rejected", types.ErrInvalidConfig, func() {
+			SetQueues(cross(cur), []string{withdrawQueue[0]}, withdrawQueue[1:])
+		})
+	}
+	// [P1-4] HWM share price initialized >= WAD and does not charge perf fees when below HWM
+	if highWaterSharePriceWad < fp.WAD {
+		t.Fatalf("expected highWaterSharePriceWad >= WAD, got %d", highWaterSharePriceWad)
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("CheckInvariants: %v", err)
+	}
 }
 
 func TestVaultMaxMarketsAndTimelockAsymmetry(cur realm, t *testing.T) {

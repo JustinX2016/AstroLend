@@ -4,7 +4,7 @@ export const WAD = 1_000_000_000_000_000_000n;
 export const USD8_SCALE = 100_000_000n;
 export const BPS_SCALE = 10_000n;
 export const SEC_PER_YEAR = 31_536_000n;
-export const VIRTUAL_ASSETS = 1n;
+export const VIRTUAL_ASSETS = 1_000_000n;
 export const VIRTUAL_SHARES = 1_000_000n;
 export const MAX_LLTV_BPS = 9_500n;
 export const MAX_LIF_WAD = 1_150_000_000_000_000_000n;
@@ -180,6 +180,76 @@ export function projectedVaultApyBps(
   const gross = Number(weighted / totalAssets);
   const afterPerf = Math.floor((gross * (10_000 - perfFeeBps)) / 10_000);
   return Math.max(0, afterPerf - mgmtFeeBps);
+}
+
+export interface FlashLoopQuote {
+  userCollAmt: bigint;
+  flashAusdAmt: bigint;
+  swappedColl: bigint;
+  totalColl: bigint;
+  flashFeeAusd: bigint;
+  totalDebtAusd: bigint;
+  postMaxBorrowAusd: bigint;
+  postHf: number;
+  liqPriceUsd8: bigint;
+  netAprBps: number;
+}
+
+export function quoteFlashLoop(p: {
+  userCollAmt: bigint;
+  leverageBps: number; // e.g. 20000 = 2.00x
+  collUsd8: bigint;
+  loanUsd8: bigint;
+  collDecimals: number;
+  loanDecimals: number;
+  lltvBps: number;
+  spreadBps?: number;
+  flashFeeBps?: number;
+  collAprBps?: number;
+  borrowAprBps?: number;
+}): FlashLoopQuote {
+  const spreadBps = BigInt(p.spreadBps ?? 20);
+  const flashFeeBps = BigInt(p.flashFeeBps ?? 5);
+  const levBps = BigInt(Math.max(10_000, p.leverageBps));
+
+  const equityLoan = collateralValueInLoan(p.userCollAmt, p.collUsd8, p.loanUsd8, p.collDecimals, p.loanDecimals);
+  const targetExposure = mulDivDown(equityLoan, levBps, BPS_SCALE);
+  const flashAusdAmt = targetExposure > equityLoan ? targetExposure - equityLoan : 0n;
+
+  const grossSwapped = collateralValueInLoan(flashAusdAmt, p.loanUsd8, p.collUsd8, p.loanDecimals, p.collDecimals);
+  const swappedColl = mulDivDown(grossSwapped, BPS_SCALE - spreadBps, BPS_SCALE);
+  const totalColl = p.userCollAmt + swappedColl;
+  const flashFeeAusd = mulDivUp(flashAusdAmt, flashFeeBps, BPS_SCALE);
+  const totalDebtAusd = flashAusdAmt + flashFeeAusd;
+
+  const totalCollValLoan = collateralValueInLoan(totalColl, p.collUsd8, p.loanUsd8, p.collDecimals, p.loanDecimals);
+  const postMaxBorrowAusd = maxBorrowable(totalCollValLoan, p.lltvBps);
+  const postHf =
+    totalDebtAusd === 0n ? Infinity : Number((postMaxBorrowAusd * 1000n) / totalDebtAusd) / 1000;
+  const liqPriceUsd8 = liquidationPriceUsd8(
+    totalColl,
+    totalDebtAusd,
+    p.loanUsd8,
+    p.collDecimals,
+    p.loanDecimals,
+    p.lltvBps
+  );
+
+  const mult = Number(levBps) / 10_000;
+  const netAprBps = Math.round(mult * (p.collAprBps ?? 0) - Math.max(0, mult - 1) * (p.borrowAprBps ?? 0));
+
+  return {
+    userCollAmt: p.userCollAmt,
+    flashAusdAmt,
+    swappedColl,
+    totalColl,
+    flashFeeAusd,
+    totalDebtAusd,
+    postMaxBorrowAusd,
+    postHf,
+    liqPriceUsd8,
+    netAprBps,
+  };
 }
 
 // ---------------- Formatting Helpers ----------------

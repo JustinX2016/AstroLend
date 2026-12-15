@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ type Config struct {
 	CoreRealm          string
 	VaultRealm         string
 	OracleAdapterRealm string
+	SwapDeskRealm      string
 	PoRRealm           string
 	RequiredReserves   []string
 	PollInterval       time.Duration
@@ -119,6 +121,19 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		alerts = append(alerts, "vault_invariant_failed: "+vaultInv.Error)
 	}
 
+	var swapDeskInv *store.InvariantResult
+	if s.cfg.SwapDeskRealm != "" {
+		var dInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.SwapDeskRealm+".CheckInvariantsJSON()", &dInv); err != nil {
+			dInv = store.InvariantResult{OK: false, Error: err.Error()}
+		}
+		swapDeskInv = &dInv
+		if !dInv.OK {
+			healthy = false
+			alerts = append(alerts, "swap_desk_invariant_failed: "+dInv.Error)
+		}
+	}
+
 	// Track all required bridge reserves + any reserve referenced by markets
 	reserveSet := make(map[string]bool)
 	var reserveList []string
@@ -152,10 +167,12 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 			if m.TotalBorrowAssets >= m.TotalSupplyAssets {
 				util = 10_000
 			} else {
-				util = (m.TotalBorrowAssets * 10_000) / m.TotalSupplyAssets
+				u := new(big.Int).Mul(new(big.Int).SetUint64(m.TotalBorrowAssets), big.NewInt(10_000))
+				util = u.Div(u, new(big.Int).SetUint64(m.TotalSupplyAssets)).Uint64()
 			}
 		}
-		solvOK := m.TotalSupplyAssets >= m.TotalBorrowAssets
+		totBacking := new(big.Int).Add(new(big.Int).SetUint64(m.TotalSupplyAssets), new(big.Int).SetUint64(m.InsuranceReserve))
+		solvOK := totBacking.Cmp(new(big.Int).SetUint64(m.TotalBorrowAssets)) >= 0
 		if !solvOK {
 			healthy = false
 			alerts = append(alerts, "market_insolvent: "+m.MarketID)
@@ -203,14 +220,15 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 	sum := sha256.Sum256([]byte(digestInput))
 
 	rep := store.SolvencyReport{
-		Schema:           "ASTRO_LEND_SOLVENCY_V1",
-		ChainID:          st.ChainID,
-		BlockHeight:      st.BlockHeight,
-		CheckedAt:        time.Now().UTC(),
-		Healthy:          healthy,
-		CoreInvariant:    coreInv,
-		VaultInvariant:   vaultInv,
-		Bridges:          bridges,
+		Schema:            "ASTRO_LEND_SOLVENCY_V1",
+		ChainID:           st.ChainID,
+		BlockHeight:       st.BlockHeight,
+		CheckedAt:         time.Now().UTC(),
+		Healthy:           healthy,
+		CoreInvariant:     coreInv,
+		VaultInvariant:    vaultInv,
+		SwapDeskInvariant: swapDeskInv,
+		Bridges:           bridges,
 		Markets:          mkSummaries,
 		VaultTotalAssets: vaultSnap.TotalAssets,
 		VaultTotalSupply: vaultSnap.TotalSupply,

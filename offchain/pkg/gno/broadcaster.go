@@ -2,6 +2,7 @@ package gno
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -334,4 +335,52 @@ func (b *Broadcaster) CallWithGas(ctx context.Context, pkgPath, fn string, args 
 		}
 	}
 	return "", lastErr
+}
+
+// DerivePkgAddress deterministically derives the Gno bech32 ("g1...") realm/package address for pkgPath.
+func DerivePkgAddress(pkgPath string) string {
+	h := sha256.Sum256([]byte("pkgPath:" + pkgPath))
+	raw := h[:20]
+	const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+	gen := [5]uint32{0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3}
+
+	words := make([]byte, 0, 32)
+	acc, bits := 0, 0
+	for _, b := range raw {
+		acc = (acc << 8) | int(b)
+		bits += 8
+		for bits >= 5 {
+			bits -= 5
+			words = append(words, byte((acc>>bits)&31))
+		}
+	}
+	if bits > 0 {
+		words = append(words, byte((acc<<(5-bits))&31))
+	}
+
+	chkVals := make([]byte, 0, 3+len(words)+6)
+	chkVals = append(chkVals, byte('g'>>5), 0, byte('g'&31))
+	chkVals = append(chkVals, words...)
+	chkVals = append(chkVals, 0, 0, 0, 0, 0, 0)
+	chk := uint32(1)
+	for _, v := range chkVals {
+		top := chk >> 25
+		chk = ((chk & 0x1ffffff) << 5) ^ uint32(v)
+		for i := 0; i < 5; i++ {
+			if (top>>i)&1 != 0 {
+				chk ^= gen[i]
+			}
+		}
+	}
+	pm := chk ^ 1
+	var out strings.Builder
+	out.Grow(2 + len(words) + 6)
+	out.WriteString("g1")
+	for _, w := range words {
+		out.WriteByte(charset[w])
+	}
+	for i := 0; i < 6; i++ {
+		out.WriteByte(charset[(pm>>(5*(5-i)))&31])
+	}
+	return out.String()
 }

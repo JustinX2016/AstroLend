@@ -84,4 +84,26 @@ func TestOracleAdapterSignedVerifyFixedPegAndSafeMode(cur realm, t *testing.T) {
 	if !eOk || !errors.Is(err, types.ErrBridgeUnhealthy) {
 		t.Fatalf("expected ErrBridgeUnhealthy, got %v", r)
 	}
+
+	// [P0-8] Per-feed pause in oracle_v2 MUST reject even when obs == "" AND trigger SafeMode
+	setCtx(oracle_v2.Admin(), t0+5)
+	oracle_v2.EmergencyPauseFeed(cross(cur), "GNOT/USD")
+	if !ora.IsSafeMode("GNOT/USD") {
+		t.Fatal("expected SafeMode when oracle_v2 feed is paused")
+	}
+	if _, _, okPaused := ora.GetPriceUSD8(cross(cur), "GNOT/USD", "AUSD/USD", ""); okPaused {
+		t.Fatal("expected GetPriceUSD8 ok=false when feed paused in oracle_v2")
+	}
+	oracle_v2.SetFeedPaused(cross(cur), "GNOT/USD", false)
+
+	// [P0-8] Fixed-peg DepegGuardFeedID staleness MUST trigger SafeMode
+	setCtx(Admin(), t0+5)
+	ConfigureFixedPegFeed(cross(cur), "AUSD/USD", 100_000_000, "GNOT/USD", 150_000_000)
+	if ora.IsSafeMode("AUSD/USD") {
+		t.Fatal("expected AUSD/USD healthy when GNOT/USD guard=$2.00 >= $1.50")
+	}
+	setCtx(Admin(), t0+4000)
+	if !ora.IsSafeMode("AUSD/USD") {
+		t.Fatal("expected AUSD/USD SafeMode when DepegGuardFeedID is stale")
+	}
 }

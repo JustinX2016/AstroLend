@@ -20,6 +20,7 @@ export function EarnVaultPage() {
   const { vault, markets, balances, client, requestTx } = useApp();
   const [mode, setMode] = useState<"deposit" | "withdraw">("deposit");
   const [amountStr, setAmountStr] = useState("100");
+  const [isMaxWithdraw, setIsMaxWithdraw] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   if (!vault) return null;
@@ -81,16 +82,18 @@ export function EarnVaultPage() {
           }),
       });
     } else {
+      const sharesToBurn = isMaxWithdraw && balances.alAusd > 0n ? balances.alAusd : parsedAmt;
+      const recvEst = toAssetsDown(sharesToBurn, vault.totalAssets, vault.totalSupply);
       requestTx({
         title: t.earn.withdrawBtn,
         summary: [
-          { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, 6, 4)} alAUSD` },
-          { label: t.earn.youReceive, value: `${formatUnits(estOut, 6, 2)} aUSD` },
+          { label: t.earn.amountLabel, value: `${formatUnits(sharesToBurn, 6, 4)} alAUSD` },
+          { label: t.earn.youReceive, value: `${formatUnits(recvEst, 6, 2)} aUSD` },
         ],
         build: (caller) =>
           client.buildVaultWithdrawTx({
             caller,
-            shares: parsedAmt,
+            shares: sharesToBurn,
           }),
       });
     }
@@ -160,19 +163,23 @@ export function EarnVaultPage() {
                   type="text"
                   inputMode="decimal"
                   value={amountStr}
-                  onChange={(e) => setAmountStr(e.target.value)}
+                  onChange={(e) => {
+                    setIsMaxWithdraw(false);
+                    setAmountStr(e.target.value);
+                  }}
                   className="input-bare"
                   placeholder="0.00"
                 />
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setIsMaxWithdraw(mode === "withdraw");
                     setAmountStr(
                       mode === "deposit"
                         ? formatUnits(balances.ausd, 6, 6).replace(/,/g, "")
                         : formatUnits(balances.alAusd, 6, 6).replace(/,/g, "")
-                    )
-                  }
+                    );
+                  }}
                   className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-bold text-[#0B63F6] hover:bg-[#DBEAFE]"
                 >
                   {t.common.max}

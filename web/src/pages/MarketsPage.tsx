@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, AlertTriangle, ShieldCheck } from "lucide-react";
+import { Activity, AlertTriangle, ShieldCheck, Zap } from "lucide-react";
 import {
   WAD,
   adaptiveCurveAprBps,
@@ -12,6 +12,7 @@ import {
   liquidationIncentiveWad,
   liquidationPriceUsd8,
   parseUnits,
+  quoteFlashLoop,
   supplyAprBps,
   toAssetsDown,
   toAssetsUp,
@@ -21,15 +22,17 @@ import { Badge, Card, cx } from "../components/ui";
 import { useI18n } from "../lib/i18n";
 import { useApp } from "../lib/useProtocolData";
 
-type ActionTab = "supply" | "withdraw" | "collateral" | "borrow" | "repay";
+type ActionTab = "supply" | "withdraw" | "collateral" | "withdrawColl" | "borrow" | "repay" | "leverage";
 
 export function MarketsPage() {
   const { t } = useI18n();
-  const { markets, positions, balances, pricesUsd8, client, requestTx, bridgeHealthFor, adena } = useApp();
+  const { markets, positions, balances, pricesUsd8, client, requestTx, bridgeHealthFor, adena, routerActive } = useApp();
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [actionTab, setActionTab] = useState<ActionTab>("collateral");
   const [amountStr, setAmountStr] = useState("1");
+  const [isMax, setIsMax] = useState(false);
+  const [leverageBps, setLeverageBps] = useState(20_000);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const selected = useMemo(
@@ -47,8 +50,11 @@ export function MarketsPage() {
     collateral: 0n,
   };
 
-  const collPrice = pricesUsd8[selected.collFeedId] ?? 100_000_000n;
-  const loanPrice = pricesUsd8[selected.loanFeedId] ?? 100_000_000n;
+  const rawCollPrice = pricesUsd8[selected.collFeedId];
+  const rawLoanPrice = pricesUsd8[selected.loanFeedId];
+  const pricesReady = rawCollPrice !== undefined && rawLoanPrice !== undefined && rawCollPrice > 0n && rawLoanPrice > 0n;
+  const collPrice = rawCollPrice ?? 0n;
+  const loanPrice = rawLoanPrice ?? 0n;
 
   const isLoanAction = actionTab === "supply" || actionTab === "withdraw" || actionTab === "borrow" || actionTab === "repay";
   const activeDec = isLoanAction ? selected.loanDecimals : selected.collDecimals;
@@ -64,52 +70,89 @@ export function MarketsPage() {
 
   const curSupplied = toAssetsDown(pos.supplyShares, selected.totalSupplyAssets, selected.totalSupplyShares);
   const curDebt = toAssetsUp(pos.borrowShares, selected.totalBorrowAssets, selected.totalBorrowShares);
-  const curCollVal = collateralValueInLoan(pos.collateral, collPrice, loanPrice, selected.collDecimals, selected.loanDecimals);
+  const curCollVal = pricesReady
+    ? collateralValueInLoan(pos.collateral, collPrice, loanPrice, selected.collDecimals, selected.loanDecimals)
+    : 0n;
   const curMaxBorrow = (curCollVal * BigInt(selected.lltvBps)) / 10_000n;
+
+  const lifBps = Number(((liquidationIncentiveWad(selected.lltvBps) - WAD) * 10_000n) / WAD);
+  const curUtil = utilizationBps(selected.totalSupplyAssets, selected.totalBorrowAssets);
+  const curBorrowApr = borrowRateToAprBps(selected.borrowRatePerSecWad);
+
+  const maxLevBps = Math.max(
+    12_000,
+    Math.min(35_000, Math.floor((10_000 / Math.max(0.15, 1 - selected.lltvBps / 10_000)) * 0.85))
+  );
+  const effectiveLevBps = Math.min(maxLevBps, Math.max(12_000, leverageBps));
+  const isLeverageSupported = selected.loanAsset === "ausd";
+
+  const loopQuote =
+    actionTab === "leverage" && validAmt && parsedAmt > 0n && pricesReady && isLeverageSupported
+      ? quoteFlashLoop({
+          userCollAmt: parsedAmt,
+          leverageBps: effectiveLevBps,
+          collUsd8: collPrice,
+          loanUsd8: loanPrice,
+          collDecimals: selected.collDecimals,
+          loanDecimals: selected.loanDecimals,
+          lltvBps: selected.lltvBps,
+          borrowAprBps: curBorrowApr,
+        })
+      : null;
 
   // Simulate post-action collateral & debt for live HF gauge
   let simColl = pos.collateral;
   let simDebt = curDebt;
   if (validAmt && parsedAmt > 0n) {
     if (actionTab === "collateral") simColl += parsedAmt;
+    if (actionTab === "withdrawColl") simColl = parsedAmt >= simColl ? 0n : simColl - parsedAmt;
     if (actionTab === "borrow") simDebt += parsedAmt;
     if (actionTab === "repay") simDebt = parsedAmt >= simDebt ? 0n : simDebt - parsedAmt;
+    if (actionTab === "leverage" && loopQuote) {
+      simColl += loopQuote.totalColl;
+      simDebt += loopQuote.totalDebtAusd;
+    }
   }
 
-  const simCollVal = collateralValueInLoan(simColl, collPrice, loanPrice, selected.collDecimals, selected.loanDecimals);
+  const simCollVal = pricesReady
+    ? collateralValueInLoan(simColl, collPrice, loanPrice, selected.collDecimals, selected.loanDecimals)
+    : 0n;
   const simMaxBorrow = (simCollVal * BigInt(selected.lltvBps)) / 10_000n;
   const simHf =
-    simDebt === 0n
+    !pricesReady
+      ? Infinity
+      : simDebt === 0n
       ? Infinity
       : Number((simMaxBorrow * 1000n) / simDebt) / 1000;
 
-  const curHfObj = healthFactorWad(
-    pos.collateral,
-    collPrice,
-    loanPrice,
-    selected.collDecimals,
-    selected.loanDecimals,
-    selected.lltvBps,
-    selected.totalBorrowAssets,
-    selected.totalBorrowShares,
-    pos.borrowShares
-  );
+  const curHfObj = pricesReady
+    ? healthFactorWad(
+        pos.collateral,
+        collPrice,
+        loanPrice,
+        selected.collDecimals,
+        selected.loanDecimals,
+        selected.lltvBps,
+        selected.totalBorrowAssets,
+        selected.totalBorrowShares,
+        pos.borrowShares
+      )
+    : { hfWad: 0n, maxBorrow: 0n, curBorrow: curDebt };
 
-  const estLiqPx = liquidationPriceUsd8(
-    simColl,
-    simDebt,
-    loanPrice,
-    selected.collDecimals,
-    selected.loanDecimals,
-    selected.lltvBps
-  );
-
-  const lifBps = Number(((liquidationIncentiveWad(selected.lltvBps) - WAD) * 10_000n) / WAD);
-  const curUtil = utilizationBps(selected.totalSupplyAssets, selected.totalBorrowAssets);
-  const curBorrowApr = borrowRateToAprBps(selected.borrowRatePerSecWad);
+  const estLiqPx = pricesReady
+    ? liquidationPriceUsd8(
+        simColl,
+        simDebt,
+        loanPrice,
+        selected.collDecimals,
+        selected.loanDecimals,
+        selected.lltvBps
+      )
+    : 0n;
 
   const walletAvailFor = (kind: number, tokenKey: string): bigint => {
     if (kind === 0) return balances.ugnot;
+    if (kind === 2) return tokenKey === "alp" ? balances.alp : balances.salp;
     if (tokenKey === client.config.tokens.weth?.registryKey || tokenKey === "weth") return balances.weth;
     return balances.ausd;
   };
@@ -123,12 +166,25 @@ export function MarketsPage() {
         ? simMaxBorrow - curDebt
         : 0n
       : walletAvailFor(selected.loanKind, selected.loanTokenKey)
+    : actionTab === "withdrawColl"
+    ? pos.collateral
     : walletAvailFor(selected.collKind, selected.collTokenKey);
+
+  const handleTabChange = (tb: ActionTab) => {
+    setActionTab(tb);
+    setIsMax(false);
+    setErrMsg(null);
+  };
 
   const onActionSubmit = () => {
     setErrMsg(null);
     if (!validAmt || parsedAmt <= 0n) {
       setErrMsg("Enter a valid positive amount.");
+      return;
+    }
+
+    if ((actionTab === "borrow" || actionTab === "withdrawColl" || actionTab === "leverage") && !pricesReady) {
+      setErrMsg(t.markets.priceLoading);
       return;
     }
 
@@ -150,7 +206,10 @@ export function MarketsPage() {
             { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
             { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, selected.loanDecimals, 4)} ${selected.loanAsset.toUpperCase()}` },
           ],
-          build: (caller) => client.buildWithdrawTx({ caller, marketId: selected.marketId, assets: parsedAmt }),
+          build: (caller) =>
+            isMax && pos.supplyShares > 0n
+              ? client.buildWithdrawTx({ caller, marketId: selected.marketId, shares: pos.supplyShares })
+              : client.buildWithdrawTx({ caller, marketId: selected.marketId, assets: parsedAmt }),
         });
         break;
       case "collateral":
@@ -161,6 +220,25 @@ export function MarketsPage() {
             { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}` },
           ],
           build: (caller) => client.buildSupplyCollateralTx({ caller, market: selected, amount: parsedAmt }),
+        });
+        break;
+      case "withdrawColl":
+        requestTx({
+          title: `${t.markets.tabs.withdrawColl}: ${selected.collAsset.toUpperCase()}`,
+          feedId: selected.collFeedId,
+          loanFeedId: selected.loanFeedId,
+          summary: [
+            { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
+            { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}` },
+            { label: t.markets.healthFactor, value: Number.isFinite(simHf) ? simHf.toFixed(2) : "∞" },
+          ],
+          build: (caller, packedObs) =>
+            client.buildWithdrawCollateralTx({
+              caller,
+              marketId: selected.marketId,
+              amount: isMax && pos.collateral > 0n ? pos.collateral : parsedAmt,
+              packedObs,
+            }),
         });
         break;
       case "borrow":
@@ -184,10 +262,72 @@ export function MarketsPage() {
             { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
             { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, selected.loanDecimals, 4)} ${selected.loanAsset.toUpperCase()}` },
           ],
-          build: (caller) => client.buildRepayTx({ caller, market: selected, assets: parsedAmt }),
+          build: (caller) =>
+            isMax && pos.borrowShares > 0n
+              ? client.buildRepayTx({
+                  caller,
+                  market: selected,
+                  shares: pos.borrowShares,
+                  maxApproveAssets: (curDebt * 101n) / 100n + 100n,
+                })
+              : client.buildRepayTx({ caller, market: selected, assets: parsedAmt }),
+        });
+        break;
+      case "leverage":
+        if (!routerActive) {
+          setErrMsg(t.markets.routerPendingNotice);
+          return;
+        }
+        if (!isLeverageSupported || !loopQuote || loopQuote.flashAusdAmt === 0n) {
+          setErrMsg("Flash-Loop requires an aUSD debt market and positive leverage.");
+          return;
+        }
+        requestTx({
+          title: `${t.markets.tabs.leverage} (${(effectiveLevBps / 10_000).toFixed(2)}x) ${selected.collAsset.toUpperCase()}`,
+          feedId: selected.collFeedId,
+          loanFeedId: selected.loanFeedId,
+          summary: [
+            { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
+            { label: t.markets.targetLeverage, value: `${(effectiveLevBps / 10_000).toFixed(2)}x` },
+            { label: t.markets.flashBorrow, value: `${formatUnits(loopQuote.flashAusdAmt, 6, 2)} aUSD` },
+            { label: t.markets.totalExposure, value: `${formatUnits(loopQuote.totalColl, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}` },
+            { label: t.markets.healthFactor, value: Number.isFinite(simHf) ? simHf.toFixed(2) : "∞" },
+          ],
+          build: (caller, packedObs) =>
+            client.buildLeverageLongTx({
+              caller,
+              market: selected,
+              userCollAmt: parsedAmt,
+              flashAusdAmt: loopQuote.flashAusdAmt,
+              minCollSwapped: (loopQuote.swappedColl * 98n) / 100n,
+              maxBorrowShares: 0n,
+              packedObs,
+            }),
         });
         break;
     }
+  };
+
+  const onDeleverageSubmit = () => {
+    if (!routerActive || !pricesReady || pos.borrowShares === 0n || pos.collateral === 0n) return;
+    requestTx({
+      title: `${t.markets.deleverageBtn}: ${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}`,
+      feedId: selected.collFeedId,
+      loanFeedId: selected.loanFeedId,
+      summary: [
+        { label: t.markets.myCollateral, value: `${formatUnits(pos.collateral, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}` },
+        { label: t.markets.myDebt, value: `${formatUnits(curDebt, selected.loanDecimals, 2)} ${selected.loanAsset.toUpperCase()}` },
+      ],
+      build: (caller, packedObs) =>
+        client.buildDeleverageTx({
+          caller,
+          marketId: selected.marketId,
+          collToSwap: pos.collateral,
+          repayShares: pos.borrowShares,
+          minAusdOut: 0n,
+          packedObs,
+        }),
+    });
   };
 
   // Pure SVG Adaptive Interest Curve coordinates (util 0..10000 bps -> x: 0..320)
@@ -256,14 +396,22 @@ export function MarketsPage() {
                 return (
                   <tr
                     key={m.marketId}
-                    onClick={() => setSelectedId(m.marketId)}
+                    onClick={() => {
+                      setSelectedId(m.marketId);
+                      setIsMax(false);
+                    }}
                     className={cx(
                       "cursor-pointer transition",
                       activeRow ? "bg-[#EFF6FF]" : "hover:bg-[#F4F8FF]/60"
                     )}
                   >
                     <td className="px-5 py-4 font-bold text-slate-900">
-                      {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
+                      <div className="flex items-center gap-2">
+                        <span>
+                          {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
+                        </span>
+                        {m.collKind === 2 && <Badge tone="info">{t.markets.perpBadge}</Badge>}
+                      </div>
                     </td>
                     <td className="num px-5 py-4">{(m.lltvBps / 100).toFixed(0)}%</td>
                     <td className="num px-5 py-4">
@@ -301,18 +449,18 @@ export function MarketsPage() {
               {selected.collAsset.toUpperCase()} / {selected.loanAsset.toUpperCase()}
             </h2>
             <Badge tone="info">
-              {t.markets.oraclePriceTag}: {formatUsd8(collPrice)}
+              {t.markets.oraclePriceTag}: {pricesReady ? formatUsd8(collPrice) : t.markets.priceLoading}
             </Badge>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
-            {(["collateral", "borrow", "repay", "supply", "withdraw"] as ActionTab[]).map((tb) => (
+            {(["collateral", "withdrawColl", "borrow", "repay", "supply", "withdraw", "leverage"] as ActionTab[]).map((tb) => (
               <button
                 key={tb}
                 type="button"
-                onClick={() => setActionTab(tb)}
+                onClick={() => handleTabChange(tb)}
                 className={cx(
-                  "flex-1 rounded-lg px-2 py-2 text-xs font-semibold transition",
+                  "flex-1 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition",
                   actionTab === tb ? "bg-white text-[#0B63F6] shadow-xs" : "text-slate-600 hover:text-slate-900"
                 )}
               >
@@ -334,13 +482,19 @@ export function MarketsPage() {
                   type="text"
                   inputMode="decimal"
                   value={amountStr}
-                  onChange={(e) => setAmountStr(e.target.value)}
+                  onChange={(e) => {
+                    setAmountStr(e.target.value);
+                    setIsMax(false);
+                  }}
                   className="input-bare"
                   placeholder="0.00"
                 />
                 <button
                   type="button"
-                  onClick={() => setAmountStr(formatUnits(walletMax, activeDec, 6).replace(/,/g, ""))}
+                  onClick={() => {
+                    setIsMax(true);
+                    setAmountStr(formatUnits(walletMax, activeDec, activeDec).replace(/,/g, ""));
+                  }}
                   className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-bold text-[#0B63F6] hover:bg-[#DBEAFE]"
                 >
                   {t.common.max}
@@ -348,6 +502,53 @@ export function MarketsPage() {
                 <span className="text-xs font-bold text-slate-700">{activeSym}</span>
               </div>
             </div>
+
+            {actionTab === "leverage" && (
+              <div className="space-y-3 rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
+                {!routerActive && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <AlertTriangle size={14} /> {t.markets.routerPendingNotice}
+                  </div>
+                )}
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-600">{t.markets.targetLeverage}</span>
+                    <span className="num font-bold text-[#0B63F6]">{(effectiveLevBps / 10_000).toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={12_000}
+                    max={maxLevBps}
+                    step={500}
+                    value={effectiveLevBps}
+                    onChange={(e) => setLeverageBps(Number(e.target.value))}
+                    className="w-full accent-[#0B63F6]"
+                  />
+                </div>
+                {loopQuote && (
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <span className="text-slate-500">{t.markets.flashBorrow}</span>
+                      <div className="num font-semibold text-slate-900">
+                        {formatUnits(loopQuote.flashAusdAmt, 6, 2)} aUSD
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">{t.markets.totalExposure}</span>
+                      <div className="num font-semibold text-slate-900">
+                        {formatUnits(loopQuote.totalColl, selected.collDecimals, 3)} {selected.collAsset.toUpperCase()}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">{t.markets.netLevApy}</span>
+                      <div className="num font-semibold text-emerald-600">
+                        {formatBpsPct(loopQuote.netAprBps)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Simulated Health Factor Strip */}
             <div className="rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4">
@@ -403,7 +604,12 @@ export function MarketsPage() {
 
             {errMsg && <div className="text-xs font-medium text-rose-600">{errMsg}</div>}
 
-            <button type="button" onClick={onActionSubmit} className="btn-primary w-full py-3">
+            <button
+              type="button"
+              onClick={onActionSubmit}
+              disabled={actionTab === "leverage" && (!routerActive || !isLeverageSupported || !pricesReady)}
+              className="btn-primary w-full py-3 disabled:cursor-not-allowed disabled:opacity-50"
+            >
               {t.markets.submitAction}
             </button>
           </div>
@@ -417,9 +623,22 @@ export function MarketsPage() {
                 <ShieldCheck size={18} className="text-[#0B63F6]" />
                 <h2 className="text-lg font-bold text-slate-900">{t.markets.myPosition}</h2>
               </div>
-              <span className="num text-xs text-slate-500">
-                {t.markets.lifBonus}: +{(lifBps / 100).toFixed(2)}%
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="num text-xs text-slate-500">
+                  {t.markets.lifBonus}: +{(lifBps / 100).toFixed(2)}%
+                </span>
+                {pos.borrowShares > 0n && selected.loanAsset === "ausd" && (
+                  <button
+                    type="button"
+                    onClick={onDeleverageSubmit}
+                    disabled={!routerActive || !pricesReady || pos.collateral === 0n}
+                    title={!routerActive ? t.markets.routerPendingNotice : undefined}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#0B63F6] transition hover:bg-[#DBEAFE] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Zap size={13} /> {t.markets.deleverageBtn}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-3">

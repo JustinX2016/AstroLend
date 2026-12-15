@@ -101,9 +101,19 @@ export interface Translations {
       supply: string;
       withdraw: string;
       collateral: string;
+      withdrawColl: string;
       borrow: string;
       repay: string;
+      leverage: string;
     };
+    deleverageBtn: string;
+    targetLeverage: string;
+    flashBorrow: string;
+    totalExposure: string;
+    netLevApy: string;
+    routerPendingNotice: string;
+    perpBadge: string;
+    priceLoading: string;
     myPosition: string;
     mySupplied: string;
     myCollateral: string;
@@ -159,6 +169,8 @@ export interface Translations {
     cliToggle: string;
     connectPrompt: string;
     stepApprove: string;
+    stepSeniorApprove: string;
+    stepSetAuth: string;
     stepSupply: string;
     stepWithdraw: string;
     stepCollateral: string;
@@ -167,6 +179,8 @@ export interface Translations {
     stepRepay: string;
     stepVaultDeposit: string;
     stepVaultWithdraw: string;
+    stepLeverage: string;
+    stepDeleverage: string;
     stepFaucet: string;
   };
 }

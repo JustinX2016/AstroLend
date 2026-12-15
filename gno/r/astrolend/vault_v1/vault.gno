@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gno.land/p/astrooracle/types_v2"
 	"gno.land/p/astrolend/fp"
 	"gno.land/p/astrolend/interfaces"
 	"gno.land/p/astrolend/math"
@@ -46,11 +47,13 @@ var (
 	paused       bool
 	timelockSec  int64
 
-	mgmtFeeBps      uint64
-	perfFeeBps      uint64
-	lastTotalAssets uint64
-	lastFeeTime     int64
-	idleAssets      uint64
+	mgmtFeeBps             uint64
+	perfFeeBps             uint64
+	lastTotalAssets        uint64
+	highWaterSharePriceWad uint64
+	lastFeeTime            int64
+	idleAssets             uint64
+	reentrancyDepth        int
 
 	pendingTimelock types.PendingUint64
 	pendingMgmtFee  types.PendingUint64
@@ -79,6 +82,7 @@ func init(cur realm) {
 	loanTokenKey = ausd.RegistryKey
 	timelockSec = types.DefaultTimelockSec
 	lastFeeTime = time.Now().Unix()
+	highWaterSharePriceWad = fp.WAD
 
 	Token, ledger = grc20.NewToken("AstroLend Prime aUSD", "alAUSD", 6, seqid.ID(0), cur)
 	userTeller = ledger.CallerTeller()
@@ -103,6 +107,26 @@ func checkErr(err error) {
 	if err != nil {
 		panic(err)
 	}
+}
+
+func enterNonReentrant() {
+	if reentrancyDepth != 0 {
+		panic(types.ErrReentrancy)
+	}
+	reentrancyDepth = 1
+}
+
+func exitNonReentrant() {
+	reentrancyDepth = 0
+}
+
+func inWithdrawQueue(k string) bool {
+	for _, w := range withdrawQueue {
+		if w == k {
+			return true
+		}
+	}
+	return false
 }
 
 func mustInt64(v uint64) int64 {
@@ -316,11 +340,14 @@ func RevokePendingCap(cur realm, coreID, marketID string) {
 
 // SubmitFees: lowering fee is immediate; raising fee waits timelockSec.
 func SubmitFees(cur realm, newMgmtBps, newPerfBps uint64) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	assertOwner(cur)
 	if newMgmtBps > types.MaxVaultMgmtBps || newPerfBps > types.MaxVaultPerfBps {
 		panic(types.ErrInvalidConfig)
 	}
 	now := time.Now().Unix()
+	accrueVaultFeesInternal(now)
 	if newMgmtBps <= mgmtFeeBps {
 		mgmtFeeBps = newMgmtBps
 		pendingMgmtFee = types.PendingUint64{}
@@ -336,8 +363,11 @@ func SubmitFees(cur realm, newMgmtBps, newPerfBps uint64) {
 }
 
 func AcceptFees(cur realm) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	assertOwner(cur)
 	now := time.Now().Unix()
+	accrueVaultFeesInternal(now)
 	did := false
 	if pendingMgmtFee.Pending {
 		if now < pendingMgmtFee.ValidAt {
@@ -367,6 +397,8 @@ func RevokePendingFees(cur realm) {
 }
 
 func SetQueues(cur realm, newSupplyQueue, newWithdrawQueue []string) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	assertAllocator(cur)
 	if len(newSupplyQueue) > types.MaxVaultMarkets || len(newWithdrawQueue) > types.MaxVaultMarkets {
 		panic(types.ErrMaxMarketsExceeded)
@@ -381,24 +413,32 @@ func SetQueues(cur realm, newSupplyQueue, newWithdrawQueue []string) {
 		}
 		seenW[k] = true
 	}
-	// Every market with CapAssets > 0 or positive allocation must remain reachable in withdrawQueue
+	// Every market with CapAssets > 0, pending cap, or positive allocation must remain reachable in withdrawQueue.
+	// Markets removed from withdrawQueue are purged from marketConfigs so funds cannot bypass withdrawQueue.
+	var toRemove []string
+	now := time.Now().Unix()
 	for _, k := range withdrawQueue {
 		if !seenW[k] {
 			cfg := getCfg(k)
 			if cfg != nil {
 				c := getCore(cfg.CoreID)
-				if c.ExpectedSupplyAssets(cfg.MarketID, selfAddr, time.Now().Unix()) > 0 || cfg.CapAssets > 0 {
+				pos := c.GetPosition(cfg.MarketID, selfAddr)
+				if pos.SupplyShares > 0 || c.ExpectedSupplyAssets(cfg.MarketID, selfAddr, now) > 0 || cfg.CapAssets > 0 || pendingCaps.Has(k) {
 					panic(types.ErrInvalidConfig)
 				}
+				toRemove = append(toRemove, k)
 			}
 		}
 	}
 	seenS := make(map[string]bool)
 	for _, k := range newSupplyQueue {
-		if seenS[k] || getCfg(k) == nil {
+		if seenS[k] || !seenW[k] || getCfg(k) == nil {
 			panic(types.ErrInvalidConfig)
 		}
 		seenS[k] = true
+	}
+	for _, k := range toRemove {
+		marketConfigs.Remove(k)
 	}
 	supplyQueue = newSupplyQueue
 	withdrawQueue = newWithdrawQueue
@@ -497,12 +537,36 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 		return totNow
 	}
 	dt := uint64(nowUnix - lastFeeTime)
-	mgmt, perf := math.ComputeVaultFees(totNow, lastTotalAssets, dt, mgmtFeeBps, perfFeeBps)
+	totSh := uint64(Token.TotalSupply())
+	if highWaterSharePriceWad == 0 {
+		highWaterSharePriceWad = fp.WAD
+	}
+
+	var mgmt uint64
+	if totNow > 0 && dt > 0 && mgmtFeeBps > 0 {
+		mProd := types_v2.Mul64(totNow, mgmtFeeBps)
+		if m, ok := fp.MulDivU128x64ToU64Floor(mProd, dt, fp.BpsScale*fp.SecPerYear); ok {
+			mgmt = m
+		}
+	}
+
+	var perf uint64
+	curSharePriceWad, okSP := math.ToAssetsDown(fp.WAD, totNow, totSh)
+	if totSh > 0 && perfFeeBps > 0 && okSP && curSharePriceWad > highWaterSharePriceWad {
+		gainPerShare := curSharePriceWad - highWaterSharePriceWad
+		if grossGain, okG := fp.MulDivDown(gainPerShare, totSh, fp.WAD); okG && grossGain > mgmt {
+			netGain := grossGain - mgmt
+			if p, okP := fp.MulDivDown(netGain, perfFeeBps, fp.BpsScale); okP {
+				perf = p
+			}
+		}
+	}
+
 	feeTot := mgmt + perf
-	if feeTot > 0 && totNow > feeTot {
-		feeShares, ok := math.ToSharesDown(feeTot, totNow-feeTot, uint64(Token.TotalSupply()))
+	if feeTot > 0 && feeTot < totNow {
+		feeShares, ok := math.ToSharesDown(feeTot, totNow-feeTot, totSh)
 		if ok && feeShares > 0 {
-			platSh := (feeShares * platformSplitBps) / fp.BpsScale
+			platSh, _ := fp.MulDivDown(feeShares, platformSplitBps, fp.BpsScale)
 			curSh := feeShares - platSh
 			if curSh > 0 {
 				checkErr(ledger.Mint(feeRecipient, mustInt64(curSh)))
@@ -512,12 +576,21 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 			}
 		}
 	}
+
+	postSh := uint64(Token.TotalSupply())
+	if postSh > 0 {
+		if postSP, okPost := math.ToAssetsDown(fp.WAD, totNow, postSh); okPost && postSP > highWaterSharePriceWad {
+			highWaterSharePriceWad = postSP
+		}
+	}
 	lastTotalAssets = totNow
 	lastFeeTime = nowUnix
 	return totNow
 }
 
 func AccrueFees(_ realm) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	accrueVaultFeesInternal(time.Now().Unix())
 }
 
@@ -532,10 +605,11 @@ func supplyIdleToQueue(cur realm) {
 			break
 		}
 		cfg := getCfg(k)
-		if cfg == nil || !cfg.Enabled || cfg.CapAssets == 0 {
+		if cfg == nil || !cfg.Enabled || cfg.CapAssets == 0 || !inWithdrawQueue(k) {
 			continue
 		}
 		c := getCore(cfg.CoreID)
+		c.AccrueInterest(cross(cur), string(cfg.MarketID))
 		_, st, ok := c.GetMarket(cfg.MarketID)
 		if !ok || st.SupplyPaused {
 			continue
@@ -583,6 +657,7 @@ func withdrawFromQueue(cur realm, needed uint64) {
 			continue
 		}
 		c := getCore(cfg.CoreID)
+		c.AccrueInterest(cross(cur), string(cfg.MarketID))
 		_, st, ok := c.GetMarket(cfg.MarketID)
 		if !ok {
 			continue
@@ -597,7 +672,15 @@ func withdrawFromQueue(cur realm, needed uint64) {
 			continue
 		}
 		pre := tok.BalanceOf(selfAddr)
-		pulled, _ := c.Withdraw(cross(cur), string(cfg.MarketID), take, 0, selfAddr, selfAddr)
+		var pulled uint64
+		if take == myAssets && myAssets <= availMkt {
+			pos := c.GetPosition(cfg.MarketID, selfAddr)
+			if pos.SupplyShares > 0 {
+				pulled, _ = c.Withdraw(cross(cur), string(cfg.MarketID), 0, pos.SupplyShares, selfAddr, selfAddr)
+			}
+		} else {
+			pulled, _ = c.Withdraw(cross(cur), string(cfg.MarketID), take, 0, selfAddr, selfAddr)
+		}
 		post := tok.BalanceOf(selfAddr)
 		if post < pre || uint64(post-pre) != pulled {
 			panic(types.ErrInvariantBroken)
@@ -611,6 +694,8 @@ func withdrawFromQueue(cur realm, needed uint64) {
 }
 
 func Deposit(cur realm, assets, minShares uint64, receiver address) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -648,6 +733,8 @@ func Deposit(cur realm, assets, minShares uint64, receiver address) uint64 {
 }
 
 func Withdraw(cur realm, assets, shares uint64, ownerAddr, receiver address) (uint64, uint64) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	if (assets == 0) == (shares == 0) {
 		panic(types.ErrInvalidAmount)
 	}
@@ -689,6 +776,8 @@ func Withdraw(cur realm, assets, shares uint64, ownerAddr, receiver address) (ui
 
 // Reallocate shifts liquidity across markets and/or cores (enabling zero-migration core_v1 -> core_v2 upgrades).
 func Reallocate(cur realm, fromCoreID, fromMarketID, toCoreID, toMarketID string, assets uint64) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	assertAllocator(cur)
 	if assets == 0 {
 		panic(types.ErrInvalidAmount)
@@ -696,16 +785,22 @@ func Reallocate(cur realm, fromCoreID, fromMarketID, toCoreID, toMarketID string
 	now := time.Now().Unix()
 	accrueVaultFeesInternal(now)
 
-	fromCfg := getCfg(mKey(fromCoreID, types.MarketID(fromMarketID)))
-	toCfg := getCfg(mKey(toCoreID, types.MarketID(toMarketID)))
-	if fromCfg == nil || toCfg == nil || !toCfg.Enabled || toCfg.CapAssets == 0 {
+	fromKey := mKey(fromCoreID, types.MarketID(fromMarketID))
+	toKey := mKey(toCoreID, types.MarketID(toMarketID))
+	fromCfg := getCfg(fromKey)
+	toCfg := getCfg(toKey)
+	if fromCfg == nil || toCfg == nil || !toCfg.Enabled || toCfg.CapAssets == 0 || !inWithdrawQueue(toKey) {
 		panic(types.ErrMarketNotFound)
 	}
 
 	fromCore := getCore(fromCoreID)
 	toCore := getCore(toCoreID)
+	fromCore.AccrueInterest(cross(cur), fromMarketID)
+	toCore.AccrueInterest(cross(cur), toMarketID)
+
 	curTo := toCore.ExpectedSupplyAssets(toCfg.MarketID, selfAddr, now)
-	if curTo+assets > toCfg.CapAssets {
+	nextTo, okAdd := fp.AddU64(curTo, assets)
+	if !okAdd || nextTo > toCfg.CapAssets {
 		panic(types.ErrSupplyCapExceeded)
 	}
 
@@ -732,11 +827,16 @@ func Reallocate(cur realm, fromCoreID, fromMarketID, toCoreID, toMarketID string
 
 // EmergencyDeallocate is a 0-delay risk-reduction pull back to vault idle reserves.
 func EmergencyDeallocate(cur realm, coreID, marketID string, assets uint64) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	assertGuardianOrAllocator(cur)
 	cfg := getCfg(mKey(coreID, types.MarketID(marketID)))
 	if cfg == nil {
 		panic(types.ErrMarketNotFound)
 	}
+	now := time.Now().Unix()
+	accrueVaultFeesInternal(now)
+
 	c := getCore(coreID)
 	tok := grc20reg.MustGet(loanTokenKey)
 	pre := tok.BalanceOf(selfAddr)
@@ -753,6 +853,9 @@ func EmergencyDeallocate(cur realm, coreID, marketID string, assets uint64) uint
 // ---------------------------------------------------------------- Invariants & Queries
 
 func CheckInvariants() error {
+	if reentrancyDepth != 0 {
+		return errors.New("vault_v1 invariant: non-zero reentrancyDepth")
+	}
 	if len(supplyQueue) > types.MaxVaultMarkets || len(withdrawQueue) > types.MaxVaultMarkets {
 		return errors.New("vault_v1 invariant: queue exceeds MAX_MARKETS_PER_VAULT (5)")
 	}
@@ -762,6 +865,11 @@ func CheckInvariants() error {
 			return errors.New("vault_v1 invariant: duplicate withdrawQueue entry")
 		}
 		seen[k] = true
+	}
+	for _, k := range supplyQueue {
+		if !seen[k] {
+			return errors.New("vault_v1 invariant: supplyQueue market missing from withdrawQueue")
+		}
 	}
 	tok := grc20reg.Get(loanTokenKey)
 	if tok == nil || tok.BalanceOf(selfAddr) < mustInt64(idleAssets) {

@@ -19,7 +19,7 @@ func (r *testFlashRecv) ReceiverAddress() address { return r.addr }
 
 func (r *testFlashRecv) OnAstroFlashLoan(cur realm, _ address, _ string, amount, fee uint64, _ string) error {
 	if r.mode == "reenter" {
-		core_v1.AccrueInterest(cross(cur), "missing")
+		core_v1.FlashLoan(cross(cur), ausd.RegistryKey, r, 1_000_000, "")
 	}
 	repay := amount + fee
 	if r.mode == "underpay" {

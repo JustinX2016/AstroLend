@@ -156,6 +156,15 @@ type OracleAdapterSnapshot struct {
 	Feeds          []OracleFeedPolicy `json:"feeds"`
 }
 
+type PerpAdapterSnapshot struct {
+	Paused      bool   `json:"paused"`
+	VaultPaused bool   `json:"vault_paused"`
+	SalpNavUSD8 uint64 `json:"salp_nav_usd8"`
+	AlpNavUSD8  uint64 `json:"alp_nav_usd8"`
+	SalpValid   bool   `json:"salp_valid"`
+	AlpValid    bool   `json:"alp_valid"`
+}
+
 type InvariantResult struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error"`
@@ -200,17 +209,18 @@ type BridgeHealthReport struct {
 }
 
 type SolvencyReport struct {
-	Schema          string               `json:"schema"`
-	ChainID         string               `json:"chain_id"`
-	BlockHeight     int64                `json:"block_height"`
-	CheckedAt       time.Time            `json:"checked_at"`
-	Healthy         bool                 `json:"healthy"`
-	CoreInvariant   InvariantResult      `json:"core_invariant"`
-	VaultInvariant  InvariantResult      `json:"vault_invariant"`
-	Bridges         []BridgeHealthReport `json:"bridges"`
-	Markets         []MarketRiskSummary  `json:"markets"`
-	VaultTotalAssets uint64              `json:"vault_total_assets"`
-	VaultTotalSupply uint64              `json:"vault_total_supply"`
-	Alerts          []string             `json:"alerts"`
-	AttestationHex  string               `json:"attestation_hex"`
+	Schema            string               `json:"schema"`
+	ChainID           string               `json:"chain_id"`
+	BlockHeight       int64                `json:"block_height"`
+	CheckedAt         time.Time            `json:"checked_at"`
+	Healthy           bool                 `json:"healthy"`
+	CoreInvariant     InvariantResult      `json:"core_invariant"`
+	VaultInvariant    InvariantResult      `json:"vault_invariant"`
+	SwapDeskInvariant *InvariantResult     `json:"swap_desk_invariant,omitempty"`
+	Bridges           []BridgeHealthReport `json:"bridges"`
+	Markets           []MarketRiskSummary  `json:"markets"`
+	VaultTotalAssets  uint64               `json:"vault_total_assets"`
+	VaultTotalSupply  uint64               `json:"vault_total_supply"`
+	Alerts            []string             `json:"alerts"`
+	AttestationHex    string               `json:"attestation_hex"`
 }

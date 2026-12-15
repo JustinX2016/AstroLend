@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"gno.land/p/astrolend/fp"
 	"gno.land/p/astrolend/interfaces"
 	"gno.land/p/astrolend/math"
 	"gno.land/p/astrolend/types"
@@ -58,7 +59,7 @@ func SetCoreAddress(cur realm, addr address) {
 
 func SetParams(cur realm, p math.AdaptiveIRMParams) {
 	assertAdmin(cur)
-	if p.TargetUtilWad == 0 || p.TargetUtilWad >= 1_000_000_000_000_000_000 || p.MinRateAtTarget > p.MaxRateAtTarget {
+	if p.TargetUtilWad == 0 || p.TargetUtilWad >= fp.WAD || p.CurveSteepness < fp.WAD || p.MinRateAtTarget > p.MaxRateAtTarget {
 		panic(types.ErrInvalidConfig)
 	}
 	params = p

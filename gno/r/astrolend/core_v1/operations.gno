@@ -21,7 +21,7 @@ func validateMarketParams(p types.MarketParams) {
 	}
 	validateAssetSpec(p.LoanKind, p.LoanTokenKey, p.LoanDecimals)
 	validateAssetSpec(p.CollKind, p.CollTokenKey, p.CollDecimals)
-	if p.LoanKind == p.CollKind && p.LoanTokenKey == p.CollTokenKey && p.LoanAssetID == p.CollAssetID {
+	if p.LoanKind == p.CollKind && p.LoanTokenKey == p.CollTokenKey {
 		// Prevent reflexive same-asset loop
 		panic(types.ErrInvalidConfig)
 	}
@@ -155,6 +155,13 @@ func SetMarketPause(cur realm, marketID string, supplyPaused, borrowPaused bool)
 	chain.Emit("MarketPauseSet", "market_id", marketID, "supply_paused", strconv.FormatBool(supplyPaused), "borrow_paused", strconv.FormatBool(borrowPaused))
 }
 
+func SetMarketLiquidationPause(cur realm, marketID string, liqPaused bool) {
+	assertAdminOrGuardian(cur)
+	rec := mustGetMarket(marketID)
+	rec.State.LiquidationPaused = liqPaused
+	chain.Emit("MarketLiquidationPauseSet", "market_id", marketID, "liquidation_paused", strconv.FormatBool(liqPaused))
+}
+
 func SetAuthorization(cur realm, operator address, authorized bool) {
 	if !operator.IsValid() {
 		panic(types.ErrInvalidConfig)
@@ -183,7 +190,7 @@ func accrueInterestInternal(cur realm, rec *marketRecord, nowUnix int64) {
 		return
 	}
 	dt := uint64(nowUnix - rec.State.LastUpdate)
-	if rec.State.TotalBorrowAssets == 0 {
+	if rec.State.TotalBorrowAssets == 0 || rec.State.TotalBorrowShares == 0 {
 		rec.State.LastUpdate = nowUnix
 		return
 	}
@@ -210,7 +217,7 @@ func accrueInterestInternal(cur realm, rec *marketRecord, nowUnix int64) {
 	if feeAssets > 0 {
 		// 30% of protocol fee cut strengthens market-local InsuranceReserve;
 		// 70% mints Supply Shares directly to feeRecipient (zero share-inflation).
-		reserveSlice := (feeAssets * 3_000) / fp.BpsScale
+		reserveSlice, _ := fp.MulDivDown(feeAssets, 3_000, fp.BpsScale)
 		treasurySlice := feeAssets - reserveSlice
 
 		if reserveSlice > 0 {
@@ -349,6 +356,13 @@ func Withdraw(cur realm, marketID string, assets, shares uint64, onBehalf, recei
 
 	rec.State.TotalSupplyShares -= shares
 	rec.State.TotalSupplyAssets -= assets
+	if rec.State.TotalSupplyShares == 0 && rec.State.TotalBorrowAssets == 0 && rec.State.TotalSupplyAssets > 0 {
+		nextIns, okIns := fp.AddU64(rec.State.InsuranceReserve, rec.State.TotalSupplyAssets)
+		if okIns {
+			rec.State.InsuranceReserve = nextIns
+			rec.State.TotalSupplyAssets = 0
+		}
+	}
 
 	pushAsset(cur, rec.Params.LoanKind, rec.Params.LoanTokenKey, receiver, assets, "")
 	chain.Emit("Withdraw", "market_id", marketID, "caller", caller.String(), "on_behalf", onBehalf.String(), "receiver", receiver.String(), "assets", strconv.FormatUint(assets, 10), "shares", strconv.FormatUint(shares, 10))
@@ -370,11 +384,11 @@ func SupplyCollateral(cur realm, marketID string, amount uint64, onBehalf addres
 	if !ok {
 		panic(types.ErrInvalidAmount)
 	}
-	pos.Collateral = nextColl
-	savePosition(marketID, onBehalf, pos)
 
 	caller := cur.Previous().Address()
 	pullAsset(cur, rec.Params.CollKind, rec.Params.CollTokenKey, caller, amount, auxData)
+	pos.Collateral = nextColl
+	savePosition(marketID, onBehalf, pos)
 	chain.Emit("SupplyCollateral", "market_id", marketID, "caller", caller.String(), "on_behalf", onBehalf.String(), "amount", strconv.FormatUint(amount, 10))
 }
 
@@ -525,16 +539,31 @@ func Repay(cur realm, marketID string, assets, shares uint64, onBehalf address) 
 		if !ok || shares == 0 {
 			panic(types.ErrZeroShares)
 		}
-	} else {
-		var ok bool
-		assets, ok = math.ToAssetsUp(shares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
-		if !ok || assets == 0 {
-			panic(types.ErrZeroAssets)
+		if shares > pos.BorrowShares {
+			panic(types.ErrInvalidAmount)
 		}
-	}
-
-	if shares > pos.BorrowShares {
-		panic(types.ErrInvalidAmount)
+		if shares == rec.State.TotalBorrowShares {
+			if assets >= rec.State.TotalBorrowAssets {
+				assets = rec.State.TotalBorrowAssets
+			} else if shares > 1 {
+				shares--
+			} else {
+				panic(types.ErrInvalidAmount)
+			}
+		}
+	} else {
+		if shares > pos.BorrowShares {
+			panic(types.ErrInvalidAmount)
+		}
+		if shares == rec.State.TotalBorrowShares {
+			assets = rec.State.TotalBorrowAssets
+		} else {
+			var ok bool
+			assets, ok = math.ToAssetsUp(shares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+			if !ok || assets == 0 {
+				panic(types.ErrZeroAssets)
+			}
+		}
 	}
 	pos.BorrowShares -= shares
 	savePosition(marketID, onBehalf, pos)
@@ -595,9 +624,11 @@ func Liquidate(
 	}
 
 	var repaidAssets uint64
+	var clampedToCollateral bool
 	if seizedAssets > 0 {
 		if seizedAssets > pos.Collateral {
 			seizedAssets = pos.Collateral
+			clampedToCollateral = true
 		}
 		// Convert seizedAssets -> loan value divided by LIF (rounding down repaid shares)
 		seizedLoanVal, okV := math.CollateralValueInLoan(seizedAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals)
@@ -612,21 +643,51 @@ func Liquidate(
 		}
 		var okS bool
 		repaidShares, okS = math.ToSharesDown(repaidAssets, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
-		if !okS {
-			panic(types.ErrInvalidAmount)
+		if !okS || repaidShares == 0 {
+			panic(types.ErrZeroShares)
 		}
 		if repaidShares > pos.BorrowShares {
 			repaidShares = pos.BorrowShares
-			repaidAssets, _ = math.ToAssetsUp(repaidShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+			if repaidShares == rec.State.TotalBorrowShares {
+				repaidAssets = rec.State.TotalBorrowAssets
+			} else {
+				var okA bool
+				repaidAssets, okA = math.ToAssetsUp(repaidShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+				if !okA || repaidAssets == 0 {
+					panic(types.ErrZeroAssets)
+				}
+			}
+			// Proportionally reduce seizedAssets so liquidator cannot seize excess equity when debt is capped.
+			qSeize, okQ := math.QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals, rec.Params.LLTVBps)
+			if !okQ {
+				panic(types.ErrInvalidAmount)
+			}
+			if qSeize >= pos.Collateral {
+				seizedAssets = pos.Collateral
+				clampedToCollateral = true
+			} else {
+				seizedAssets = qSeize
+				clampedToCollateral = false
+			}
+		} else if repaidShares == rec.State.TotalBorrowShares && repaidAssets < rec.State.TotalBorrowAssets {
+			if repaidShares > 1 {
+				repaidShares--
+			} else {
+				repaidAssets = rec.State.TotalBorrowAssets
+			}
 		}
 	} else {
 		if repaidShares > pos.BorrowShares {
 			repaidShares = pos.BorrowShares
 		}
-		var okA bool
-		repaidAssets, okA = math.ToAssetsUp(repaidShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
-		if !okA || repaidAssets == 0 {
-			panic(types.ErrZeroAssets)
+		if repaidShares == rec.State.TotalBorrowShares {
+			repaidAssets = rec.State.TotalBorrowAssets
+		} else {
+			var okA bool
+			repaidAssets, okA = math.ToAssetsUp(repaidShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+			if !okA || repaidAssets == 0 {
+				panic(types.ErrZeroAssets)
+			}
 		}
 		var okQ bool
 		seizedAssets, okQ = math.QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals, rec.Params.LLTVBps)
@@ -635,22 +696,16 @@ func Liquidate(
 		}
 		if seizedAssets > pos.Collateral {
 			seizedAssets = pos.Collateral
+			clampedToCollateral = true
 		}
 	}
 
-	// Protocol split: 20% of the liquidation bonus stays in the market's isolated InsuranceReserve
-	// (accounted in collateral-equivalent or deducted from repaidAssets inflow as market buffer).
-	// To keep loan & coll escrow strictly separated cleanly without an extra swap:
-	// keeper receives `keeperSeize`, protocol keeps `reserveSeize`? No — reserve in loan units
-	// works cleanly if keeper pays `repaidAssets` + `reserveCutLoan`, OR simpler & atomic:
-	// when `repaidAssets` enters `core_v1`, `reserveCut` of repaidAssets credits InsuranceReserve? No, that reduces lender repay!
-	// Instead: keeper sends `repaidAssets + reserveCut` ONLY when borrower collateral covers full LIF, OR
-	// simpler: keeper pays `repaidAssets`, receives `seizedAssets` (full LIF to keeper or split fee on `seizedAssets` to `feeRecipient` in coll).
-	// Wait: let's follow the spec cleanly: split `seizedAssets` when bonus > 0 so `feeSeized` goes to `feeRecipient` (or stays as reserve),
-	// OR keeper receives `keeperSeize` and `protocolSeize` goes to `feeRecipient` (collateral escrow invariant stays exact!).
+	// Protocol split: 20% of the liquidation bonus goes to feeRecipient ONLY when fully solvent
+	// (zero protocol fee when bad debt is realized or collateral is capped short of full LIF).
+	willHaveBadDebt := pos.Collateral == seizedAssets && pos.BorrowShares > repaidShares
 	var protocolSeize uint64
 	lifWad := math.LiquidationIncentiveWad(rec.Params.LLTVBps)
-	if lifWad > fp.WAD && seizedAssets > 0 {
+	if !willHaveBadDebt && !clampedToCollateral && lifWad > fp.WAD && seizedAssets > 0 {
 		// bonus fraction of total seized = (LIF - 1) / LIF; protocol takes 20% of bonus portion
 		bonusColl, okB := fp.MulDivDown(seizedAssets, lifWad-fp.WAD, lifWad)
 		if okB {
@@ -669,7 +724,11 @@ func Liquidate(
 	var badDebtAssets uint64
 	if pos.Collateral == 0 && pos.BorrowShares > 0 {
 		remShares := pos.BorrowShares
-		badDebtAssets, _ = math.ToAssetsUp(remShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+		if remShares == rec.State.TotalBorrowShares {
+			badDebtAssets = rec.State.TotalBorrowAssets
+		} else {
+			badDebtAssets, _ = math.ToAssetsUp(remShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+		}
 		pos.BorrowShares = 0
 		rec.State.TotalBorrowShares -= remShares
 		rec.State.TotalBorrowAssets = fp.SatSubU64(rec.State.TotalBorrowAssets, badDebtAssets)
@@ -713,8 +772,8 @@ func Liquidate(
 
 // ---------------------------------------------------------------- FlashLoan
 
-// FlashLoan lends idle GRC-20 assets inside a single transaction with non-reentrancy
-// and post-callback balance invariant verification (balAfter >= balBefore + fee).
+// FlashLoan lends idle GRC-20 assets inside a single transaction with non-nested flash-loan
+// guard and delta-escrow solvency verification (allowing atomic Leverage/Deleverage callbacks).
 func FlashLoan(
 	cur realm,
 	tokenKey string,
@@ -722,8 +781,13 @@ func FlashLoan(
 	amount uint64,
 	data string,
 ) uint64 {
-	enterNonReentrant()
-	defer exitNonReentrant()
+	if flashLoanActive || reentrancyDepth != 0 {
+		panic(types.ErrReentrancy)
+	}
+	flashLoanActive = true
+	defer func() {
+		flashLoanActive = false
+	}()
 
 	if amount == 0 || receiver == nil {
 		panic(types.ErrInvalidAmount)
@@ -734,15 +798,19 @@ func FlashLoan(
 		panic(types.ErrInvalidAmount)
 	}
 
-	pre := tok.BalanceOf(selfAddr)
+	preSigned := tok.BalanceOf(selfAddr)
 	amt64 := mustInt64(amount)
-	if pre < amt64 {
+	if preSigned < amt64 {
 		panic(types.ErrInsufficientLiq)
 	}
+	preBal := uint64(preSigned)
+	key := "grc20:" + tokenKey
+	preExpected := getTreeU64(&expectedEscrow, key)
+	preSurplus := fp.SatSubU64(preBal, preExpected)
 
 	caller := cur.Previous().Address()
 	recvAddr := receiver.ReceiverAddress()
-	if !recvAddr.IsValid() {
+	if !recvAddr.IsValid() || recvAddr == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	grc20reg.Transfer(0, cur, tokenKey, recvAddr, amt64)
@@ -750,15 +818,24 @@ func FlashLoan(
 		panic(err)
 	}
 
-	post := tok.BalanceOf(selfAddr)
-	reqPost := pre + mustInt64(fee)
-	if post < reqPost {
+	postSigned := tok.BalanceOf(selfAddr)
+	if postSigned < 0 {
 		panic(types.ErrInvalidFlashLoan)
 	}
-	actualFee := uint64(post - pre)
-	key := "grc20:" + tokenKey
+	postBal := uint64(postSigned)
+	postExpected := getTreeU64(&expectedEscrow, key)
+	baseReq, ok1 := fp.AddU64(postExpected, preSurplus)
+	reqPost, ok2 := fp.AddU64(baseReq, fee)
+	if !ok1 || !ok2 || postBal < reqPost {
+		panic(types.ErrInvalidFlashLoan)
+	}
+	actualFee := postBal - baseReq
 	addExpectedEscrow(key, actualFee)
-	flashFeeBuckets.Set(key, getTreeU64(&flashFeeBuckets, key)+actualFee)
+	nextBucket, okB := fp.AddU64(getTreeU64(&flashFeeBuckets, key), actualFee)
+	if !okB {
+		panic(types.ErrInvalidAmount)
+	}
+	flashFeeBuckets.Set(key, nextBucket)
 
 	chain.Emit("FlashLoan", "token", tokenKey, "amount", strconv.FormatUint(amount, 10), "fee", strconv.FormatUint(actualFee, 10))
 	return actualFee

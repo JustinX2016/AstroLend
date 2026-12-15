@@ -16,7 +16,7 @@ const (
 	BpsScale      uint64 = 10_000                    // 100.00%
 	SecPerYear    uint64 = 31_536_000                // 365 * 86400
 	VirtualShares uint64 = 1_000_000                 // 1e6 virtual share offset
-	VirtualAssets uint64 = 1                         // 1 virtual asset unit
+	VirtualAssets uint64 = 1_000_000                 // 1e6 virtual asset offset (1:1 parity at genesis)
 	MaxUint64     uint64 = ^uint64(0)
 	MaxPow10Exp   uint8  = 19
 
@@ -349,23 +349,36 @@ func taylorExp0ToLn2(r uint64) uint64 {
 	return term
 }
 
-// WCompound computes (exp(ratePerSecWad * dt / WAD) - 1) scaled by WAD.
-// Caps huge products cleanly if caller passes extreme dt by reporting ok=false on U64 overflow.
-func WCompound(ratePerSecWad, dt uint64) (uint64, bool) {
+// WCompoundU128 computes (exp(ratePerSecWad * dt / WAD) - 1) scaled by WAD without narrowing to uint64.
+func WCompoundU128(ratePerSecWad, dt uint64) (types_v2.U128, bool) {
 	if ratePerSecWad == 0 || dt == 0 {
-		return 0, true
+		return types_v2.U128{}, true
 	}
 	prod := types_v2.Mul64(ratePerSecWad, dt)
 	if prod.Cmp(wexpMaxPosMag()) >= 0 {
-		return 0, false
+		return types_v2.U128{}, false
 	}
 	e, ok := WExp(types_v2.I128FromU128(prod, false))
 	if !ok {
+		return types_v2.U128{}, false
+	}
+	wad128 := U128From64(WAD)
+	if e.Cmp(wad128) < 0 {
+		return types_v2.U128{}, false
+	}
+	diff, underflow := e.Sub(wad128)
+	if underflow {
+		return types_v2.U128{}, false
+	}
+	return diff, true
+}
+
+// WCompound computes (exp(ratePerSecWad * dt / WAD) - 1) scaled by WAD.
+// Caps huge products cleanly if caller passes extreme dt by reporting ok=false on U64 overflow.
+func WCompound(ratePerSecWad, dt uint64) (uint64, bool) {
+	c, ok := WCompoundU128(ratePerSecWad, dt)
+	if !ok {
 		return 0, false
 	}
-	val, ok := U128ToU64(e)
-	if !ok || val < WAD {
-		return 0, ok && val >= WAD
-	}
-	return val - WAD, true
+	return U128ToU64(c)
 }

@@ -191,13 +191,15 @@ func ComputeAccruedInterest(totalBorrowAssets uint64, borrowRatePerSecWad uint64
 	if dt == 0 || totalBorrowAssets == 0 || borrowRatePerSecWad == 0 {
 		return 0, 0, true
 	}
-	compoundWad, cOk := fp.WCompound(borrowRatePerSecWad, dt)
+	compoundU128, cOk := fp.WCompoundU128(borrowRatePerSecWad, dt)
 	if !cOk {
-		return 0, 0, false
-	}
-	interest, ok = fp.MulDivUp(totalBorrowAssets, compoundWad, fp.WAD)
-	if !ok {
-		return 0, 0, false
+		// Clamp extreme dormant rate*dt products rather than wedging market exits forever.
+		interest = totalBorrowAssets
+	} else {
+		interest, ok = fp.MulDivU128x64ToU64Ceil(compoundU128, totalBorrowAssets, fp.WAD)
+		if !ok {
+			return 0, 0, false
+		}
 	}
 	if feeBps > 0 && interest > 0 {
 		feeAssets, ok = fp.MulDivDown(interest, feeBps, fp.BpsScale)

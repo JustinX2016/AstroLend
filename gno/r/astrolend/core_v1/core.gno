@@ -41,6 +41,7 @@ var (
 	feeRecipient    address
 	flashLoanFeeBps uint64
 	reentrancyDepth int
+	flashLoanActive bool
 
 	authorizedModules avl.Tree // address -> bool (realms allowed to register IRM/Oracle/Adapter)
 	enabledLLTVs      avl.Tree // uint64 string -> bool
@@ -229,19 +230,36 @@ func pullAsset(cur realm, kind types.AssetKind, assetKey string, from address, a
 	}
 	switch kind {
 	case types.AssetNativeUgnot:
-		if cur.Previous().IsUserCall() {
-			sent := unsafe.OriginSend().AmountOf("ugnot")
-			if sent != mustInt64(amount) {
-				panic(types.ErrInvalidAmount)
-			}
-		}
+		amt64 := mustInt64(amount)
 		ro := banker.NewReadonlyBanker()
 		bal := uint64(ro.GetCoins(selfAddr).AmountOf("ugnot"))
-		req, ok := fp.AddU64(getTreeU64(&expectedEscrow, "ugnot"), amount)
-		if !ok || bal < req {
-			panic(types.ErrInvalidAmount)
+		curExpected := getTreeU64(&expectedEscrow, "ugnot")
+
+		if cur.Previous().IsUserCall() {
+			sent := unsafe.OriginSend().AmountOf("ugnot")
+			if sent < amt64 {
+				panic(types.ErrInvalidAmount)
+			}
+			reqSent, ok := fp.AddU64(curExpected, uint64(sent))
+			if !ok || bal < reqSent {
+				panic(types.ErrInvalidAmount)
+			}
+			addExpectedEscrow("ugnot", amount)
+			if sent > amt64 {
+				b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+				b.SendCoins(selfAddr, from, chain.Coins{{Denom: "ugnot", Amount: sent - amt64}})
+			}
+		} else {
+			caller := cur.Previous().Address()
+			if v := authorizedModules.Get(caller.String()); v == nil || !v.(bool) {
+				panic(types.ErrUnauthorized)
+			}
+			req, ok := fp.AddU64(curExpected, amount)
+			if !ok || bal < req {
+				panic(types.ErrInvalidAmount)
+			}
+			addExpectedEscrow("ugnot", amount)
 		}
-		addExpectedEscrow("ugnot", amount)
 
 	case types.AssetGRC20:
 		amt64 := mustInt64(amount)
@@ -280,6 +298,13 @@ func pushAsset(cur realm, kind types.AssetKind, assetKey string, to address, amo
 	}
 	if !to.IsValid() {
 		panic(types.ErrInvalidConfig)
+	}
+	if to == selfAddr {
+		if !flashLoanActive {
+			panic(types.ErrInvalidConfig)
+		}
+		subExpectedEscrow(escrowKey(kind, assetKey), amount)
+		return
 	}
 	switch kind {
 	case types.AssetNativeUgnot:
@@ -373,7 +398,7 @@ func assertAdminOrAuthorizedModule(cur realm) {
 
 func RegisterIRM(cur realm, irmID string, irm interfaces.IRM) {
 	assertAdminOrAuthorizedModule(cur)
-	if irmID == "" || irm == nil {
+	if irmID == "" || irm == nil || irms.Has(irmID) {
 		panic(types.ErrInvalidConfig)
 	}
 	irms.Set(irmID, irm)
@@ -382,7 +407,7 @@ func RegisterIRM(cur realm, irmID string, irm interfaces.IRM) {
 
 func RegisterOracle(cur realm, oracleID string, ora interfaces.PriceOracle) {
 	assertAdminOrAuthorizedModule(cur)
-	if oracleID == "" || ora == nil {
+	if oracleID == "" || ora == nil || oracles.Has(oracleID) {
 		panic(types.ErrInvalidConfig)
 	}
 	oracles.Set(oracleID, ora)
@@ -391,11 +416,51 @@ func RegisterOracle(cur realm, oracleID string, ora interfaces.PriceOracle) {
 
 func RegisterAssetAdapter(cur realm, adapterID string, adp interfaces.AssetAdapter) {
 	assertAdminOrAuthorizedModule(cur)
-	if adapterID == "" || adp == nil {
+	if adapterID == "" || adp == nil || assetAdapters.Has(adapterID) {
 		panic(types.ErrInvalidConfig)
 	}
 	assetAdapters.Set(adapterID, adp)
 	chain.Emit("AssetAdapterRegistered", "adapter_id", adapterID, "caller", cur.Previous().Address().String())
+}
+
+// WithdrawFlashFees withdraws accumulated GRC-20 flash loan fees from escrow to the specified recipient.
+func WithdrawFlashFees(cur realm, tokenKey string, to address) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	assertAdmin(cur)
+	if tokenKey == "" || !to.IsValid() || to == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	key := "grc20:" + tokenKey
+	amt := getTreeU64(&flashFeeBuckets, key)
+	if amt == 0 {
+		return 0
+	}
+	flashFeeBuckets.Remove(key)
+	pushAsset(cur, types.AssetGRC20, tokenKey, to, amt, "")
+	chain.Emit("FlashFeesWithdrawn", "token", tokenKey, "to", to.String(), "amount", strconv.FormatUint(amt, 10))
+	return amt
+}
+
+// SweepSurplusUgnot sweeps unsolicited ugnot sent directly to core_v1 above tracked escrow.
+func SweepSurplusUgnot(cur realm, to address) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	assertAdmin(cur)
+	if !to.IsValid() || to == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	ro := banker.NewReadonlyBanker()
+	bal := uint64(ro.GetCoins(selfAddr).AmountOf("ugnot"))
+	need := getTreeU64(&expectedEscrow, "ugnot")
+	if bal <= need {
+		return 0
+	}
+	surplus := bal - need
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(selfAddr, to, chain.Coins{{Denom: "ugnot", Amount: mustInt64(surplus)}})
+	chain.Emit("SurplusUgnotSwept", "to", to.String(), "amount", strconv.FormatUint(surplus, 10))
+	return surplus
 }
 
 func EnableLLTV(cur realm, lltvBps uint64, enabled bool) {

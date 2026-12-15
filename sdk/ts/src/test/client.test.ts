@@ -32,6 +32,34 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   assert.equal(gnotTx.messages.length, 1);
   assert.equal(gnotTx.messages[0]!.value.send, "100000000ugnot");
 
+  // [P1-8] Custom adapter collateral (sALP kind=2) uses SeniorApprove targeting adpPerpLp
+  const salpTx = cl.buildSupplyCollateralTx({
+    caller: ALICE,
+    market: { marketId: "mkt_salp_ausd", collKind: 2, collAsset: "salp", collTokenKey: "salp" },
+    amount: 500_000_000n,
+  });
+  assert.equal(salpTx.messages.length, 2);
+  assert.equal(salpTx.messages[0]!.value.pkg_path, cl.config.realms.perpLpVault);
+  assert.equal(salpTx.messages[0]!.value.func, "SeniorApprove");
+  assert.equal(salpTx.messages[0]!.value.args[0], derivePkgAddress(cl.config.realms.adpPerpLp!));
+
+  // Wave 3 1-Click LeverageLong bundles SeniorApprove + SetAuth(true) + LeverageLong + SetAuth(false)
+  const levTx = cl.buildLeverageLongTx({
+    caller: ALICE,
+    market: { marketId: "mkt_salp_ausd", collKind: 2, collAsset: "salp", collTokenKey: "salp" },
+    userCollAmt: 1_000_000_000n,
+    flashAusdAmt: 1_500_000_000n,
+    minCollSwapped: 1_490_000_000n,
+    packedObs: "obs1||obs2",
+  });
+  assert.equal(levTx.messages.length, 4);
+  assert.equal(levTx.messages[0]!.value.func, "SeniorApprove");
+  assert.equal(levTx.messages[1]!.value.func, "SetAuthorization");
+  assert.equal(levTx.messages[1]!.value.args[1], "true");
+  assert.equal(levTx.messages[2]!.value.func, "LeverageLong");
+  assert.equal(levTx.messages[3]!.value.func, "SetAuthorization");
+  assert.equal(levTx.messages[3]!.value.args[1], "false");
+
   // Borrow uses onyx-calibrated gas preset
   const borrowTx = cl.buildBorrowTx({
     caller: ALICE,

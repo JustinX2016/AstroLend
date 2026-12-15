@@ -13,6 +13,11 @@ export interface AstroLendRealms {
   ausd: string;
   mockWeth?: string;
   mockIbcUsdc?: string;
+  adpPerpLp?: string;
+  swapDeskV1?: string;
+  routerV1?: string;
+  perpLpVault?: string;
+  perpEngine?: string;
 }
 
 export interface TokenConfig {
@@ -40,6 +45,7 @@ export interface AstroLendNetworkConfig {
   namespace: string;
   prefix: string;
   ausdPrefix: string;
+  perpPrefix?: string;
   realms: AstroLendRealms;
   tokens: Record<string, TokenConfig>;
 }
@@ -51,7 +57,9 @@ export interface DeploymentManifest {
   namespace?: string;
   prefix?: string;
   ausdPrefix?: string;
+  perpPrefix?: string;
   oracleNamespace?: string;
+  perpNamespace?: string;
   submissionStatus?: string;
   deployedAtUtc?: string;
   realms?: Partial<AstroLendRealms>;

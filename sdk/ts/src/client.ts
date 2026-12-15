@@ -12,7 +12,7 @@ import {
   toStr,
 } from "./encoding.js";
 import { getNetworkPreset } from "./networks.js";
-import { AstroOracleFetcher, parsePoRExportJSON, type FetchLike } from "./oracle.js";
+import { AstroOracleFetcher, packObsPair, parsePoRExportJSON, type FetchLike } from "./oracle.js";
 import { MAX_UINT64 } from "./math.js";
 import type {
   AdenaMessage,
@@ -51,6 +51,8 @@ export const GAS_PRESETS = {
   vaultDeposit: 70_000_000,
   vaultWithdraw: 70_000_000,
   faucet: 15_000_000,
+  leverageLong: 190_000_000,
+  deleverage: 190_000_000,
 } as const;
 
 export function toU64(value: Amount, name: string): bigint {
@@ -409,8 +411,25 @@ export class AstroLendClient {
     spenderRealm: string,
     amount: bigint
   ): { pre: AdenaMessage[]; send: string } {
+    if (amount === 0n) {
+      return { pre: [], send: "" };
+    }
     if (kind === 0) {
       return { pre: [], send: `${amount.toString()}ugnot` };
+    }
+    if (kind === 2) {
+      const lpVault = this.config.realms.perpLpVault;
+      if (!lpVault) throw new Error("perpLpVault realm is not configured for AssetCustomAdapter");
+      // core_v1 pulls sALP/ALP through adpPerpLp (which calls lp_vault.SeniorTransferFrom/TransferFrom).
+      const effectiveSpender =
+        spenderRealm === this.config.realms.coreV1
+          ? (this.config.realms.adpPerpLp ?? spenderRealm)
+          : spenderRealm;
+      const fn = tokenKey === "salp" ? "SeniorApprove" : "Approve";
+      return {
+        pre: [this.call(caller, lpVault, fn, [derivePkgAddress(effectiveSpender), amount.toString()])],
+        send: "",
+      };
     }
     const tokenRealm = this.realmPathForTokenKey(tokenKey);
     return { pre: [this.approve(caller, tokenRealm, spenderRealm, amount)], send: "" };
@@ -646,9 +665,107 @@ export class AstroLendClient {
     return this.manifest("Testnet Faucet", [this.call(caller, p.tokenRealm, "Faucet", [])], GAS_PRESETS.faucet);
   }
 
-  async withFreshPrice(feedId: string, build: (packedObs: string) => TxManifest, opts: PullOptions = {}): Promise<TxManifest> {
-    const packed = await this.oracle.fetchPackedObs(feedId, opts);
-    return build(packed);
+  /** Builds a 1-popup atomic Flash-Loop tx: SetAuthorization(router, true) + [Approve coll] + router_v1.LeverageLong + SetAuthorization(router, false). */
+  buildLeverageLongTx(p: {
+    caller: string;
+    market: Pick<MarketOverview, "marketId" | "collKind" | "collAsset" | "collTokenKey">;
+    userCollAmt: Amount;
+    flashAusdAmt: Amount;
+    minCollSwapped?: Amount;
+    maxBorrowShares?: Amount;
+    packedObs: string;
+  }): TxManifest {
+    const router = this.config.realms.routerV1;
+    if (!router) throw new Error("routerV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const userColl = toU64(p.userCollAmt, "userCollAmt");
+    const flashAusd = toU64(p.flashAusdAmt, "flashAusdAmt");
+    if (flashAusd === 0n) throw new RangeError("flashAusdAmt must be > 0");
+    const minColl = toU64(p.minCollSwapped ?? 0n, "minCollSwapped");
+    const maxSh = toU64(p.maxBorrowShares ?? 0n, "maxBorrowShares");
+    const mId = assertSafeId(p.market.marketId, "marketId");
+    const routerAddr = derivePkgAddress(router);
+
+    const { pre, send } = this.pullMessagesForAsset(
+      caller,
+      p.market.collKind,
+      p.market.collTokenKey,
+      router,
+      userColl
+    );
+
+    const msgs: AdenaMessage[] = [
+      ...pre,
+      this.call(caller, this.config.realms.coreV1, "SetAuthorization", [routerAddr, "true"]),
+      this.call(
+        caller,
+        router,
+        "LeverageLong",
+        [mId, userColl.toString(), flashAusd.toString(), minColl.toString(), maxSh.toString(), assertPackedObs(p.packedObs)],
+        send
+      ),
+      this.call(caller, this.config.realms.coreV1, "SetAuthorization", [routerAddr, "false"]),
+    ];
+    return this.manifest(`1-Click Leverage ${p.market.collAsset.toUpperCase()}`, msgs, GAS_PRESETS.leverageLong);
+  }
+
+  /** Builds a 1-popup atomic Deleverage unwind tx via router_v1.Deleverage. */
+  buildDeleverageTx(p: {
+    caller: string;
+    marketId: string;
+    collToSwap: Amount;
+    repayShares: Amount;
+    minAusdOut?: Amount;
+    packedObs: string;
+  }): TxManifest {
+    const router = this.config.realms.routerV1;
+    if (!router) throw new Error("routerV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const collToSwap = toU64(p.collToSwap, "collToSwap");
+    const repayShares = toU64(p.repayShares, "repayShares");
+    if (collToSwap === 0n || repayShares === 0n) throw new RangeError("collToSwap and repayShares must be > 0");
+    const minAusd = toU64(p.minAusdOut ?? 0n, "minAusdOut");
+    const mId = assertSafeId(p.marketId, "marketId");
+    const routerAddr = derivePkgAddress(router);
+
+    return this.manifest(
+      "1-Click Deleverage Position",
+      [
+        this.call(caller, this.config.realms.coreV1, "SetAuthorization", [routerAddr, "true"]),
+        this.call(caller, router, "Deleverage", [
+          mId,
+          collToSwap.toString(),
+          repayShares.toString(),
+          minAusd.toString(),
+          assertPackedObs(p.packedObs),
+        ]),
+        this.call(caller, this.config.realms.coreV1, "SetAuthorization", [routerAddr, "false"]),
+      ],
+      GAS_PRESETS.deleverage
+    );
+  }
+
+  private resolveOracleFeedId(feedId: string): string {
+    if (feedId === "AUSD/USD" || feedId === "SALP/USD" || feedId === "ALP/USD") {
+      return "USDC/USD";
+    }
+    return feedId;
+  }
+
+  async withFreshPrice(
+    feedId: string,
+    build: (packedObs: string) => TxManifest,
+    opts: PullOptions = {},
+    loanFeedId?: string
+  ): Promise<TxManifest> {
+    const f1 = this.resolveOracleFeedId(feedId);
+    const obs1 = await this.oracle.fetchPackedObs(f1, opts);
+    if (!loanFeedId) {
+      return build(obs1);
+    }
+    const f2 = this.resolveOracleFeedId(loanFeedId);
+    const obs2 = f2 === f1 ? obs1 : await this.oracle.fetchPackedObs(f2, opts);
+    return build(packObsPair(obs1, obs2));
   }
 }
 
