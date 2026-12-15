@@ -887,7 +887,7 @@ export class AstroLendClient {
       return "USDC/USD";
     }
     if (feedId === "ALLP/USD") {
-      return "GNOT/USD";
+      return "ETH/USD";
     }
     return feedId;
   }

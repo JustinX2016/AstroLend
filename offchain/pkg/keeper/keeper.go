@@ -293,13 +293,15 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 
 	// 4. Periodic Self-Repaying LP fee sweep on pledged AstroLock NFTs
 	if s.cfg.AdpAstroLockRealm != "" && lockSnap.BoundMarketID != "" && !lockSnap.Paused && len(lockSnap.Locks) > 0 && s.shouldHarvestLocks(now) {
-		_, gnotObs, _ := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+		_, ethObs, _ := resolveFeed("ETH/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+		_, usdcObs, _ := resolveFeed("USDC/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+		harvestObs := buildPackedObs(ethObs, usdcObs)
 		for _, lk := range lockSnap.Locks {
 			if !boundDebtors[lk.Depositor] {
 				continue
 			}
 			if err := s.execCall(ctx, s.cfg.AdpAstroLockRealm, "HarvestAndRepay", []string{
-				strconv.FormatUint(lk.LockID, 10), lockSnap.BoundMarketID, gnotObs,
+				strconv.FormatUint(lk.LockID, 10), lockSnap.BoundMarketID, harvestObs,
 			}, "", GasHarvestRepay); err != nil {
 				s.cfg.Logger.Printf("keeper: HarvestAndRepay(lock=%d) error: %v", lk.LockID, err)
 			} else {
@@ -453,7 +455,7 @@ func resolveFeed(feedID string, fixed map[string]uint64, guards map[string]strin
 	if k == "ALLP/USD" {
 		if nav := perpNav[k]; nav > 0 {
 			obs := ""
-			if gb, gOk := prices["GNOT/USD"]; gOk {
+			if gb, gOk := prices["ETH/USD"]; gOk {
 				obs = gb.PackedObservations
 			}
 			return nav, obs, true
