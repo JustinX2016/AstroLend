@@ -476,32 +476,6 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
                 </div>
               ))}
             </div>
-
-            <div className="mt-7 border-t border-slate-200 pt-6">
-              <h3 className="text-base font-bold text-slate-900">{doc.unitEconTitle}</h3>
-              <p className="mt-1 text-xs text-slate-500">{doc.unitEconNote}</p>
-              <div className="mt-4 grid gap-4 md:grid-cols-3">
-                {doc.unitEconTiers.map((tier) => (
-                  <div key={tier.tvl} className="rounded-2xl border border-[#BFDBFE] bg-[#F4F8FF] p-4">
-                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">{doc.unitEconTvlLabel}</div>
-                    <div className="num mt-1 text-2xl font-extrabold text-[#0B63F6]">{tier.tvl}</div>
-                    <div className="mt-3 space-y-1.5 text-xs">
-                      <div className="flex justify-between">
-                        <span className="text-slate-600">{doc.unitEconLenderLabel}</span>
-                        <span className="num font-bold text-slate-900">{tier.lenderYield}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-600">{doc.unitEconRevLabel}</span>
-                        <span className="num font-bold text-emerald-700">{tier.protocolRevenue}</span>
-                      </div>
-                    </div>
-                    <div className="mt-3 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#1E3A8A]">
-                      {tier.highlight}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
           </Card>
         </div>
       )}

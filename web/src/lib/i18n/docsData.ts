@@ -44,13 +44,6 @@ export interface DocsRevenuePillar {
   desc: string;
 }
 
-export interface DocsUnitEconTier {
-  tvl: string;
-  lenderYield: string;
-  protocolRevenue: string;
-  highlight: string;
-}
-
 export interface DocsGuarantee {
   title: string;
   badge: string;
@@ -134,13 +127,6 @@ export interface DocsContent {
   revenueRateLabel: string;
   revenueAllocLabel: string;
   revenuePillars: DocsRevenuePillar[];
-
-  unitEconTitle: string;
-  unitEconNote: string;
-  unitEconTvlLabel: string;
-  unitEconLenderLabel: string;
-  unitEconRevLabel: string;
-  unitEconTiers: DocsUnitEconTier[];
 
   securityTitle: string;
   securitySubtitle: string;
@@ -387,17 +373,6 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         allocation: "Inventory Yield + Treasury",
         desc: "Tight 0.20% Swap Desk spread monetizes high-velocity loop volume across sALP, ALP, wETH, and GNOT.",
       },
-    ],
-
-    unitEconTitle: "Projected Annual Unit Economics",
-    unitEconNote: "Illustrative baseline assuming 75% average utilization and 8% average borrow APR across isolated markets (real yield only).",
-    unitEconTvlLabel: "Protocol TVL",
-    unitEconLenderLabel: "Net Paid to Lenders",
-    unitEconRevLabel: "Annual AstroTeam Revenue",
-    unitEconTiers: [
-      { tvl: "$1M TVL", lenderYield: "~$48,600 / yr", protocolRevenue: "~$16,400 / yr", highlight: "Self-sustaining VPS, RPC & Keeper ops" },
-      { tvl: "$10M TVL", lenderYield: "~$486,000 / yr", protocolRevenue: "~$195k – $225k / yr", highlight: "Includes liquidations & B2B vaults" },
-      { tvl: "$50M TVL", lenderYield: "~$2.43M / yr", protocolRevenue: "~$950k – $1.15M / yr", highlight: "Flagship Gno.land DeFi cashflow engine" },
     ],
 
     securityTitle: "Defense-in-Depth Security Architecture",
@@ -748,17 +723,6 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
       },
     ],
 
-    unitEconTitle: "Ước tính Kinh tế Đơn vị theo Quy mô TVL",
-    unitEconNote: "Ước tính tham khảo ở mức sử dụng vốn 75% và lãi suất vay bình quân 8%/năm (chỉ tính dòng tiền thực).",
-    unitEconTvlLabel: "Quy mô TVL",
-    unitEconLenderLabel: "Lãi ròng trả Người gửi",
-    unitEconRevLabel: "Doanh thu AstroTeam / năm",
-    unitEconTiers: [
-      { tvl: "$1M TVL", lenderYield: "~$48,600 / năm", protocolRevenue: "~$16,400 / năm", highlight: "Dư trang trải VPS, RPC và Keeper 24/7" },
-      { tvl: "$10M TVL", lenderYield: "~$486,000 / năm", protocolRevenue: "~$195k – $225k / năm", highlight: "Cộng hưởng phí thanh lý & Vault B2B" },
-      { tvl: "$50M TVL", lenderYield: "~$2.43M / năm", protocolRevenue: "~$950k – $1.15M / năm", highlight: "Động cơ dòng tiền chủ lực của hệ Astro" },
-    ],
-
     securityTitle: "Kiến trúc Bảo mật Đa lớp",
     securitySubtitle: "Kết hợp độ chính xác số nguyên 128-bit, phân quyền chặt chẽ và hệ thống giám sát ngoài chuỗi 24/7.",
     guarantees: [
@@ -1101,17 +1065,6 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
       },
     ],
 
-    unitEconTitle: "不同 TVL 规模下的年化经济估算",
-    unitEconNote: "基于平均 75% 资金利用率与 8% 借款年化利率（仅计算纯真实利息收益与金库费用）进行参考估算。",
-    unitEconTvlLabel: "协议 TVL 规模",
-    unitEconLenderLabel: "出借人实得年化收益",
-    unitEconRevLabel: "AstroTeam 年化收入",
-    unitEconTiers: [
-      { tvl: "$1M TVL", lenderYield: "约 $48,600 / 年", protocolRevenue: "约 $16,400 / 年", highlight: "足以覆盖全套 VPS、RPC 与 Keeper 运维" },
-      { tvl: "$10M TVL", lenderYield: "约 $486,000 / 年", protocolRevenue: "约 $195k – $225k / 年", highlight: "叠加清算分成与早期 B2B 金库收益" },
-      { tvl: "$50M TVL", lenderYield: "约 $2.43M / 年", protocolRevenue: "约 $950k – $1.15M / 年", highlight: "成为 Gno.land 核心 DeFi 现金流引擎" },
-    ],
-
     securityTitle: "纵深安全防护与不变量验证",
     securitySubtitle: "从 128 位定点数精度到跨合约权限隔离，确保极端行情下账本严丝合缝。",
     guarantees: [
@@ -1452,17 +1405,6 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         allocation: "Envanter Getirisi + Hazine",
         desc: "sALP, ALP, wETH ve GNOT döngü hacminden düşük kaymalı takas geliri elde edilir.",
       },
-    ],
-
-    unitEconTitle: "Ölçek Bazlı Tahmini Birim Ekonomisi",
-    unitEconNote: "%75 ortalama kullanım ve %8 ortalama borçlanma faizi varsayımıyla yalnızca gerçek nakit akışı baz alınmıştır.",
-    unitEconTvlLabel: "TVL Ölçeği",
-    unitEconLenderLabel: "Mevduat Sahiplerine Ödenen",
-    unitEconRevLabel: "Yıllık AstroTeam Geliri",
-    unitEconTiers: [
-      { tvl: "$1M TVL", lenderYield: "~$48,600 / yıl", protocolRevenue: "~$16,400 / yıl", highlight: "VPS, RPC ve Keeper maliyetlerini karşılar" },
-      { tvl: "$10M TVL", lenderYield: "~$486,000 / yıl", protocolRevenue: "~$195k – $225k / yıl", highlight: "Likidasyon ve B2B kasalar dahil" },
-      { tvl: "$50M TVL", lenderYield: "~$2.43M / yıl", protocolRevenue: "~$950k – $1.15M / yıl", highlight: "Gno.land lider nakit akışı motoru" },
     ],
 
     securityTitle: "Çok Katmanlı Güvenlik Mimarisi",
