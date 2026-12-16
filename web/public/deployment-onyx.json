@@ -10,17 +10,19 @@
     "perpNamespace":  "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
     "lockNamespace":  "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
     "submissionStatus":  "active",
-    "deployedAtUtc":  "2026-12-15T03:40:12Z",
+    "deployedAtUtc":  "2026-12-16T09:38:53Z",
     "realms":  {
                    "coreV1":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/core_v1",
                    "irmAdaptive":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/irm_adaptive",
                    "oracleAdapter":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter",
                    "adpPerpLp":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/adp_perp_lp",
                    "adpAstroLock":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/adp_astrolock_v1",
+                   "storagePoolV1":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/storage_pool_v1",
                    "swapDeskV1":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/swap_desk_v1",
                    "registry":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/registry",
                    "vaultV1":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/vault_v1",
                    "routerV1":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/router_v1",
+                   "ttlDemoV1":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/ttl_demo_v1",
                    "oracleV2":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/oracle_v2",
                    "porV2":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2",
                    "ausd":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/ausd",
@@ -37,10 +39,12 @@
                       "oracleAdapter":  "g1v0u0qa9vnmlnvxlx9ngf0y740j2rzukc7vtgra",
                       "adpPerpLp":  "g1pu6vkhcyycnjmxm3tq98n7fr4tgpu0naa6rn2d",
                       "adpAstroLock":  "g1s3cnjdxcadxdn050safcjq96amdcg0sgyfzpfh",
+                      "storagePoolV1":  "g1sgh5s5wug6znxd7plaxr7nzpcuu0q7hn6cwc4x",
                       "swapDeskV1":  "g1vc9mfpn99m3w3wmcrg3p9rkw4dkxk02su08eqz",
                       "registry":  "g19gd93klvlmyrxd7sqqhklg3cnv7sqhnrjaddwm",
                       "vaultV1":  "g15gxwlts7t4mpzfde3mtxq0jjlwppkfxpc0ut89",
-                      "routerV1":  "g1wmn4uj556rzedx59cmlr2jwqfd6g3hxk6r0ak6"
+                      "routerV1":  "g1wmn4uj556rzedx59cmlr2jwqfd6g3hxk6r0ak6",
+                      "ttlDemoV1":  "g1h9wmga7xqg9qmqhzhcpjxv2xytyx0kc4jv58lc"
                   },
     "registryKeys":  {
                          "ausd":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/ausd_v3/ausd.aUSD",
@@ -83,6 +87,15 @@
                          "height":  0,
                          "txHash":  "",
                          "gasUsed":  0
+                     },
+                     {
+                         "pkgPath":  "gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/ttl",
+                         "level":  1,
+                         "kind":  "p",
+                         "status":  "active",
+                         "height":  1898135,
+                         "txHash":  "bQW/LgFwtG6AFmhcWFRQOZL09xnp6/d3lTH53JEV/rM=",
+                         "gasUsed":  12776406
                      },
                      {
                          "pkgPath":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/core_v1",
@@ -139,6 +152,15 @@
                          "gasUsed":  0
                      },
                      {
+                         "pkgPath":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/storage_pool_v1",
+                         "level":  3,
+                         "kind":  "r",
+                         "status":  "active",
+                         "height":  1898145,
+                         "txHash":  "VGVeHgOziVb3BI+VFiiku8mVZsfNZ8dbK/qGQp/ftSQ=",
+                         "gasUsed":  48176882
+                     },
+                     {
                          "pkgPath":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/registry",
                          "level":  3,
                          "kind":  "r",
@@ -164,6 +186,15 @@
                          "height":  0,
                          "txHash":  "",
                          "gasUsed":  0
+                     },
+                     {
+                         "pkgPath":  "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/ttl_demo_v1",
+                         "level":  4,
+                         "kind":  "r",
+                         "status":  "active",
+                         "height":  1898158,
+                         "txHash":  "/oebREXTIrUz86u7nONENnjoKl+2dN3YFvTMYOg/nu0=",
+                         "gasUsed":  9987924
                      }
                  ]
 }
