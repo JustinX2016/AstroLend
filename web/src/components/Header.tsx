@@ -24,17 +24,17 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/90 bg-white/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-6 sm:py-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setTab("overview")}
-            className="flex items-center gap-2.5 text-left"
+            className="flex items-center gap-2 text-left sm:gap-2.5"
           >
             <BrandMark size={34} />
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-slate-900">AstroLend</span>
+                <span className="text-sm font-bold tracking-tight text-slate-900 sm:text-base">AstroLend</span>
                 <span className="hidden rounded-md bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8] sm:inline">
                   {net.prefix === "astrolend_v3" ? "v3" : net.prefix === "astrolend_v2" ? "v2" : "v1"}
                 </span>
@@ -62,7 +62,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
           </nav>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3">
           <div className="hidden whitespace-nowrap md:flex">
             <Badge tone={liveOnChain ? "ok" : initialSyncDone ? "info" : "muted"}>
               <ShieldCheck size={12} />
@@ -74,13 +74,13 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
             type="button"
             onClick={() => void refresh()}
             title={t.common.refresh}
-            className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-[#BFDBFE] hover:text-[#0B63F6]"
+            className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:border-[#BFDBFE] hover:text-[#0B63F6] sm:p-2"
           >
             <RefreshCw size={15} className={loading ? "animate-spin text-[#0B63F6]" : ""} />
           </button>
 
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1.5">
-            <Globe size={14} className="text-slate-400" />
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-1.5 py-1.5 sm:px-2">
+            <Globe size={14} className="hidden text-slate-400 sm:block" />
             <select
               aria-label="Language"
               value={locale}
@@ -118,7 +118,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
               type="button"
               onClick={() => void adena.connect()}
               disabled={adena.connecting}
-              className="btn-primary shrink-0 whitespace-nowrap px-3.5 py-2 text-xs sm:text-sm"
+              className="btn-primary shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm"
             >
               <Wallet size={15} />
               {t.common.connectWallet}
