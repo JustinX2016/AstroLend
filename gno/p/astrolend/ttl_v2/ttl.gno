@@ -58,17 +58,20 @@ type Store struct {
 
 // NewStore creates a TTL Store with clamped, overflow-safe TTL bounds.
 func NewStore(defaultTTLSec, maxTTLSec int64) *Store {
-	if defaultTTLSec < MinTTLSec {
-		defaultTTLSec = MinTTLSec
-	}
-	if defaultTTLSec > HardMaxTTLSec {
-		defaultTTLSec = DefaultMaxTTLSec
-	}
-	if maxTTLSec < defaultTTLSec {
+	if maxTTLSec <= 0 {
 		maxTTLSec = DefaultMaxTTLSec
+	}
+	if maxTTLSec < MinTTLSec {
+		maxTTLSec = MinTTLSec
 	}
 	if maxTTLSec > HardMaxTTLSec {
 		maxTTLSec = HardMaxTTLSec
+	}
+	if defaultTTLSec < MinTTLSec {
+		defaultTTLSec = MinTTLSec
+	}
+	if defaultTTLSec > maxTTLSec {
+		defaultTTLSec = maxTTLSec
 	}
 	return &Store{
 		defaultTTLSec: defaultTTLSec,
@@ -324,6 +327,34 @@ func (s *Store) ListEntries(offset, limit int) []Entry {
 			out = append(out, *e)
 		}
 		return false
+	})
+	return out
+}
+
+// ListActiveEntries returns only unexpired entries (now < ExpiresAt) in bounded order.
+func (s *Store) ListActiveEntries(offset, limit int, now int64) []Entry {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	out := make([]Entry, 0, limit)
+	skipped := 0
+	s.entries.ReverseIterate("", "", func(_ string, val any) bool {
+		if val == nil {
+			return false
+		}
+		e := val.(*Entry)
+		if now >= e.ExpiresAt {
+			return false
+		}
+		if skipped < offset {
+			skipped++
+			return false
+		}
+		out = append(out, *e)
+		return len(out) >= limit
 	})
 	return out
 }

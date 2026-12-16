@@ -70,6 +70,7 @@ func init(cur realm) {
 func Address() address                { return selfAddr }
 func Admin() address                  { return admin }
 func BoundLeaseID() uint64            { return boundLeaseID }
+func IsLeaseActive() bool             { return boundLeaseID > 0 && storage_pool_v2.IsLeaseActive(boundLeaseID) }
 func PostFeeAusd() uint64             { return postFeeAusd }
 func PrunableHandle() ttl_v2.Prunable { return &boardPrunable{} }
 
@@ -131,6 +132,14 @@ func BindToStoragePool(cur realm, leaseID uint64) {
 	BindToLease(cur, leaseID)
 }
 
+func UnbindLease(cur realm) {
+	assertAdmin(cur)
+	if boundLeaseID > 0 && storage_pool_v2.IsLeaseActive(boundLeaseID) {
+		storage_pool_v2.UnbindPrunable(cross(cur), boundLeaseID)
+	}
+	boundLeaseID = 0
+}
+
 func WithdrawUnroutedFees(cur realm, to address) uint64 {
 	assertAdmin(cur)
 	if !to.IsValid() || to == selfAddr {
@@ -165,7 +174,7 @@ func PostEphemeral(cur realm, category, title, payload string, ttlSec int64) str
 			panic(types.ErrInvalidAmount)
 		}
 		totalFeesAusd += postFeeAusd
-		if boundLeaseID > 0 {
+		if boundLeaseID > 0 && storage_pool_v2.IsLeaseActive(boundLeaseID) {
 			grc20reg.Approve(0, cur, ausd.RegistryKey, storage_pool_v2.Address(), int64(postFeeAusd))
 			storage_pool_v2.TopUpRentAusd(cross(cur), boundLeaseID, postFeeAusd)
 		} else {

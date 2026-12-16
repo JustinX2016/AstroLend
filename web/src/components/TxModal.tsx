@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buildGnokeyCli, packObsPair, type TxManifest } from "@astrolend/sdk";
 import { AlertTriangle, ChevronDown, Copy, Loader2, PenLine, Terminal, Wallet, X } from "lucide-react";
 import { useApp } from "../lib/useProtocolData";
@@ -14,8 +14,26 @@ export function TxModal() {
   const [busy, setBusy] = useState(false);
   const [showTech, setShowTech] = useState(false);
   const [showCli, setShowCli] = useState(false);
+  const builtAtRef = useRef<number>(0);
 
   const caller = adena.address;
+
+  const buildWithFreshObs = async (callerAddr: string) => {
+    const resolvePullFeed = (fid?: string) => {
+      if (!fid) return "";
+      if (fid === "ALLP/USD") return "ETH/USD";
+      return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
+    };
+    const fC = resolvePullFeed(pending?.feedId);
+    const fL = resolvePullFeed(pending?.loanFeedId);
+    let packed = "";
+    if (fC || fL) {
+      const obsC = fC ? await client.oracle.fetchPackedObs(fC, { maxAgeSec: 45 }) : "";
+      const obsL = fL ? (fL === fC ? obsC : await client.oracle.fetchPackedObs(fL, { maxAgeSec: 45 })) : "";
+      packed = packObsPair(obsC, obsL);
+    }
+    return pending!.build(callerAddr, packed);
+  };
 
   useEffect(() => {
     setManifest(null);
@@ -32,21 +50,11 @@ export function TxModal() {
         if (watchAddr && watchAddr !== caller) {
           throw new Error(`${t.portfolio.watchModeBadge}: ${shortAddr(watchAddr)} — ${t.portfolio.exitWatchBtn}.`);
         }
-        const resolvePullFeed = (fid?: string) => {
-          if (!fid) return "";
-          if (fid === "ALLP/USD") return "ETH/USD";
-          return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
-        };
-        const fC = resolvePullFeed(pending.feedId);
-        const fL = resolvePullFeed(pending.loanFeedId);
-        let packed = "";
-        if (fC || fL) {
-          const obsC = fC ? await client.oracle.fetchPackedObs(fC, { maxAgeSec: 45 }) : "";
-          const obsL = fL ? (fL === fC ? obsC : await client.oracle.fetchPackedObs(fL, { maxAgeSec: 45 })) : "";
-          packed = packObsPair(obsC, obsL);
+        const m = await buildWithFreshObs(caller);
+        if (!cancelled) {
+          builtAtRef.current = Date.now();
+          setManifest(m);
         }
-        const m = pending.build(caller, packed);
-        if (!cancelled) setManifest(m);
       } catch (e) {
         if (!cancelled) setBuildErr((e as Error).message);
       }
@@ -88,11 +96,17 @@ export function TxModal() {
   };
 
   const onConfirm = async () => {
-    if (!manifest) return;
+    if (!manifest || !pending || !caller) return;
     setBusy(true);
     setSubmitErr(null);
     try {
-      await confirmTx(manifest);
+      let txToSend = manifest;
+      if ((pending.feedId || pending.loanFeedId) && Date.now() - builtAtRef.current > 20_000) {
+        txToSend = await buildWithFreshObs(caller);
+        builtAtRef.current = Date.now();
+        setManifest(txToSend);
+      }
+      await confirmTx(txToSend);
     } catch (e) {
       setSubmitErr((e as Error).message);
     } finally {

@@ -1,9 +1,11 @@
 import type { AstroLendNetworkConfig, DeploymentManifest, NetworkId, TokenConfig } from "./types.js";
 
 export const DEFAULT_ADMIN_NAMESPACE = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x";
-export const DEFAULT_ASTROLEND_PREFIX = "astrolend_v2";
+export const DEFAULT_ASTROLEND_PREFIX = "astrolend_v3";
 export const DEFAULT_AUSD_PREFIX = "ausd_v3";
 export const DEFAULT_PERP_PREFIX = "astroperp_v3";
+
+const MANIFEST_REALM_RE = /^gno\.land\/r(\/[A-Za-z0-9_.\-]+)+$/;
 
 export function buildRealmsForNamespace(
   ns: string,
@@ -134,6 +136,16 @@ export function buildDefaultTokens(
       registryKey: realms.adpAstroLock?.endsWith("/adp_astrolock_v2") ? "allp_v2" : "allp",
       oracleFeedId: "ALLP/USD",
     },
+    alAusd: {
+      id: "alAusd",
+      symbol: "alAUSD",
+      name: "AstroLend Prime aUSD",
+      decimals: 9,
+      kind: 1,
+      realmPath: realms.vault ?? realms.vaultV1,
+      registryKey: regKeys?.alAusd ?? `${realms.vault ?? realms.vaultV1}.alAUSD`,
+      oracleFeedId: "AUSD/USD",
+    },
   };
 }
 
@@ -225,6 +237,9 @@ export function applyDeploymentManifest(
   base: AstroLendNetworkConfig,
   manifest: DeploymentManifest
 ): AstroLendNetworkConfig {
+  if (manifest.chainId && manifest.chainId !== base.chainId) {
+    throw new Error(`manifest chainId "${manifest.chainId}" does not match network "${base.chainId}"`);
+  }
   const ns = manifest.namespace || base.namespace;
   const prefix = manifest.prefix || base.prefix;
   const ausdPrefix = manifest.ausdPrefix || base.ausdPrefix;
@@ -233,7 +248,17 @@ export function applyDeploymentManifest(
   const perpPrefix = manifest.perpPrefix || base.perpPrefix || DEFAULT_PERP_PREFIX;
   const lockNs = manifest.lockNamespace || ns;
   const derived = buildRealmsForNamespace(ns, prefix, ausdPrefix, oraNs, perpNs, perpPrefix, lockNs);
-  const realms = { ...derived, ...(manifest.realms ?? {}) };
+  const overrideRealms: Record<string, string> = {};
+  if (manifest.realms) {
+    for (const [k, v] of Object.entries(manifest.realms)) {
+      if (typeof v !== "string" || !v) continue;
+      if (!MANIFEST_REALM_RE.test(v)) {
+        throw new Error(`unsafe realm path in manifest (${k}): "${v}"`);
+      }
+      overrideRealms[k] = v;
+    }
+  }
+  const realms = { ...derived, ...overrideRealms };
   return {
     ...base,
     chainId: manifest.chainId || base.chainId,

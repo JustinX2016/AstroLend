@@ -98,6 +98,7 @@ export interface AppContextValue {
     storagePool?: InvariantResult;
   };
   solvency: SolvencySnapshot | null;
+  degradedSubsystems: string[];
   swapDesk: SwapDeskOverview | null;
   astroLockAdapter: AstroLockAdapterOverview | null;
   storagePool: StoragePoolOverview | null;
@@ -231,7 +232,7 @@ const PREVIEW_VAULT: VaultOverview = {
   curator: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
   allocator: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
   guardian: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
-  totalSupply: 150_000_000_000n,
+  totalSupply: 150_000_000_000_000n,
   totalAssets: 153_750_000_000n,
   idleAssets: 15_750_000_000n,
   mgmtFeeBps: 50,
@@ -322,6 +323,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     storagePool: { ok: true, error: "" },
   });
   const [solvency, setSolvency] = useState<SolvencySnapshot | null>(null);
+  const [degradedSubsystems, setDegradedSubsystems] = useState<string[]>([]);
   const [swapDesk, setSwapDesk] = useState<SwapDeskOverview | null>(null);
   const [astroLockAdapter, setAstroLockAdapter] = useState<AstroLockAdapterOverview | null>(null);
   const [storagePool, setStoragePool] = useState<StoragePoolOverview | null>(null);
@@ -500,6 +502,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setLiveOnChain(true);
             hasSyncedLiveRef.current = true;
             syncedViaIndexer = true;
+
+            setDegradedSubsystems(
+              Array.isArray(idx.degraded_subsystems)
+                ? idx.degraded_subsystems.map((s) => String(s))
+                : []
+            );
 
             if (idx.vault && typeof idx.vault === "object") {
               setVault(decodeVault(idx.vault as Record<string, unknown>));
@@ -793,6 +801,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         por,
         invariants,
         solvency,
+        degradedSubsystems,
         swapDesk,
         astroLockAdapter,
         storagePool,

@@ -9,8 +9,8 @@ const (
 	PriceScale            uint64 = 100_000_000
 	BpsScale              uint64 = 10_000
 	SecPerYear            uint64 = 31_536_000
-	VirtualShares         uint64 = 1_000_000
-	VirtualAssets         uint64 = 1_000_000
+	VirtualShares         uint64 = 1_000
+	VirtualAssets         uint64 = 1
 	MaxUint64             uint64 = ^uint64(0)
 	MaxPow10Exp           uint8  = 19
 	MaxLLTVBps            uint64 = 9_500

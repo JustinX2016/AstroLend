@@ -75,6 +75,11 @@ func IsModuleAuthorized(moduleAddr address) bool {
 	return v != nil && v.(bool)
 }
 
+func IsUgnotForwarder(forwarderAddr address) bool {
+	v := ugnotForwarders.Get(forwarderAddr.String())
+	return v != nil && v.(bool)
+}
+
 func HasIRM(irmID string) bool {
 	return irms.Has(irmID)
 }
@@ -106,13 +111,13 @@ func ExpectedSupplyAssets(marketID string, user address, nowUnix int64) uint64 {
 			rate := irmRaw.(interfaces.IRM).BorrowRateView(rec.Params, rec.State, nowUnix)
 			interest, feeAssets, okAcc := math.ComputeAccruedInterest(rec.State.TotalBorrowAssets, rate, dt, rec.State.FeeBps)
 			if okAcc && interest > 0 {
-				reserveSlice, _ := fp.MulDivDown(feeAssets, 3_000, fp.BpsScale)
+				reserveSlice, _ := fp.MulDivDown(feeAssets, 5_000, fp.BpsScale)
 				treasurySlice := feeAssets - reserveSlice
-				totSupply += fp.SatSubU64(interest, reserveSlice)
+				totSupply, _ = fp.AddU64(totSupply, fp.SatSubU64(interest, reserveSlice))
 				if treasurySlice > 0 && totSupply > treasurySlice {
 					feeSh, okFS := math.ToSharesDown(treasurySlice, totSupply-treasurySlice, totShares)
 					if okFS {
-						totShares += feeSh
+						totShares, _ = fp.AddU64(totShares, feeSh)
 					}
 				}
 			}
@@ -158,6 +163,9 @@ func CheckInvariants() error {
 		}
 		if st.TotalSupplyShares == 0 && st.TotalSupplyAssets != 0 {
 			return errors.New("core_v1 invariant: non-zero supply assets with zero shares on " + id)
+		}
+		if st.TotalSupplyAssets == 0 && st.TotalSupplyShares != 0 && !st.SupplyPaused {
+			return errors.New("core_v1 invariant: unpaused supply with zombie shares on " + id)
 		}
 
 		// Required loan escrow = (TotalSupplyAssets + InsuranceReserve) - TotalBorrowAssets

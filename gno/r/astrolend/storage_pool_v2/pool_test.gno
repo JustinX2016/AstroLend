@@ -84,6 +84,7 @@ func TestStoragePoolV2SecurityRegressionsAndLifecycle(cur realm, t *testing.T) {
 	setCtx(adm, t0, nil)
 	ausd.Mint(cross(cur), tenant, 100_000_000)
 	ApprovePrunableRealm(cross(cur), approvedPath, true)
+	ApproveSponsor(cross(cur), sponsor, true)
 
 	// 1. P0-1 Regression: 1-ugnot dust depositor + repeated accruals MUST NEVER break CheckInvariants() or freeze WithdrawGnot!
 	ug20 := chain.Coins{{Denom: "ugnot", Amount: 20_000_000}}
@@ -167,7 +168,7 @@ func TestStoragePoolV2SecurityRegressionsAndLifecycle(cur realm, t *testing.T) {
 
 	// 3. Sweep expired state (k1, k2) while oracle is fresh
 	setCtx(keeper, t2, nil)
-	pruned, _, bounty := SweepLease(cross(cur), leaseID, 10, "")
+	pruned, _, bounty := SweepLease(cross(cur), leaseID, 10, 1_000_000, "")
 	if pruned != 2 || bounty != 1_000_000 {
 		t.Fatalf("unexpected SweepLease: pruned=%d bounty=%d", pruned, bounty)
 	}

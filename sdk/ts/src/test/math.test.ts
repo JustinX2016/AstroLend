@@ -17,7 +17,7 @@ import {
 
 test("virtual shares & cross-decimal collateral valuation", () => {
   const sh = toSharesDown(1_000_000n, 0n, 0n);
-  assert.equal(sh, 1_000_000n);
+  assert.equal(sh, 1_000_000_000n);
   const back = toAssetsUp(sh, 1_000_000n, sh);
   assert.equal(back, 1_000_000n);
 

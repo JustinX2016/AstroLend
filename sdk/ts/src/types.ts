@@ -255,6 +255,8 @@ export interface AstroLockAdapterOverview {
   allpValid: boolean;
   safeMode: boolean;
   totalSupply: bigint;
+  buyoutPoolAusd?: bigint;
+  buyoutPoolShares?: bigint;
   activeLockCount: number;
   harvestFeeBps: number;
   keeperBountyBps: number;
@@ -304,6 +306,7 @@ export interface StoragePoolOverview {
   totalUnclaimedYieldAusd: bigint;
   yieldStreamRemainingAusd?: bigint;
   treasuryFeeAusd: bigint;
+  insuranceReserveAusd?: bigint;
   totalRentCollectedAusd: bigint;
   totalBountiesPaidAusd: bigint;
   totalPrunedItems: bigint;

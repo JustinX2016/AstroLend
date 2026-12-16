@@ -163,9 +163,14 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   assert.equal(openLeaseTx.messages[0]!.value.func, "Approve");
   assert.equal(openLeaseTx.messages[1]!.value.func, "OpenLease");
 
-  const sweepTx = cl.buildStorageSweepTx({ caller: ALICE, leaseId: 1n, maxItems: 25, packedObs: "obs_gnot" });
+  const sweepTx = cl.buildStorageSweepTx({ caller: ALICE, leaseId: 1n, maxItems: 25, minBountyAusd: 100_000n, packedObs: "obs_gnot" });
   assert.equal(sweepTx.messages[0]!.value.func, "SweepLease");
-  assert.deepEqual(sweepTx.messages[0]!.value.args, ["1", "25", "obs_gnot"]);
+  assert.deepEqual(sweepTx.messages[0]!.value.args, ["1", "25", "100000", "obs_gnot"]);
+  assert.equal(cl.config.tokens.alAusd?.decimals, 9);
+  assert.equal(cl.config.prefix, "astrolend_v3");
+  const buyoutTx = cl.buildBuyoutSeizedLock({ caller: ALICE, lockId: 7n, maxAusdPay: 50_000_000n, packedObs: "obs1||obs2" });
+  assert.equal(buyoutTx.messages.length, 2);
+  assert.equal(buyoutTx.messages[1]!.value.func, "BuyoutSeizedLock");
   assert.ok(cl.config.realms.storagePool?.endsWith("/storage_pool_v2"));
   assert.ok(cl.config.realms.ttlDemo?.endsWith("/ttl_demo_v2"));
   assert.ok(cl.config.realms.router?.endsWith("/router_v3"));

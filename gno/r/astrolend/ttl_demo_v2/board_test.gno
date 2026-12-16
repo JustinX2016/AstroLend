@@ -79,7 +79,7 @@ func TestAstroBoardV2AntiSpamFeeBindAndSweepIntegration(cur realm, t *testing.T)
 
 	// Advance 90s -> k1 expired, k2 active -> Sweep via storage_pool_v2!
 	setCtx(keeper, t0+90, nil)
-	pruned, freed, bounty := storage_pool_v2.SweepLease(cross(cur), leaseID, 10, "")
+	pruned, freed, bounty := storage_pool_v2.SweepLease(cross(cur), leaseID, 10, 200_000, "")
 	if pruned != 1 || freed == 0 || bounty != 200_000 {
 		t.Fatalf("SweepLease integration failed: pruned=%d freed=%d bounty=%d", pruned, freed, bounty)
 	}

@@ -188,7 +188,7 @@ export function PortfolioPage({
   const walletTiles = [
     { symbol: "GNOT", amount: activeBalances.ugnot, decimals: 6, usd8: toUsd8(activeBalances.ugnot, 6, priceOf("GNOT/USD")) },
     { symbol: "aUSD", amount: activeBalances.ausd, decimals: 6, usd8: toUsd8(activeBalances.ausd, 6, ausdPx) },
-    { symbol: "alAUSD", amount: activeBalances.alAusd, decimals: 6, usd8: vaultUnderlyingUsd8 },
+    { symbol: "alAUSD", amount: activeBalances.alAusd, decimals: 9, usd8: vaultUnderlyingUsd8 },
     { symbol: "wETH", amount: activeBalances.weth, decimals: 8, usd8: toUsd8(activeBalances.weth, 8, priceOf("ETH/USD")) },
     { symbol: "sALP", amount: activeBalances.salp, decimals: 6, usd8: toUsd8(activeBalances.salp, 6, priceOf("SALP/USD")) },
     { symbol: "ALP", amount: activeBalances.alp, decimals: 6, usd8: toUsd8(activeBalances.alp, 6, priceOf("ALP/USD")) },
@@ -497,7 +497,7 @@ export function PortfolioPage({
                 <div>
                   <div className="font-bold text-slate-900">{t.portfolio.primeVaultRow}</div>
                   <div className="num mt-0.5 text-xs text-slate-500">
-                    {formatUnits(activeBalances.alAusd, 6, 4)} alAUSD → {formatUnits(vaultUnderlyingAusd, 6, 2)} aUSD (
+                    {formatUnits(activeBalances.alAusd, 9, 4)} alAUSD → {formatUnits(vaultUnderlyingAusd, 6, 2)} aUSD (
                     {formatUsd8(vaultUnderlyingUsd8)})
                   </div>
                 </div>

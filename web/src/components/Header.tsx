@@ -36,7 +36,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
               <div className="flex items-center gap-2">
                 <span className="text-base font-bold tracking-tight text-slate-900">AstroLend</span>
                 <span className="hidden rounded-md bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8] sm:inline">
-                  {net.prefix === "astrolend_v2" ? "v2" : "v1"}
+                  {net.prefix === "astrolend_v3" ? "v3" : net.prefix === "astrolend_v2" ? "v2" : "v1"}
                 </span>
               </div>
               <div className="hidden text-[11px] font-medium text-slate-500 xl:block">Modular Gno.land Lending</div>

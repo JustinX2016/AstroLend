@@ -263,8 +263,17 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		alerts = append(alerts, "vault_assets_lt_idle")
 	}
 
-	digestInput := fmt.Sprintf("ASTRO_LEND_SOLVENCY_V1|%s|%d|%t|%t|%t|%d|%d",
-		st.ChainID, st.BlockHeight, healthy, coreInv.OK, vaultInv.OK, vaultSnap.TotalAssets, len(mkSummaries))
+	swapDeskOK := swapDeskInv == nil || swapDeskInv.OK
+	lockOK := lockInv == nil || lockInv.OK
+	spOK := spInv == nil || spInv.OK
+	unhealthyBridges := 0
+	for _, b := range bridges {
+		if !b.Healthy {
+			unhealthyBridges++
+		}
+	}
+	digestInput := fmt.Sprintf("ASTRO_LEND_SOLVENCY_V1|%s|%d|%t|%t|%t|%t|%t|%t|%d|%d|%d",
+		st.ChainID, st.BlockHeight, healthy, coreInv.OK, vaultInv.OK, swapDeskOK, lockOK, spOK, unhealthyBridges, vaultSnap.TotalAssets, len(mkSummaries))
 	sum := sha256.Sum256([]byte(digestInput))
 
 	rep := store.SolvencyReport{
@@ -322,7 +331,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		rep := s.Report()
 		stale := !rep.CheckedAt.IsZero() && time.Since(rep.CheckedAt) > max(6*s.cfg.PollInterval, 3*time.Minute)
-		statusOK := !(s.checksOK.Load() == 0 && s.checksFail.Load() > 0) && !stale
+		statusOK := !(s.checksOK.Load() == 0 && s.checksFail.Load() > 0) && !stale && rep.Healthy
 		statusStr := "ok"
 		code := http.StatusOK
 		if !statusOK {

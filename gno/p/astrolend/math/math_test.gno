@@ -7,16 +7,15 @@ import (
 )
 
 func TestVirtualSharesInflationResistance(t *testing.T) {
-	// With symmetric VirtualShares = 1e6, VirtualAssets = 1e6:
-	// First deposit of 1_000_000 (1.00 aUSD) receives exact 1_000_000 shares (1:1 parity).
+	// With Morpho-style asymmetric VirtualShares = 1e3, VirtualAssets = 1:
+	// First deposit of 1_000_000 (1.00 aUSD) receives 1_000_000_000 shares (9-dec alAUSD).
 	initShares, ok := ToSharesDown(1_000_000, 0, 0)
-	if !ok || initShares != 1_000_000 {
-		t.Fatalf("expected 1:1 genesis parity (1000000), got %d (ok=%v)", initShares, ok)
+	if !ok || initShares != 1_000_000_000 {
+		t.Fatalf("expected 1000x genesis shares (1000000000), got %d (ok=%v)", initShares, ok)
 	}
-	// Attacker tries small deposit + huge donation; with 1e6 virtual offset, small 1-unit donation has minimal dilution
-	// when first deposit is realistic (e.g., >= $1) or when comparing ToSharesDown vs ToAssetsDown:
-	totAssets := uint64(1_000_000)
-	totShares := uint64(1_000_000)
+	// Attacker tries small deposit + huge donation; victim still retains >= 99.999% value
+	totAssets := uint64(1)
+	totShares := uint64(1_000)
 	totAssets += 10_000_000_000 // attacker donates $10k
 	victimDeposit := uint64(5_000_000_000)
 	vShares, ok := ToSharesDown(victimDeposit, totAssets, totShares)

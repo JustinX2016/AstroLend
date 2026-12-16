@@ -10,6 +10,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,11 +24,13 @@ import (
 
 const (
 	wad           uint64 = 1_000_000_000_000_000_000
-	virtualAssets uint64 = 1_000_000
-	virtualShares uint64 = 1_000_000
+	virtualAssets uint64 = 1
+	virtualShares uint64 = 1_000
 	bpsScale      uint64 = 10_000
 
+	GasOraclePush     uint64 = 35_000_000
 	GasAccrueInterest uint64 = 45_000_000
+	GasLiquidateLease uint64 = 150_000_000
 	GasHarvestRepay   uint64 = 180_000_000
 	GasSweepTTL       uint64 = 120_000_000
 	GasLiquidate      uint64 = 300_000_000
@@ -40,6 +43,7 @@ type Config struct {
 	CoreRealm          string
 	VaultRealm         string
 	OracleAdapterRealm string
+	OracleV2Realm      string
 	AdpPerpLpRealm     string
 	AdpAstroLockRealm  string
 	StoragePoolRealm   string
@@ -77,13 +81,15 @@ type TickReport struct {
 type Service struct {
 	cfg Config
 
-	mu           sync.Mutex
-	lastVaultFee time.Time
-	lastHarvest  time.Time
-	lastAccrual  map[string]time.Time
-	lastSweep    map[uint64]time.Time
-	backoff      map[string]failState
-	lastReport   TickReport
+	mu             sync.Mutex
+	lastVaultFee   time.Time
+	lastHarvest    time.Time
+	harvestCursor  int
+	lastAccrual    map[string]time.Time
+	lastSweep      map[uint64]time.Time
+	lastOraclePush map[string]time.Time
+	backoff        map[string]failState
+	lastReport     TickReport
 
 	ticksOK    atomic.Uint64
 	ticksFail  atomic.Uint64
@@ -132,10 +138,11 @@ func New(cfg Config) (*Service, error) {
 		cfg.Logger = log.Default()
 	}
 	return &Service{
-		cfg:         cfg,
-		lastAccrual: make(map[string]time.Time),
-		lastSweep:   make(map[uint64]time.Time),
-		backoff:     make(map[string]failState),
+		cfg:            cfg,
+		lastAccrual:    make(map[string]time.Time),
+		lastSweep:      make(map[uint64]time.Time),
+		lastOraclePush: make(map[string]time.Time),
+		backoff:        make(map[string]failState),
 	}, nil
 }
 
@@ -204,7 +211,49 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	boundDebtors := make(map[string]bool)
 	txSent := 0
 
-	// 1. Periodic interest accrual on borrowed markets (with cooldown + backoff)
+	// 0. Auto-push stale on-chain oracle_v2 feeds when Pull API has fresh quorum bundles
+	if s.cfg.OracleV2Realm != "" && len(prices) > 0 {
+		for _, f := range oraSnap.Feeds {
+			if txSent >= s.cfg.MaxTxPerTick {
+				break
+			}
+			if f.FixedUSD8 > 0 || !f.IsSafeMode {
+				continue
+			}
+			fid := strings.ToUpper(strings.TrimSpace(f.FeedID))
+			b, okB := prices[fid]
+			if !okB || !b.QuorumMet || strings.TrimSpace(b.PackedObservations) == "" {
+				continue
+			}
+			oKey := "orapush:" + fid
+			if !s.shouldPushOracle(fid, now) || !s.shouldAttempt(oKey, now) {
+				continue
+			}
+			txSent++
+			s.markOraclePushed(fid, now)
+			if err := s.execCall(ctx, s.cfg.OracleV2Realm, "UpdatePricePacked", []string{f.FeedID, b.PackedObservations}, "", GasOraclePush); err != nil {
+				s.recordFailure(oKey, now)
+				s.cfg.Logger.Printf("keeper: UpdatePricePacked(%s) error: %v", f.FeedID, err)
+			} else {
+				s.clearFailure(oKey)
+			}
+		}
+	}
+
+	type liqCandidate struct {
+		market      store.MarketSnapshot
+		pos         store.BorrowPositionSnapshot
+		collPrice   uint64
+		loanPrice   uint64
+		collObs     string
+		loanObs     string
+		projBorrow  uint64
+		debtUSD8    uint64
+		key         string
+	}
+	var liqQueue []liqCandidate
+
+	// 1. Periodic interest accrual & full borrower scan
 	for _, m := range mktsResp.Markets {
 		accKey := "accrue:" + m.MarketID
 		if m.TotalBorrowAssets > 0 && now.Unix()-m.LastUpdate >= int64(s.cfg.AccrueInterval/time.Second) &&
@@ -222,7 +271,7 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			}
 		}
 
-		// 2. Borrower HF scan & liquidation across ALL pages (offset += 100)
+		// Collect liquidatable positions across ALL pages (offset += 100)
 		if m.TotalBorrowShares == 0 || m.LiquidationPaused {
 			continue
 		}
@@ -258,56 +307,80 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				if !s.shouldAttempt(key, now) {
 					continue
 				}
-
 				userDebt := toAssetsUpUint64(pos.BorrowShares, projBorrowAssets, m.TotalBorrowShares)
-				seizeQuote, okQ := quoteSeizeFromRepay(userDebt, collPrice, loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
-
-				seizedArg := "0"
-				repaySharesArg := strconv.FormatUint(pos.BorrowShares, 10)
-				repayBudget := (userDebt*101)/100 + 10
-				if okQ && seizeQuote >= pos.Collateral {
-					// Underwater borrower: seize exact collateral to limit keeper payout & allow core bad-debt absorption
-					seizedArg = strconv.FormatUint(pos.Collateral, 10)
-					repaySharesArg = "0"
-					estRepay := quoteRepayFromSeize(pos.Collateral, collPrice, loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
-					if estRepay > 0 {
-						repayBudget = (estRepay*101)/100 + 10
-					}
-				}
-
-				var approveErr error
-				sendCoins := ""
-				if m.LoanKind == 1 && m.LoanTokenKey != "" {
-					if tokRealm := realmPathFromTokenKey(m.LoanTokenKey); tokRealm != "" {
-						approveErr = s.execCall(ctx, tokRealm, "Approve", []string{coreAddr, strconv.FormatUint(repayBudget, 10)}, "", GasAccrueInterest)
-					}
-				} else if m.LoanKind == 0 {
-					sendCoins = fmt.Sprintf("%dugnot", repayBudget)
-				}
-				if approveErr != nil {
-					s.recordFailure(key, now)
-					s.liqsFail.Add(1)
-					s.cfg.Logger.Printf("keeper: Approve(%s) for Liquidate(%s, %s) failed: %v", m.LoanTokenKey, m.MarketID, pos.User, approveErr)
-					continue
-				}
-
-				packedObs := buildPackedObs(collObs, loanObs)
-				if err := s.execCall(ctx, s.cfg.CoreRealm, "Liquidate", []string{
-					m.MarketID, pos.User, seizedArg, repaySharesArg, s.cfg.ReceiverAddress, packedObs,
-				}, sendCoins, GasLiquidate); err != nil {
-					s.recordFailure(key, now)
-					s.liqsFail.Add(1)
-					s.cfg.Logger.Printf("keeper: Liquidate(%s, %s) failed: %v", m.MarketID, pos.User, err)
-				} else {
-					s.clearFailure(key)
-					rep.Liquidations++
-					s.liqsOK.Add(1)
-				}
+				debtValUSD8 := estimateDebtUSD8(userDebt, m.LoanDecimals, loanPrice)
+				liqQueue = append(liqQueue, liqCandidate{
+					market:     m,
+					pos:        pos,
+					collPrice:  collPrice,
+					loanPrice:  loanPrice,
+					collObs:    collObs,
+					loanObs:    loanObs,
+					projBorrow: projBorrowAssets,
+					debtUSD8:   debtValUSD8,
+					key:        key,
+				})
 			}
 			if len(posResp.Positions) == 0 || offset+len(posResp.Positions) >= posResp.Total {
 				break
 			}
 			offset += len(posResp.Positions)
+		}
+	}
+
+	// 2. Sort liquidatable positions by descending USD debt size & execute within MaxTxPerTick budget
+	sort.Slice(liqQueue, func(i, j int) bool {
+		return liqQueue[i].debtUSD8 > liqQueue[j].debtUSD8
+	})
+	for _, cand := range liqQueue {
+		if txSent >= s.cfg.MaxTxPerTick {
+			break
+		}
+		m := cand.market
+		pos := cand.pos
+		userDebt := toAssetsUpUint64(pos.BorrowShares, cand.projBorrow, m.TotalBorrowShares)
+		seizeQuote, okQ := quoteSeizeFromRepay(userDebt, cand.collPrice, cand.loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
+
+		seizedArg := "0"
+		repaySharesArg := strconv.FormatUint(pos.BorrowShares, 10)
+		repayBudget := (userDebt*101)/100 + 10
+		if okQ && seizeQuote >= pos.Collateral {
+			seizedArg = strconv.FormatUint(pos.Collateral, 10)
+			repaySharesArg = "0"
+			estRepay := quoteRepayFromSeize(pos.Collateral, cand.collPrice, cand.loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
+			if estRepay > 0 {
+				repayBudget = (estRepay*101)/100 + 10
+			}
+		}
+
+		var approveErr error
+		sendCoins := ""
+		if m.LoanKind == 1 && m.LoanTokenKey != "" {
+			if tokRealm := realmPathFromTokenKey(m.LoanTokenKey); tokRealm != "" {
+				approveErr = s.execCall(ctx, tokRealm, "Approve", []string{coreAddr, strconv.FormatUint(repayBudget, 10)}, "", GasAccrueInterest)
+			}
+		} else if m.LoanKind == 0 {
+			sendCoins = fmt.Sprintf("%dugnot", repayBudget)
+		}
+		if approveErr != nil {
+			s.recordFailure(cand.key, now)
+			s.liqsFail.Add(1)
+			s.cfg.Logger.Printf("keeper: Approve(%s) for Liquidate(%s, %s) failed: %v", m.LoanTokenKey, m.MarketID, pos.User, approveErr)
+			continue
+		}
+
+		txSent++
+		packedObs := buildPackedObs(cand.collObs, cand.loanObs)
+		if err := s.execCall(ctx, s.cfg.CoreRealm, "Liquidate", []string{
+			m.MarketID, pos.User, seizedArg, repaySharesArg, s.cfg.ReceiverAddress, packedObs,
+		}, sendCoins, GasLiquidate); err != nil {
+			s.recordFailure(cand.key, now)
+			s.liqsFail.Add(1)
+			s.cfg.Logger.Printf("keeper: Liquidate(%s, %s) failed: %v", m.MarketID, pos.User, err)
+		} else {
+			s.clearFailure(cand.key)
+			rep.Liquidations++
+			s.liqsOK.Add(1)
 		}
 	}
 
@@ -326,15 +399,18 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		}
 	}
 
-	// 4. Periodic Self-Repaying LP fee sweep on pledged AstroLock NFTs
+	// 4. Round-robin Self-Repaying LP fee sweep on pledged AstroLock NFTs
 	if s.cfg.AdpAstroLockRealm != "" && lockSnap.BoundMarketID != "" && !lockSnap.Paused && len(lockSnap.Locks) > 0 && s.shouldHarvestLocks(now) {
 		_, ethObs, _ := resolveFeed("ETH/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 		_, usdcObs, _ := resolveFeed("USDC/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 		harvestObs := buildPackedObs(ethObs, usdcObs)
-		for _, lk := range lockSnap.Locks {
+		nLocks := len(lockSnap.Locks)
+		startIdx := s.nextHarvestStart(nLocks)
+		for step := 0; step < nLocks; step++ {
 			if txSent >= s.cfg.MaxTxPerTick {
 				break
 			}
+			lk := lockSnap.Locks[(startIdx+step)%nLocks]
 			if !boundDebtors[lk.Depositor] {
 				continue
 			}
@@ -357,7 +433,7 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		s.markHarvest(now)
 	}
 
-	// 5. Permissionless TTL Expiring-State Sweeper on Gno Storage Pool leases
+	// 5. Permissionless TTL Expiring-State Sweeper & Lease Health monitor on Gno Storage Pool
 	if s.cfg.StoragePoolRealm != "" {
 		var spSnap store.StoragePoolSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spSnap); err == nil && !spSnap.Paused {
@@ -365,12 +441,50 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			if s.cfg.TTLDemoRealm != "" {
 				_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLDemoRealm+".ExportBoardJSON()", &boardSnap)
 			}
-			_, gnotObs, hasGnot := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+			leases := spSnap.Leases
+			if paginated, errL := s.fetchAllStorageLeases(ctx); errL == nil && len(paginated) > 0 {
+				leases = paginated
+			}
+			gnotPrice, gnotObs, hasGnot := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+			ausdPrice, ausdObs, hasAusd := resolveFeed("AUSD/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 			isV2Pool := strings.Contains(s.cfg.StoragePoolRealm, "storage_pool_v2")
-			for _, lease := range spSnap.Leases {
+			for _, lease := range leases {
 				if txSent >= s.cfg.MaxTxPerTick {
 					break
 				}
+				// Unhealthy lease monitoring / bad-debt cleanup or liquidation
+				if isV2Pool && lease.Active && lease.LeasedUgnot > 0 && spSnap.LiqRatioBps > 0 && lease.HealthBps > 0 && lease.HealthBps < spSnap.LiqRatioBps {
+					liqKey := fmt.Sprintf("sp_liq:%d", lease.LeaseID)
+					if s.shouldAttempt(liqKey, now) && hasGnot {
+						obsPair := buildPackedObs(gnotObs, ausdObs)
+						if lease.AusdBalance == 0 {
+							txSent++
+							if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "WriteOffBadDebt", []string{
+								strconv.FormatUint(lease.LeaseID, 10), obsPair,
+							}, "", GasLiquidateLease); err != nil {
+								s.recordFailure(liqKey, now)
+							} else {
+								s.clearFailure(liqKey)
+								rep.Liquidations++
+								s.liqsOK.Add(1)
+							}
+							continue
+						} else if hasAusd && gnotPrice > 0 && ausdPrice > 0 && s.cfg.ReceiverAddress != lease.Tenant && s.cfg.ReceiverAddress != lease.Sponsor {
+							txSent++
+							if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "LiquidateLease", []string{
+								strconv.FormatUint(lease.LeaseID, 10), "1", obsPair,
+							}, fmt.Sprintf("%dugnot", lease.LeasedUgnot), GasLiquidateLease); err != nil {
+								s.recordFailure(liqKey, now)
+							} else {
+								s.clearFailure(liqKey)
+								rep.Liquidations++
+								s.liqsOK.Add(1)
+							}
+							continue
+						}
+					}
+				}
+
 				expCount := lease.ExpiredCount
 				if expCount == 0 && boardSnap.BoundLeaseID == lease.LeaseID {
 					expCount = boardSnap.ExpiredEntries
@@ -378,7 +492,6 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				if !lease.Active || !lease.HasPrunable || expCount == 0 || lease.LeasedUgnot == 0 {
 					continue
 				}
-				// Profitability guard: avoid negative-ROI dust sweeps
 				batch := min(expCount, 25)
 				estBounty := batch * lease.BountyPerItemAusd
 				if lease.MaxBountySweepAusd > 0 && estBounty > lease.MaxBountySweepAusd {
@@ -391,12 +504,13 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				if !s.shouldSweepLease(lease.LeaseID, now) || !s.shouldAttempt(key, now) {
 					continue
 				}
+				minBounty := max(s.cfg.MinSweepBountyAusd, (estBounty*80)/100)
 				sweepArgs := []string{strconv.FormatUint(lease.LeaseID, 10), "25"}
 				if isV2Pool {
 					if !hasGnot {
 						continue
 					}
-					sweepArgs = append(sweepArgs, gnotObs)
+					sweepArgs = append(sweepArgs, strconv.FormatUint(minBounty, 10), buildPackedObs(gnotObs, ausdObs))
 				}
 				txSent++
 				s.markLeaseSwept(lease.LeaseID, now)
@@ -468,6 +582,59 @@ func (s *Service) shouldHarvestLocks(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastHarvest.IsZero() || now.Sub(s.lastHarvest) >= s.cfg.HarvestInterval
+}
+
+func (s *Service) nextHarvestStart(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := s.harvestCursor % n
+	s.harvestCursor = (idx + 1) % n
+	return idx
+}
+
+func (s *Service) shouldPushOracle(feedID string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, ok := s.lastOraclePush[feedID]
+	return !ok || now.Sub(last) >= 60*time.Second
+}
+
+func (s *Service) markOraclePushed(feedID string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastOraclePush[feedID] = now
+}
+
+func (s *Service) fetchAllStorageLeases(ctx context.Context) ([]store.StorageLeaseSummary, error) {
+	var all []store.StorageLeaseSummary
+	for offset := 0; ; {
+		var page store.PaginatedLeasesResponse
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf("%s.ExportLeasesJSON(%d, 50)", s.cfg.StoragePoolRealm, offset), &page); err != nil {
+			return all, err
+		}
+		all = append(all, page.Leases...)
+		if len(page.Leases) == 0 || len(all) >= page.Total {
+			break
+		}
+		offset += len(page.Leases)
+	}
+	return all, nil
+}
+
+func estimateDebtUSD8(debt uint64, loanDec uint8, loanPriceUSD8 uint64) uint64 {
+	if debt == 0 || loanPriceUSD8 == 0 {
+		return 0
+	}
+	pow := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(loanDec)), nil)
+	n := new(big.Int).Mul(new(big.Int).SetUint64(debt), new(big.Int).SetUint64(loanPriceUSD8))
+	q := n.Div(n, pow)
+	if !q.IsUint64() {
+		return ^uint64(0)
+	}
+	return q.Uint64()
 }
 
 func (s *Service) markHarvest(now time.Time) {

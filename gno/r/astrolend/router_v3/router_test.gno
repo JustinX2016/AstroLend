@@ -56,7 +56,7 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	deskFunder := chain.PackageAddress("gno.land/r/test/desk2_funder")
 	setCtx(lp_vault.Admin(), t0, nil)
 	lp_vault.SetEngine(cross(cur), engine.SelfAddress())
-	lp_vault.SetTrancheConfig(cross(cur), 5000, 3000, 2000, 900)
+	lp_vault.SetTrancheConfig(cross(cur), 5000, 3000, 2000, 2)
 	setCtx(ausdc.Admin(), t0, nil)
 	ausdc.AdminMint(cross(cur), deskFunder, 50_000_000_000)
 	ausdc.AdminMint(cross(cur), bob, 10_000_000_000)
@@ -70,7 +70,7 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	ausdc.Approve(cross(cur), lp_vault.SelfAddress(), 10_000_000_000)
 	engine.DepositLPTranche(cross(cur), "SENIOR", 5_000_000_000, "")
 
-	t1 := t0 + 950
+	t1 := t0 + 10
 
 	// 3. Wire core_v1 + modules + markets
 	coreAdm := core_v1.Admin()
@@ -79,6 +79,7 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	core_v1.AuthorizeModule(cross(cur), oracle_adapter.Address(), true)
 	core_v1.AuthorizeModule(cross(cur), adp_perp_lp.Address(), true)
 	core_v1.AuthorizeModule(cross(cur), selfAddr, true)
+	core_v1.AuthorizeUgnotForwarder(cross(cur), selfAddr, true)
 	core_v1.EnableLLTV(cross(cur), 7500, true)
 	core_v1.EnableLLTV(cross(cur), 7000, true)
 
@@ -140,15 +141,17 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	swap_desk_v2.FundAsset(cross(cur), "salp", 15_000_000_000)
 
 	// 5. E2E GNOT LeverageLong (rejects unbacked ugnot or insufficient send!)
+	setCtx(alice, t1, nil)
+	core_v1.SetAuthorization(cross(cur), selfAddr, true)
 	aliceInitGnot := chain.Coins{{Denom: "ugnot", Amount: 1_000_000_000}}
 	testing.IssueCoins(selfAddr, aliceInitGnot)
 	setCtx(alice, t1, aliceInitGnot)
-	core_v1.SetAuthorization(cross(cur), selfAddr, true)
 	packed := testGnot200 + "||" + testGnot200
 	totCollG, borG, shG := LeverageLong(cross(cur), mktGnot, 1_000_000_000, 3_000_000_000, 1_490_000_000, 0, packed)
 	if totCollG != 2_497_000_000 || borG != 3_001_500_000 || shG == 0 {
 		t.Fatalf("unexpected GNOT leverage result: coll=%d bor=%d sh=%d", totCollG, borG, shG)
 	}
+	setCtx(alice, t1, nil)
 	core_v1.SetAuthorization(cross(cur), selfAddr, false)
 
 	// Security regression: Deleverage must reject stray ugnot attached to call

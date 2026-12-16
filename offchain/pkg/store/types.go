@@ -184,6 +184,8 @@ type AstroLockAdapterSnapshot struct {
 	AllpValid       bool                 `json:"allp_valid"`
 	SafeMode        bool                 `json:"safe_mode"`
 	TotalSupply     uint64               `json:"total_supply"`
+	BuyoutPoolAusd  uint64               `json:"buyout_pool_ausd,omitempty"`
+	BuyoutPoolShares uint64              `json:"buyout_pool_shares,omitempty"`
 	ActiveLockCount int                  `json:"active_lock_count"`
 	HarvestFeeBps   uint64               `json:"harvest_fee_bps"`
 	KeeperBountyBps uint64               `json:"keeper_bounty_bps"`
@@ -232,12 +234,18 @@ type StoragePoolSnapshot struct {
 	TotalTenantAusd        uint64                `json:"total_tenant_ausd"`
 	TotalUnclaimedYieldAusd uint64               `json:"total_unclaimed_yield_ausd"`
 	TreasuryFeeAusd        uint64                `json:"treasury_fee_ausd"`
+	InsuranceReserveAusd   uint64                `json:"insurance_reserve_ausd,omitempty"`
 	TotalRentCollectedAusd uint64                `json:"total_rent_collected_ausd"`
 	TotalBountiesPaidAusd  uint64                `json:"total_bounties_paid_ausd"`
 	TotalPrunedItems       uint64                `json:"total_pruned_items"`
 	TotalFreedBytes        uint64                `json:"total_freed_bytes"`
 	ActiveLeaseCount       int                   `json:"active_lease_count"`
 	Leases                 []StorageLeaseSummary `json:"leases"`
+}
+
+type PaginatedLeasesResponse struct {
+	Total  int                   `json:"total"`
+	Leases []StorageLeaseSummary `json:"leases"`
 }
 
 type TTLBoardEntry struct {
@@ -253,6 +261,7 @@ type TTLBoardEntry struct {
 type TTLBoardSnapshot struct {
 	Address         string          `json:"address"`
 	BoundLeaseID    uint64          `json:"bound_lease_id"`
+	PostFeeAusd     uint64          `json:"post_fee_ausd"`
 	TotalEntries    uint64          `json:"total_entries"`
 	ActiveEntries   uint64          `json:"active_entries"`
 	ExpiredEntries  uint64          `json:"expired_entries"`
@@ -286,6 +295,7 @@ type ProtocolSnapshot struct {
 	CoreInvariant        InvariantResult               `json:"core_invariant"`
 	VaultInvariant       InvariantResult               `json:"vault_invariant"`
 	StoragePoolInvariant *InvariantResult              `json:"storage_pool_invariant,omitempty"`
+	DegradedSubsystems   []string                      `json:"degraded_subsystems,omitempty"`
 }
 
 type MarketRiskSummary struct {

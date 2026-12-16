@@ -44,14 +44,14 @@ export function EarnVaultPage() {
     vault.perfFeeBps
   );
 
-  const sharePrice = toAssetsDown(1_000_000n, vault.totalAssets, vault.totalSupply);
+  const sharePrice = toAssetsDown(1_000_000_000n, vault.totalAssets, vault.totalSupply);
   const myVaultValue = toAssetsDown(balances.alAusd, vault.totalAssets, vault.totalSupply);
 
   let parsedAmt = 0n;
   let estOut = 0n;
   let parseValid = true;
   try {
-    parsedAmt = amountStr.trim() ? parseUnits(amountStr, 6) : 0n;
+    parsedAmt = amountStr.trim() ? parseUnits(amountStr, mode === "deposit" ? 6 : 9) : 0n;
     estOut =
       mode === "deposit"
         ? toSharesDown(parsedAmt, vault.totalAssets, vault.totalSupply)
@@ -71,7 +71,7 @@ export function EarnVaultPage() {
         title: t.earn.depositBtn,
         summary: [
           { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, 6, 2)} aUSD` },
-          { label: t.earn.youReceive, value: `${formatUnits(estOut, 6, 4)} alAUSD` },
+          { label: t.earn.youReceive, value: `${formatUnits(estOut, 9, 4)} alAUSD` },
           { label: t.earn.projectedApy, value: formatBpsPct(netApyBps) },
         ],
         build: (caller) =>
@@ -87,7 +87,7 @@ export function EarnVaultPage() {
       requestTx({
         title: t.earn.withdrawBtn,
         summary: [
-          { label: t.earn.amountLabel, value: `${formatUnits(sharesToBurn, 6, 4)} alAUSD` },
+          { label: t.earn.amountLabel, value: `${formatUnits(sharesToBurn, 9, 4)} alAUSD` },
           { label: t.earn.youReceive, value: `${formatUnits(recvEst, 6, 2)} aUSD` },
         ],
         build: (caller) =>
@@ -155,7 +155,7 @@ export function EarnVaultPage() {
                   {t.earn.walletBal}:{" "}
                   {mode === "deposit"
                     ? `${formatUnits(balances.ausd, 6, 2)} aUSD`
-                    : `${formatUnits(balances.alAusd, 6, 4)} alAUSD`}
+                    : `${formatUnits(balances.alAusd, 9, 4)} alAUSD`}
                 </span>
               </div>
               <div className="input-shell">
@@ -177,7 +177,7 @@ export function EarnVaultPage() {
                     setAmountStr(
                       mode === "deposit"
                         ? formatUnits(balances.ausd, 6, 6).replace(/,/g, "")
-                        : formatUnits(balances.alAusd, 6, 6).replace(/,/g, "")
+                        : formatUnits(balances.alAusd, 9, 9).replace(/,/g, "")
                     );
                   }}
                   className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-bold text-[#0B63F6] hover:bg-[#DBEAFE]"
@@ -202,7 +202,7 @@ export function EarnVaultPage() {
               <div className="flex justify-between">
                 <span className="text-slate-600">{t.earn.youReceive}</span>
                 <span className="num font-semibold text-slate-900">
-                  {formatUnits(estOut, 6, 4)} {mode === "deposit" ? "alAUSD" : "aUSD"}
+                  {formatUnits(estOut, mode === "deposit" ? 9 : 6, 4)} {mode === "deposit" ? "alAUSD" : "aUSD"}
                 </span>
               </div>
               <div className="flex justify-between border-t border-[#DBEAFE] pt-2">

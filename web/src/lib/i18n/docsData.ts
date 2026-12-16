@@ -431,7 +431,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         statusLabel: "Live on Onyx-1",
         title: "Core, Curated Vault, 1-Click Router & Portfolio",
         items: [
-          "12 packages & realms active on Gno.land onyx-1 (astrolend_v2) with zero-error invariants.",
+          "16 packages & realms active on Gno.land onyx-1 (astrolend_v3) with zero-error invariants.",
           "5 isolated markets seeded including wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD, and ALP/aUSD.",
           "Proven live 2.0x atomic LeverageLong on sALP/aUSD + 1-Click Unwind workbench & Portfolio Watch Mode on lend.astroteam.site.",
         ],
@@ -484,7 +484,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
 
     devTitle: "Live Realms, TypeScript SDK & Public APIs",
     devSubtitle: "Integrate GnoVM lending markets, verify Ed25519 oracle bundles, and query real-time REST endpoints.",
-    realmsTitle: "Active Onyx-1 Deployment Registry (astrolend_v2)",
+    realmsTitle: "Active Onyx-1 Deployment Registry (astrolend_v3)",
     sdkBorrowTitle: "SDK Quickstart · Isolated Supply & Borrow",
     sdkLoopTitle: "SDK · 1-Click Flash-Loop & Slippage-Protected Unwind",
     apiTitle: "Public REST & Monitoring Endpoints",
@@ -779,7 +779,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         statusLabel: "Đang chạy Onyx-1",
         title: "Core v2, Prime Vault, Vòng lặp 1-Click & Trang Danh mục",
         items: [
-          "12 package & realm astrolend_v2 hoạt động ổn định trên Gno.land onyx-1, toàn bộ bất biến đều chuẩn xác.",
+          "16 package & realm astrolend_v3 hoạt động ổn định trên Gno.land onyx-1, toàn bộ bất biến đều chuẩn xác.",
           "Mở 5 thị trường cô lập thực tế: wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD và ALP/aUSD.",
           "Đã chứng minh giao dịch đòn bẩy 2.0x sALP/aUSD thành công trên chuỗi + hoàn thiện 1-Click Unwind & Portfolio Watch Mode.",
         ],
@@ -832,7 +832,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
 
     devTitle: "Hợp đồng Trực tiếp, TypeScript SDK & API Công khai",
     devSubtitle: "Thông số kết nối realm on-chain, đóng gói chữ ký giá Ed25519 và tài liệu tích hợp REST API.",
-    realmsTitle: "Danh sách Realm đang chạy trên Onyx-1 (astrolend_v2)",
+    realmsTitle: "Danh sách Realm đang chạy trên Onyx-1 (astrolend_v3)",
     sdkBorrowTitle: "SDK Quickstart · Gửi & Vay Cô lập trong 1 Popup",
     sdkLoopTitle: "SDK · Vòng lặp 1-Click & Đóng vị thế có Chống trượt giá",
     apiTitle: "Các API Dữ liệu & Giám sát Công khai",
@@ -1119,9 +1119,9 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         phase: "当前基线 · Wave 3 + Gói A 已上线",
         status: "live",
         statusLabel: "Onyx-1 运行中",
-        title: "astrolend_v2 核心、精选金库、一键杠杆平仓与资产组合页面",
+        title: "astrolend_v3 核心、精选金库、一键杠杆平仓与资产组合页面",
         items: [
-          "12 个合约包与 Realm 已在 Gno.land onyx-1 激活，所有不变量校验均返回健康。",
+          "16 个合约包与 Realm 已在 Gno.land onyx-1 激活，所有不变量校验均返回健康。",
           "5 个隔离市场已注入真实流动性并完成借贷及 2.0x sALP/aUSD 一键杠杆链上实测。",
           "已完成一键平仓去杠杆、Swap Desk 流动性保护及跨页面只读观察模式部署至 lend.astroteam.site。",
         ],
@@ -1174,7 +1174,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
 
     devTitle: "链上合约地址、TypeScript SDK 与开放 API",
     devSubtitle: "面向 Gno.land 开发者提供零依赖 SDK 示例、实时 REST 接口及 Gas 预算参考。",
-    realmsTitle: "Onyx-1 现网合约部署清单 (astrolend_v2)",
+    realmsTitle: "Onyx-1 现网合约部署清单 (astrolend_v3)",
     sdkBorrowTitle: "TypeScript SDK 快速上手 · 单弹窗隔离借款",
     sdkLoopTitle: "SDK 进阶 · 一键杠杆循环与带滑点保护平仓",
     apiTitle: "公开 REST 与偿付监测接口",
@@ -1463,7 +1463,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         statusLabel: "Onyx-1 Aktif",
         title: "Core v2, Prime Kasa, 1-Tık Kaldıraç/Kapatma & Portföy",
         items: [
-          "12 paket ve realm Gno.land onyx-1 üzerinde hatasız değişmezlerle aktif çalışıyor.",
+          "16 paket ve realm Gno.land onyx-1 üzerinde hatasız değişmezlerle aktif çalışıyor.",
           "wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD ve ALP/aUSD piyasaları canlı likidite ile açıldı.",
           "sALP/aUSD üzerinde 2.0x atomik LeverageLong doğrulandı; 1-Tık Kapat ve Portföy İzleme Modu yayında.",
         ],
@@ -1516,7 +1516,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
 
     devTitle: "Canlı Realm'ler, TypeScript SDK & Genel API'ler",
     devSubtitle: "GnoVM borçlanma modüllerini entegre edin, Ed25519 fiyat kanıtları çekin ve canlı uç noktaları sorgulayın.",
-    realmsTitle: "Aktif Onyx-1 Dağıtım Kaydı (astrolend_v2)",
+    realmsTitle: "Aktif Onyx-1 Dağıtım Kaydı (astrolend_v3)",
     sdkBorrowTitle: "SDK Hızlı Başlangıç · Tek Pencerede İzole Borçlanma",
     sdkLoopTitle: "SDK · 1-Tık Kaldıraç Döngüsü & Kayma Korumalı Kapatma",
     apiTitle: "Genel REST ve İzleme Uç Noktaları",

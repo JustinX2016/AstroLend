@@ -93,7 +93,7 @@ func assertAdmin(cur realm) {
 
 func ProposeAdmin(cur realm, candidate address) {
 	assertAdmin(cur)
-	if !candidate.IsValid() {
+	if !candidate.IsValid() || candidate == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	pendingAdmin = candidate
@@ -110,6 +110,11 @@ func AcceptAdmin(cur realm) {
 	chain.Emit("AdminAccepted", "old", old.String(), "new", admin.String())
 }
 
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
+
 func SetPaused(cur realm, p bool) {
 	assertAdmin(cur)
 	paused = p
@@ -120,6 +125,7 @@ func SweepSurplusUgnot(cur realm, to address) uint64 {
 	enterNonReentrant()
 	defer exitNonReentrant()
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if !to.IsValid() || to == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
@@ -130,6 +136,23 @@ func SweepSurplusUgnot(cur realm, to address) uint64 {
 	}
 	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	b.SendCoins(selfAddr, to, chain.Coins{{Denom: "ugnot", Amount: bal}})
+	return uint64(bal)
+}
+
+func SweepSurplusGRC20(cur realm, tokenKey string, to address) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if tokenKey == "" || !to.IsValid() || to == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	tok := grc20reg.MustGet(tokenKey)
+	bal := tok.BalanceOf(selfAddr)
+	if bal <= 0 {
+		return 0
+	}
+	grc20reg.Transfer(0, cur, tokenKey, to, bal)
 	return uint64(bal)
 }
 
@@ -156,7 +179,7 @@ func mustInt64(v uint64) int64 {
 }
 
 func rejectUnexpectedSend(cur realm) {
-	if cur.Previous().IsUserCall() && unsafe.OriginSend().AmountOf("ugnot") > 0 {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
 		panic(types.ErrInvalidAmount)
 	}
 }
@@ -280,7 +303,8 @@ func (r *routerReceiver) OnAstroFlashLoan(cur realm, initiator address, assetKey
 		stageCollateralForTarget(cur, activeOp.collKind, activeOp.collTokenKey, deskAddr, address(""), activeOp.collToSwap)
 		ausdOut := swap_desk_v2.SwapAssetToAusd(cross(cur), activeOp.collAssetID, activeOp.collToSwap, activeOp.minAusdOut, activeOp.packedObs)
 		needRepay, okR := fp.AddU64(amount, fee)
-		if !okR || ausdOut < needRepay {
+		maxAusdOut, okM := fp.MulDivDown(needRepay, 50_000, fp.BpsScale)
+		if !okR || ausdOut < needRepay || !okM || ausdOut > maxAusdOut+5_000_000 {
 			return types.ErrSlippageExceeded
 		}
 		grc20reg.Transfer(0, cur, assetKey, coreAddr, mustInt64(needRepay))

@@ -277,9 +277,26 @@ func TestVaultEndToEndWithAdaptiveIRMOralcePoRAndCoreUpgrade(cur realm, t *testi
 		BootstrapMarketCap(cross(cur), "core_v1", mktGnot, 999_999)
 	})
 
+	// Verify EmergencyDeallocate zeroed CapAssets and pulled market out of supplyQueue
+	if GetDecimals() != 9 {
+		t.Fatalf("expected 9-dec alAUSD, got %d", GetDecimals())
+	}
+	if cfgAfter := getCfg(mKey("core_v1", types.MarketID(mktGnot))); cfgAfter == nil || cfgAfter.CapAssets != 0 {
+		t.Fatalf("expected EmergencyDeallocate to zero CapAssets")
+	}
+
+	// Re-enable core_v1:mktGnot allocation before Step 9 Core Migration test (and extend test oracle safe-mode window across 31-day fast-forward)
+	setCtx(oracle_adapter.Admin(), t3+50+86_400, nil)
+	oracle_adapter.ConfigureFeed(cross(cur), "GNOT/USD", 60, 35*86_400, 0)
+	setCtx(vOwner, t3+50, nil)
+	SubmitCap(cross(cur), "core_v1", mktGnot, 50_000_000_000)
+	setCtx(vOwner, t3+50+86_400, nil)
+	AcceptCap(cross(cur), "core_v1", mktGnot)
+	SetQueues(cross(cur), []string{mKey("core_v1", types.MarketID(mktGnot))}, withdrawQueue)
+
 	// Re-deposit before Step 9 Core Migration test
 	ausd.Mint(cross(cur), lender, 10_000_000_000)
-	setCtx(lender, t3+100, nil)
+	setCtx(lender, t3+50+86_400, nil)
 	Deposit(cross(cur), 9_500_000_000, 0, lender)
 
 	// 9. Zero-Migration Core Upgrade: register core_v2, timelock cap, and Reallocate idle market funds without lender action!
@@ -289,16 +306,16 @@ func TestVaultEndToEndWithAdaptiveIRMOralcePoRAndCoreUpgrade(cur realm, t *testi
 		markets:  map[types.MarketID]types.MarketParams{mktV2ID: {ID: mktV2ID, LoanTokenKey: ausd.RegistryKey}},
 		supplied: make(map[types.MarketID]uint64),
 	}
-	setCtx(vOwner, t3+100, nil)
+	setCtx(vOwner, t3+50+86_400, nil)
 	RegisterCore(cross(cur), "core_v2", coreV2)
 	assertErr(t, "RegisterCore overwrite rejected", types.ErrInvalidConfig, func() {
 		RegisterCore(cross(cur), "core_v2", coreV2)
 	})
 	SubmitCap(cross(cur), "core_v2", string(mktV2ID), 100_000_000_000)
-	setCtx(vOwner, t3+100+86_400, nil)
+	setCtx(vOwner, t3+50+2*86_400, nil)
 	AcceptCap(cross(cur), "core_v2", string(mktV2ID))
 	Reallocate(cross(cur), "core_v1", mktGnot, "core_v2", string(mktV2ID), 1_000_000_000)
-	if coreV2.ExpectedSupplyAssets(mktV2ID, selfAddr, t3+100+86_400) != 1_000_000_000 {
+	if coreV2.ExpectedSupplyAssets(mktV2ID, selfAddr, t3+50+2*86_400) != 1_000_000_000 {
 		t.Fatalf("expected 1,000 aUSD migrated silently to core_v2")
 	}
 

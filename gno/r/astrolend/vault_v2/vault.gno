@@ -19,7 +19,9 @@ import (
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/grc20/v0"
 	"gno.land/p/nt/seqid/v0"
+	"gno.land/r/astrooracle/por_v2"
 	"gno.land/r/astrolend/core_v1"
+	"gno.land/r/astrolend/oracle_adapter"
 	"gno.land/r/ausd/ausd"
 	"gno.land/r/nt/grc20reg/v0"
 )
@@ -87,7 +89,7 @@ func init(cur realm) {
 	lastFeeTime = time.Now().Unix()
 	highWaterSharePriceWad = fp.WAD
 
-	Token, ledger = grc20.NewToken("AstroLend Prime aUSD", "alAUSD", 6, seqid.ID(0), cur)
+	Token, ledger = grc20.NewToken("AstroLend Prime aUSD", "alAUSD", 9, seqid.ID(0), cur)
 	userTeller = ledger.CallerTeller()
 	RegistryKey = grc20reg.Register(cross(cur), Token, "")
 
@@ -178,12 +180,24 @@ func PendingOwner() address      { return pendingOwner }
 func Address() address           { return selfAddr }
 func TimelockSec() int64         { return timelockSec }
 func IdleAssets() uint64         { return idleAssets }
-func SetPaused(cur realm, p bool) { assertOwnerOrGuardian(cur); paused = p }
+func SetPaused(cur realm, p bool) {
+	if !p {
+		assertOwner(cur)
+	} else {
+		assertOwnerOrGuardian(cur)
+	}
+	paused = p
+}
 
 func rejectUnexpectedSend(cur realm) {
-	if unsafe.OriginSend().AmountOf("ugnot") > 0 {
+	if len(unsafe.OriginSend()) > 0 {
 		panic(types.ErrInvalidAmount)
 	}
+}
+
+func CancelPendingOwner(cur realm) {
+	assertOwner(cur)
+	pendingOwner = address("")
 }
 
 func ProposeOwner(cur realm, candidate address) {
@@ -560,6 +574,15 @@ func TotalAssetsAt(nowUnix int64) uint64 {
 	return total
 }
 
+func sharePriceWad(assets, shares uint64) (uint64, bool) {
+	vAssets, okA := fp.AddU64(assets, fp.VirtualAssets)
+	vShares, okS := fp.AddU64(shares, fp.VirtualShares)
+	if !okA || !okS || vShares == 0 {
+		return 0, false
+	}
+	return fp.MulDivU128x64ToU64Floor(types_v2.Mul64(fp.WAD, fp.VirtualShares), vAssets, vShares)
+}
+
 func accrueVaultFeesInternal(nowUnix int64) uint64 {
 	totNow := TotalAssetsAt(nowUnix)
 	if nowUnix <= lastFeeTime {
@@ -567,6 +590,9 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 	}
 	totSh := uint64(Token.TotalSupply())
 	if totSh == 0 {
+		if totNow == 0 {
+			highWaterSharePriceWad = fp.WAD
+		}
 		lastTotalAssets = totNow
 		lastFeeTime = nowUnix
 		return totNow
@@ -585,13 +611,15 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 	}
 
 	var perf uint64
-	curSharePriceWad, okSP := math.ToAssetsDown(fp.WAD, totNow, totSh)
+	curSharePriceWad, okSP := sharePriceWad(totNow, totSh)
 	if totSh > 0 && perfFeeBps > 0 && okSP && curSharePriceWad > highWaterSharePriceWad {
 		gainPerShare := curSharePriceWad - highWaterSharePriceWad
-		if grossGain, okG := fp.MulDivDown(gainPerShare, totSh, fp.WAD); okG && grossGain > mgmt {
-			netGain := grossGain - mgmt
-			if p, okP := fp.MulDivDown(netGain, perfFeeBps, fp.BpsScale); okP {
-				perf = p
+		if step1, ok1 := fp.MulDivU128x64Down(types_v2.Mul64(gainPerShare, totSh), 1, fp.WAD); ok1 {
+			if grossGain, okG := fp.MulDivU128x64ToU64Floor(step1, 1, fp.VirtualShares); okG && grossGain > mgmt {
+				netGain := grossGain - mgmt
+				if p, okP := fp.MulDivDown(netGain, perfFeeBps, fp.BpsScale); okP {
+					perf = p
+				}
 			}
 		}
 	}
@@ -613,7 +641,7 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 
 	postSh := uint64(Token.TotalSupply())
 	if postSh > 0 {
-		if postSP, okPost := math.ToAssetsDown(fp.WAD, totNow, postSh); okPost && postSP > highWaterSharePriceWad {
+		if postSP, okPost := sharePriceWad(totNow, postSh); okPost && postSP > highWaterSharePriceWad {
 			highWaterSharePriceWad = postSP
 		}
 	}
@@ -626,6 +654,30 @@ func AccrueFees(_ realm) {
 	enterNonReentrant()
 	defer exitNonReentrant()
 	accrueVaultFeesInternal(time.Now().Unix())
+}
+
+func isMarketSafeForSupply(mp types.MarketParams) bool {
+	if mp.CollPoRReserveID != "" {
+		if okP, _ := por_v2.AssertMintAllowed(mp.CollPoRReserveID, 0); !okP {
+			return false
+		}
+	}
+	if mp.LoanPoRReserveID != "" {
+		if okP, _ := por_v2.AssertMintAllowed(mp.LoanPoRReserveID, 0); !okP {
+			return false
+		}
+	}
+	if mp.OracleID == "" {
+		return true
+	}
+	ora := oracle_adapter.OracleHandle()
+	if mp.LoanFeedID != "" && ora.IsSafeMode(mp.LoanFeedID) {
+		return false
+	}
+	if mp.OracleID == "astro_oracle_v2" && mp.CollFeedID != "" && ora.IsSafeMode(mp.CollFeedID) {
+		return false
+	}
+	return true
 }
 
 func supplyIdleToQueue(cur realm) {
@@ -644,8 +696,8 @@ func supplyIdleToQueue(cur realm) {
 		}
 		c := getCore(cfg.CoreID)
 		c.AccrueInterest(cross(cur), string(cfg.MarketID))
-		_, st, ok := c.GetMarket(cfg.MarketID)
-		if !ok || st.SupplyPaused {
+		mp, st, ok := c.GetMarket(cfg.MarketID)
+		if !ok || st.SupplyPaused || !isMarketSafeForSupply(mp) {
 			continue
 		}
 		curAlloc := c.ExpectedSupplyAssets(cfg.MarketID, selfAddr, now)
@@ -653,7 +705,7 @@ func supplyIdleToQueue(cur realm) {
 			continue
 		}
 		toSupply := fp.MinU64(idleAssets, cfg.CapAssets-curAlloc)
-		if st.SupplyCapAssets > 0 {
+		if st.SupplyCapAssets > 0 && st.SupplyCapAssets < fp.MaxUint64 {
 			if st.TotalSupplyAssets >= st.SupplyCapAssets {
 				continue
 			}
@@ -790,11 +842,7 @@ func Withdraw(cur realm, assets, shares uint64, ownerAddr, receiver address) (ui
 		}
 	} else {
 		var ok bool
-		if shares == totSh {
-			assets, ok = totNow, totNow > 0
-		} else {
-			assets, ok = math.ToAssetsDown(shares, totNow, totSh)
-		}
+		assets, ok = math.ToAssetsDown(shares, totNow, totSh)
 		if !ok || assets == 0 {
 			panic(types.ErrZeroAssets)
 		}
@@ -873,7 +921,8 @@ func EmergencyDeallocate(cur realm, coreID, marketID string, assets uint64) uint
 	defer exitNonReentrant()
 	rejectUnexpectedSend(cur)
 	assertGuardianOrAllocator(cur)
-	cfg := getCfg(mKey(coreID, types.MarketID(marketID)))
+	k := mKey(coreID, types.MarketID(marketID))
+	cfg := getCfg(k)
 	if cfg == nil {
 		panic(types.ErrMarketNotFound)
 	}
@@ -889,7 +938,16 @@ func EmergencyDeallocate(cur realm, coreID, marketID string, assets uint64) uint
 		panic(types.ErrInvariantBroken)
 	}
 	idleAssets += pulled
-	chain.Emit("VaultEmergencyDeallocated", "key", mKey(coreID, types.MarketID(marketID)), "assets", strconv.FormatUint(pulled, 10))
+	cfg.CapAssets = 0
+	pendingCaps.Remove(k)
+	nextSQ := make([]string, 0, len(supplyQueue))
+	for _, item := range supplyQueue {
+		if item != k {
+			nextSQ = append(nextSQ, item)
+		}
+	}
+	supplyQueue = nextSQ
+	chain.Emit("VaultEmergencyDeallocated", "key", k, "assets", strconv.FormatUint(pulled, 10))
 	return pulled
 }
 

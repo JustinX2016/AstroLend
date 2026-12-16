@@ -52,16 +52,19 @@ export const GAS_PRESETS = {
   supply: 45_000_000,
   withdraw: 45_000_000,
   supplyCollateral: 45_000_000,
-  withdrawCollateral: 120_000_000,
-  borrow: 130_000_000,
+  withdrawCollateral: 125_000_000,
+  borrow: 135_000_000,
   repay: 45_000_000,
-  liquidate: 140_000_000,
+  liquidate: 180_000_000,
   accrueInterest: 45_000_000,
-  vaultDeposit: 70_000_000,
-  vaultWithdraw: 70_000_000,
+  vaultDeposit: 75_000_000,
+  vaultWithdraw: 75_000_000,
   faucet: 15_000_000,
   pledgeLock: 180_000_000,
   unpledgeLock: 90_000_000,
+  reclaimLock: 90_000_000,
+  buyoutLock: 180_000_000,
+  redeemBuyout: 90_000_000,
   harvestRepay: 180_000_000,
   leverageLong: 450_000_000,
   deleverage: 450_000_000,
@@ -71,7 +74,7 @@ export const GAS_PRESETS = {
   storageOpenLease: 160_000_000,
   storageTopUp: 65_000_000,
   storageRepay: 60_000_000,
-  storageSweep: 120_000_000,
+  storageSweep: 130_000_000,
   postEphemeral: 60_000_000,
 } as const;
 
@@ -300,6 +303,8 @@ export function decodeAstroLockAdapter(o: JsonObj): AstroLockAdapterOverview {
     allpValid: toBool(o.allp_valid),
     safeMode: toBool(o.safe_mode),
     totalSupply: toBig(o.total_supply),
+    buyoutPoolAusd: toBig(o.buyout_pool_ausd),
+    buyoutPoolShares: toBig(o.buyout_pool_shares),
     activeLockCount: toNum(o.active_lock_count),
     harvestFeeBps: toNum(o.harvest_fee_bps),
     keeperBountyBps: toNum(o.keeper_bounty_bps),
@@ -341,6 +346,7 @@ export function decodeStoragePool(o: JsonObj): StoragePoolOverview {
     totalUnclaimedYieldAusd: toBig(o.total_unclaimed_yield_ausd),
     yieldStreamRemainingAusd: toBig(o.yield_stream_remaining_ausd),
     treasuryFeeAusd: toBig(o.treasury_fee_ausd),
+    insuranceReserveAusd: toBig(o.insurance_reserve_ausd),
     totalRentCollectedAusd: toBig(o.total_rent_collected_ausd),
     totalBountiesPaidAusd: toBig(o.total_bounties_paid_ausd),
     totalPrunedItems: toBig(o.total_pruned_items),
@@ -1033,6 +1039,48 @@ export class AstroLendClient {
     );
   }
 
+  buildReclaimUnpledgedLock(p: { caller: string; lockId: Amount }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    if (!adp) throw new Error("adpAstroLock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const id = toU64(p.lockId, "lockId");
+    return this.manifest(
+      "Reclaim Unpledged AstroLock LP",
+      [this.call(caller, adp, "ReclaimUnpledgedLock", [id.toString()])],
+      GAS_PRESETS.reclaimLock
+    );
+  }
+
+  buildBuyoutSeizedLock(p: { caller: string; lockId: Amount; maxAusdPay: Amount; packedObs: string }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    if (!adp) throw new Error("adpAstroLock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const id = toU64(p.lockId, "lockId");
+    const maxPay = toU64(p.maxAusdPay, "maxAusdPay");
+    if (maxPay === 0n) throw new RangeError("maxAusdPay must be > 0");
+    return this.manifest(
+      `Buyout Seized AstroLock #${id}`,
+      [
+        this.approve(caller, this.config.realms.ausd, adp, maxPay),
+        this.call(caller, adp, "BuyoutSeizedLock", [id.toString(), maxPay.toString(), assertPackedObs(p.packedObs)]),
+      ],
+      GAS_PRESETS.buyoutLock
+    );
+  }
+
+  buildRedeemBuyoutAusd(p: { caller: string; shares: Amount }): TxManifest {
+    const adp = this.config.realms.adpAstroLock;
+    if (!adp) throw new Error("adpAstroLock realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const shares = toU64(p.shares, "shares");
+    if (shares === 0n) throw new RangeError("shares must be > 0");
+    return this.manifest(
+      "Redeem ALLP_V2 Buyout Proceeds",
+      [this.call(caller, adp, "RedeemBuyoutAusd", [shares.toString()])],
+      GAS_PRESETS.redeemBuyout
+    );
+  }
+
   buildHarvestAndRepay(p: { caller: string; lockId: Amount; marketId?: string; packedObs?: string }): TxManifest {
     const adp = this.config.realms.adpAstroLock;
     if (!adp) throw new Error("adpAstroLock realm is not configured");
@@ -1217,6 +1265,7 @@ export class AstroLendClient {
     caller: string;
     leaseId: Amount;
     maxItems?: number;
+    minBountyAusd?: Amount;
     returnUgnot?: Amount;
     packedObs?: string;
   }): TxManifest {
@@ -1225,11 +1274,12 @@ export class AstroLendClient {
     const caller = assertAddress(p.caller, "caller");
     const leaseId = toU64(p.leaseId, "leaseId");
     const maxItems = Math.max(1, Math.min(100, Math.trunc(p.maxItems ?? 25)));
+    const minBounty = toU64(p.minBountyAusd ?? 0n, "minBountyAusd");
     const ret = toU64(p.returnUgnot ?? 0n, "returnUgnot");
     const send = ret > 0n ? `${ret}ugnot` : "";
     const args = pool.endsWith("_v1")
       ? [leaseId.toString(), String(maxItems)]
-      : [leaseId.toString(), String(maxItems), assertPackedObs(p.packedObs)];
+      : [leaseId.toString(), String(maxItems), minBounty.toString(), assertPackedObs(p.packedObs)];
     return this.manifest(
       `Sweep Expired State #${leaseId}`,
       [this.call(caller, pool, "SweepLease", args, send)],

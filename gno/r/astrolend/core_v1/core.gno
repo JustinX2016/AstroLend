@@ -34,16 +34,18 @@ type marketRecord struct {
 }
 
 var (
-	selfAddr        address
-	admin           address
-	pendingAdmin    address
-	guardian        address
-	feeRecipient    address
-	flashLoanFeeBps uint64
-	reentrancyDepth int
-	flashLoanActive bool
+	selfAddr          address
+	admin             address
+	pendingAdmin      address
+	guardian          address
+	feeRecipient      address
+	flashLoanFeeBps   uint64
+	reentrancyDepth   int
+	flashLoanActive   bool
+	flashLoanAssetKey string
 
 	authorizedModules avl.Tree // address -> bool (realms allowed to register IRM/Oracle/Adapter)
+	ugnotForwarders   avl.Tree // address -> bool (realms allowed to forward physical ugnot via balance-delta)
 	enabledLLTVs      avl.Tree // uint64 string -> bool
 	irms              avl.Tree // irmID -> interfaces.IRM
 	oracles           avl.Tree // oracleID -> interfaces.PriceOracle
@@ -78,8 +80,20 @@ func Address() address { return selfAddr }
 // Admin returns the current protocol admin address.
 func Admin() address { return admin }
 
+// PendingAdmin returns the pending candidate admin address.
+func PendingAdmin() address { return pendingAdmin }
+
 // Guardian returns the current guardian address.
 func Guardian() address { return guardian }
+
+// FeeRecipient returns the protocol fee recipient address.
+func FeeRecipient() address { return feeRecipient }
+
+func rejectUnexpectedSend(cur realm) {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
+		panic(types.ErrInvalidAmount)
+	}
+}
 
 func enterNonReentrant() {
 	if reentrancyDepth != 0 {
@@ -251,7 +265,8 @@ func pullAsset(cur realm, kind types.AssetKind, assetKey string, from address, a
 			}
 		} else {
 			caller := cur.Previous().Address()
-			if v := authorizedModules.Get(caller.String()); v == nil || !v.(bool) {
+			vFwd := ugnotForwarders.Get(caller.String())
+			if vFwd == nil || !vFwd.(bool) {
 				panic(types.ErrUnauthorized)
 			}
 			req, ok := fp.AddU64(curExpected, amount)
@@ -300,7 +315,7 @@ func pushAsset(cur realm, kind types.AssetKind, assetKey string, to address, amo
 		panic(types.ErrInvalidConfig)
 	}
 	if to == selfAddr {
-		if !flashLoanActive {
+		if !flashLoanActive || kind != types.AssetGRC20 || escrowKey(kind, assetKey) != flashLoanAssetKey {
 			panic(types.ErrInvalidConfig)
 		}
 		subExpectedEscrow(escrowKey(kind, assetKey), amount)
@@ -332,7 +347,7 @@ func pushAsset(cur realm, kind types.AssetKind, assetKey string, to address, amo
 
 func ProposeAdmin(cur realm, candidate address) {
 	assertAdmin(cur)
-	if !candidate.IsValid() {
+	if !candidate.IsValid() || candidate == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	pendingAdmin = candidate
@@ -349,20 +364,27 @@ func AcceptAdmin(cur realm) {
 	chain.Emit("AdminAccepted", "old", old.String(), "new", admin.String())
 }
 
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
+
 func SetGuardian(cur realm, addr address) {
 	assertAdmin(cur)
-	if !addr.IsValid() {
+	if !addr.IsValid() || addr == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	guardian = addr
+	chain.Emit("GuardianSet", "guardian", addr.String())
 }
 
 func SetFeeRecipient(cur realm, addr address) {
 	assertAdmin(cur)
-	if !addr.IsValid() {
+	if !addr.IsValid() || addr == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	feeRecipient = addr
+	chain.Emit("FeeRecipientSet", "fee_recipient", addr.String())
 }
 
 func SetFlashLoanFeeBps(cur realm, bps uint64) {
@@ -371,18 +393,35 @@ func SetFlashLoanFeeBps(cur realm, bps uint64) {
 		panic(types.ErrInvalidConfig)
 	}
 	flashLoanFeeBps = bps
+	chain.Emit("FlashLoanFeeSet", "bps", strconv.FormatUint(bps, 10))
 }
 
 func AuthorizeModule(cur realm, moduleAddr address, allowed bool) {
 	assertAdmin(cur)
-	if !moduleAddr.IsValid() {
+	if !moduleAddr.IsValid() || moduleAddr == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	if !allowed {
 		authorizedModules.Remove(moduleAddr.String())
+		chain.Emit("ModuleAuthorized", "module", moduleAddr.String(), "allowed", "false")
 		return
 	}
 	authorizedModules.Set(moduleAddr.String(), true)
+	chain.Emit("ModuleAuthorized", "module", moduleAddr.String(), "allowed", "true")
+}
+
+func AuthorizeUgnotForwarder(cur realm, forwarderAddr address, allowed bool) {
+	assertAdmin(cur)
+	if !forwarderAddr.IsValid() || forwarderAddr == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	if !allowed {
+		ugnotForwarders.Remove(forwarderAddr.String())
+		chain.Emit("UgnotForwarderAuthorized", "forwarder", forwarderAddr.String(), "allowed", "false")
+		return
+	}
+	ugnotForwarders.Set(forwarderAddr.String(), true)
+	chain.Emit("UgnotForwarderAuthorized", "forwarder", forwarderAddr.String(), "allowed", "true")
 }
 
 func assertAdminOrAuthorizedModule(cur realm) {
@@ -471,6 +510,7 @@ func EnableLLTV(cur realm, lltvBps uint64, enabled bool) {
 	k := strconv.FormatUint(lltvBps, 10)
 	if !enabled {
 		enabledLLTVs.Remove(k)
+		chain.Emit("LLTVDisabled", "lltv_bps", k)
 		return
 	}
 	enabledLLTVs.Set(k, true)

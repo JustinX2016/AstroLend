@@ -21,7 +21,8 @@ func validateMarketParams(p types.MarketParams) {
 	}
 	validateAssetSpec(p.LoanKind, p.LoanTokenKey, p.LoanDecimals)
 	validateAssetSpec(p.CollKind, p.CollTokenKey, p.CollDecimals)
-	if p.LoanKind == p.CollKind && p.LoanTokenKey == p.CollTokenKey {
+	if (p.LoanKind == types.AssetNativeUgnot && p.CollKind == types.AssetNativeUgnot) ||
+		(p.LoanKind == p.CollKind && p.LoanTokenKey == p.CollTokenKey) {
 		// Prevent reflexive same-asset loop
 		panic(types.ErrInvalidConfig)
 	}
@@ -30,7 +31,7 @@ func validateMarketParams(p types.MarketParams) {
 func validateAssetSpec(kind types.AssetKind, key string, dec uint8) {
 	switch kind {
 	case types.AssetNativeUgnot:
-		if dec != 6 {
+		if dec != 6 || key != "" {
 			panic(types.ErrInvalidConfig)
 		}
 	case types.AssetGRC20:
@@ -123,9 +124,10 @@ func CreateMarketParams(
 
 func SetMarketCaps(cur realm, marketID string, supplyCap, borrowCap uint64) {
 	assertAdminOrGuardian(cur)
+	rejectUnexpectedSend(cur)
 	rec := mustGetMarket(marketID)
 	caller := cur.Previous().Address()
-	// Guardian may ONLY tighten caps downwards; Admin may tighten or raise.
+	// Guardian may ONLY tighten caps downwards (0 strictly means zero allowed; MaxUint64 = unlimited).
 	if caller != admin {
 		if supplyCap > rec.State.SupplyCapAssets || borrowCap > rec.State.BorrowCapAssets {
 			panic(types.ErrUnauthorized)
@@ -138,6 +140,7 @@ func SetMarketCaps(cur realm, marketID string, supplyCap, borrowCap uint64) {
 
 func SetMarketFee(cur realm, marketID string, feeBps uint64) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if feeBps > types.MaxFeeBps {
 		panic(types.ErrInvalidConfig)
 	}
@@ -149,20 +152,28 @@ func SetMarketFee(cur realm, marketID string, feeBps uint64) {
 
 func SetMarketPause(cur realm, marketID string, supplyPaused, borrowPaused bool) {
 	assertAdminOrGuardian(cur)
+	rejectUnexpectedSend(cur)
 	rec := mustGetMarket(marketID)
+	caller := cur.Previous().Address()
+	// Guardian is strictly pause-only; only Admin may unpause supply or borrow.
+	if caller != admin && ((!supplyPaused && rec.State.SupplyPaused) || (!borrowPaused && rec.State.BorrowPaused)) {
+		panic(types.ErrUnauthorized)
+	}
 	rec.State.SupplyPaused = supplyPaused
 	rec.State.BorrowPaused = borrowPaused
 	chain.Emit("MarketPauseSet", "market_id", marketID, "supply_paused", strconv.FormatBool(supplyPaused), "borrow_paused", strconv.FormatBool(borrowPaused))
 }
 
 func SetMarketLiquidationPause(cur realm, marketID string, liqPaused bool) {
-	assertAdminOrGuardian(cur)
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	rec := mustGetMarket(marketID)
 	rec.State.LiquidationPaused = liqPaused
 	chain.Emit("MarketLiquidationPauseSet", "market_id", marketID, "liquidation_paused", strconv.FormatBool(liqPaused))
 }
 
 func SetAuthorization(cur realm, operator address, authorized bool) {
+	rejectUnexpectedSend(cur)
 	if !operator.IsValid() {
 		panic(types.ErrInvalidConfig)
 	}
@@ -181,6 +192,7 @@ func SetAuthorization(cur realm, operator address, authorized bool) {
 func AccrueInterest(cur realm, marketID string) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	rec := mustGetMarket(marketID)
 	accrueInterestInternal(cur, rec, time.Now().Unix())
 }
@@ -190,19 +202,20 @@ func accrueInterestInternal(cur realm, rec *marketRecord, nowUnix int64) {
 		return
 	}
 	dt := uint64(nowUnix - rec.State.LastUpdate)
+	irm := mustGetIRM(rec.Params.IRMID)
+	// Always adapt IRM rateAtTarget when dt > 0 (even at 0% utilization so rates decay as displayed).
+	borrowRate := irm.BorrowRate(cross(cur), rec.Params, rec.State)
 	if rec.State.TotalBorrowAssets == 0 || rec.State.TotalBorrowShares == 0 {
 		rec.State.LastUpdate = nowUnix
 		return
 	}
 
-	irm := mustGetIRM(rec.Params.IRMID)
-	borrowRate := irm.BorrowRate(cross(cur), rec.Params, rec.State)
 	interest, feeAssets, ok := math.ComputeAccruedInterest(rec.State.TotalBorrowAssets, borrowRate, dt, rec.State.FeeBps)
 	if !ok {
 		panic(types.ErrInvalidAmount)
 	}
 	if interest == 0 {
-		rec.State.LastUpdate = nowUnix
+		// Do NOT advance LastUpdate when sub-unit interest rounded down to 0, preventing per-block erosion.
 		return
 	}
 
@@ -215,9 +228,9 @@ func accrueInterestInternal(cur realm, rec *marketRecord, nowUnix int64) {
 	rec.State.TotalSupplyAssets = nextSupply
 
 	if feeAssets > 0 {
-		// 30% of protocol fee cut strengthens market-local InsuranceReserve;
-		// 70% mints Supply Shares directly to feeRecipient (zero share-inflation).
-		reserveSlice, _ := fp.MulDivDown(feeAssets, 3_000, fp.BpsScale)
+		// 50% of protocol fee cut strengthens market-local InsuranceReserve;
+		// 50% mints Supply Shares directly to feeRecipient (zero share-inflation).
+		reserveSlice, _ := fp.MulDivDown(feeAssets, 5_000, fp.BpsScale)
 		treasurySlice := feeAssets - reserveSlice
 
 		if reserveSlice > 0 {
@@ -271,12 +284,15 @@ func Supply(cur realm, marketID string, assets, minShares uint64, onBehalf addre
 		panic(types.ErrInvalidAmount)
 	}
 	rec := mustGetMarket(marketID)
+	if rec.Params.LoanKind != types.AssetNativeUgnot {
+		rejectUnexpectedSend(cur)
+	}
 	if rec.State.SupplyPaused {
 		panic(types.ErrPaused)
 	}
 	accrueInterestInternal(cur, rec, time.Now().Unix())
 
-	if rec.State.SupplyCapAssets > 0 {
+	if rec.State.SupplyCapAssets < fp.MaxUint64 {
 		nextSup, ok := fp.AddU64(rec.State.TotalSupplyAssets, assets)
 		if !ok || nextSup > rec.State.SupplyCapAssets {
 			panic(types.ErrSupplyCapExceeded)
@@ -313,6 +329,7 @@ func Supply(cur realm, marketID string, assets, minShares uint64, onBehalf addre
 func Withdraw(cur realm, marketID string, assets, shares uint64, onBehalf, receiver address) (uint64, uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 
 	if (assets == 0) == (shares == 0) {
 		panic(types.ErrInvalidAmount) // specify exactly one of assets or shares
@@ -334,9 +351,23 @@ func Withdraw(cur realm, marketID string, assets, shares uint64, onBehalf, recei
 		if !ok || shares == 0 {
 			panic(types.ErrZeroShares)
 		}
+		if rec.State.TotalSupplyShares > 0 {
+			if prShares, okP := fp.MulDivUp(assets, rec.State.TotalSupplyShares, rec.State.TotalSupplyAssets); okP && prShares > shares {
+				shares = prShares
+			}
+		}
 	} else {
 		var ok bool
-		assets, ok = math.ToAssetsDown(shares, rec.State.TotalSupplyAssets, rec.State.TotalSupplyShares)
+		if shares == rec.State.TotalSupplyShares {
+			assets, ok = rec.State.TotalSupplyAssets, rec.State.TotalSupplyAssets > 0
+		} else {
+			assets, ok = math.ToAssetsDown(shares, rec.State.TotalSupplyAssets, rec.State.TotalSupplyShares)
+			if ok && rec.State.TotalSupplyShares > 0 {
+				if prAssets, okP := fp.MulDivDown(shares, rec.State.TotalSupplyAssets, rec.State.TotalSupplyShares); okP && prAssets < assets {
+					assets = prAssets
+				}
+			}
+		}
 		if !ok || assets == 0 {
 			panic(types.ErrZeroAssets)
 		}
@@ -379,6 +410,9 @@ func SupplyCollateral(cur realm, marketID string, amount uint64, onBehalf addres
 		panic(types.ErrInvalidAmount)
 	}
 	rec := mustGetMarket(marketID)
+	if rec.Params.CollKind != types.AssetNativeUgnot {
+		rejectUnexpectedSend(cur)
+	}
 	pos := getPosition(marketID, onBehalf)
 	nextColl, ok := fp.AddU64(pos.Collateral, amount)
 	if !ok {
@@ -395,6 +429,7 @@ func SupplyCollateral(cur realm, marketID string, amount uint64, onBehalf addres
 func WithdrawCollateral(cur realm, marketID string, amount uint64, onBehalf, receiver address, packedObs string) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 
 	if amount == 0 || !onBehalf.IsValid() || !receiver.IsValid() {
 		panic(types.ErrInvalidAmount)
@@ -415,12 +450,13 @@ func WithdrawCollateral(cur realm, marketID string, amount uint64, onBehalf, rec
 
 	if pos.BorrowShares > 0 {
 		ora := mustGetOracle(rec.Params.OracleID)
-		if ora.IsSafeMode(rec.Params.CollFeedID) || ora.IsSafeMode(rec.Params.LoanFeedID) {
-			panic(types.ErrOracleSafeMode)
-		}
 		collUSD8, loanUSD8, ok := ora.GetPriceUSD8(cross(cur), rec.Params.CollFeedID, rec.Params.LoanFeedID, packedObs)
 		if !ok || collUSD8 == 0 || loanUSD8 == 0 {
 			panic(types.ErrStalePrice)
+		}
+		// Check SafeMode AFTER GetPriceUSD8 so valid fresh packedObs self-recovers stale feeds first.
+		if ora.IsSafeMode(rec.Params.CollFeedID) || ora.IsSafeMode(rec.Params.LoanFeedID) {
+			panic(types.ErrOracleSafeMode)
 		}
 		hf, _, _, hOk := math.HealthFactorWad(
 			pos.Collateral, collUSD8, loanUSD8,
@@ -440,6 +476,7 @@ func WithdrawCollateral(cur realm, marketID string, amount uint64, onBehalf, rec
 func Borrow(cur realm, marketID string, assets, maxShares uint64, onBehalf, receiver address, packedObs string) (uint64, uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 
 	if assets == 0 || !onBehalf.IsValid() || !receiver.IsValid() {
 		panic(types.ErrInvalidAmount)
@@ -463,20 +500,21 @@ func Borrow(cur realm, marketID string, assets, maxShares uint64, onBehalf, rece
 	if rec.Params.LoanPoRReserveID != "" {
 		ora.AssertBridgeHealthy(rec.Params.LoanPoRReserveID)
 	}
-	if ora.IsSafeMode(rec.Params.CollFeedID) || ora.IsSafeMode(rec.Params.LoanFeedID) {
-		panic(types.ErrOracleSafeMode)
-	}
 
 	collUSD8, loanUSD8, pOk := ora.GetPriceUSD8(cross(cur), rec.Params.CollFeedID, rec.Params.LoanFeedID, packedObs)
 	if !pOk || collUSD8 == 0 || loanUSD8 == 0 {
 		panic(types.ErrStalePrice)
+	}
+	// Check SafeMode AFTER GetPriceUSD8 so valid fresh packedObs self-recovers stale feeds first.
+	if ora.IsSafeMode(rec.Params.CollFeedID) || ora.IsSafeMode(rec.Params.LoanFeedID) {
+		panic(types.ErrOracleSafeMode)
 	}
 
 	nextBorrow, ok1 := fp.AddU64(rec.State.TotalBorrowAssets, assets)
 	if !ok1 || nextBorrow > rec.State.TotalSupplyAssets {
 		panic(types.ErrInsufficientLiq)
 	}
-	if rec.State.BorrowCapAssets > 0 && nextBorrow > rec.State.BorrowCapAssets {
+	if rec.State.BorrowCapAssets < fp.MaxUint64 && nextBorrow > rec.State.BorrowCapAssets {
 		panic(types.ErrBorrowCapExceeded)
 	}
 
@@ -530,6 +568,9 @@ func Repay(cur realm, marketID string, assets, shares uint64, onBehalf address) 
 	}
 
 	rec := mustGetMarket(marketID)
+	if rec.Params.LoanKind != types.AssetNativeUgnot {
+		rejectUnexpectedSend(cur)
+	}
 	accrueInterestInternal(cur, rec, time.Now().Unix())
 
 	pos := getPosition(marketID, onBehalf)
@@ -602,6 +643,9 @@ func Liquidate(
 	}
 
 	rec := mustGetMarket(marketID)
+	if rec.Params.LoanKind != types.AssetNativeUgnot {
+		rejectUnexpectedSend(cur)
+	}
 	if rec.State.LiquidationPaused {
 		panic(types.ErrPaused)
 	}
@@ -628,10 +672,9 @@ func Liquidate(
 	if seizedAssets > 0 {
 		if seizedAssets > pos.Collateral {
 			seizedAssets = pos.Collateral
-			clampedToCollateral = true
 		}
-		// Convert seizedAssets -> loan value divided by LIF (rounding down repaid shares)
-		seizedLoanVal, okV := math.CollateralValueInLoan(seizedAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals)
+		// Convert seizedAssets -> loan value rounding UP so Mode A never under-prices seized collateral
+		seizedLoanVal, okV := math.CollateralValueInLoanUp(seizedAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals)
 		if !okV || seizedLoanVal == 0 {
 			panic(types.ErrInvalidAmount)
 		}
@@ -659,7 +702,7 @@ func Liquidate(
 			}
 			// Proportionally reduce seizedAssets so liquidator cannot seize excess equity when debt is capped.
 			qSeize, okQ := math.QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals, rec.Params.LLTVBps)
-			if !okQ {
+			if !okQ || qSeize == 0 {
 				panic(types.ErrInvalidAmount)
 			}
 			if qSeize >= pos.Collateral {
@@ -669,11 +712,14 @@ func Liquidate(
 				seizedAssets = qSeize
 				clampedToCollateral = false
 			}
-		} else if repaidShares == rec.State.TotalBorrowShares && repaidAssets < rec.State.TotalBorrowAssets {
-			if repaidShares > 1 {
-				repaidShares--
-			} else {
-				repaidAssets = rec.State.TotalBorrowAssets
+		} else {
+			clampedToCollateral = seizedAssets == pos.Collateral && pos.BorrowShares > repaidShares
+			if repaidShares == rec.State.TotalBorrowShares && repaidAssets < rec.State.TotalBorrowAssets {
+				if repaidShares > 1 {
+					repaidShares--
+				} else {
+					repaidAssets = rec.State.TotalBorrowAssets
+				}
 			}
 		}
 	} else {
@@ -691,12 +737,12 @@ func Liquidate(
 		}
 		var okQ bool
 		seizedAssets, okQ = math.QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals, rec.Params.LLTVBps)
-		if !okQ {
+		if !okQ || seizedAssets == 0 {
 			panic(types.ErrInvalidAmount)
 		}
-		if seizedAssets > pos.Collateral {
+		if seizedAssets >= pos.Collateral {
 			seizedAssets = pos.Collateral
-			clampedToCollateral = true
+			clampedToCollateral = pos.BorrowShares > repaidShares
 		}
 	}
 
@@ -716,6 +762,17 @@ func Liquidate(
 
 	pos.Collateral -= seizedAssets
 	pos.BorrowShares -= repaidShares
+
+	// Sweep worthless dust collateral (< 1 unit of loan value) with bad-debt absorption
+	// so attackers cannot pin zombie bad debt behind 1 wei of collateral.
+	if pos.Collateral > 0 && pos.BorrowShares > 0 {
+		remVal, remOk := math.CollateralValueInLoan(pos.Collateral, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals)
+		if remOk && remVal == 0 {
+			keeperSeize += pos.Collateral
+			seizedAssets += pos.Collateral
+			pos.Collateral = 0
+		}
+	}
 
 	rec.State.TotalBorrowShares -= repaidShares
 	rec.State.TotalBorrowAssets = fp.SatSubU64(rec.State.TotalBorrowAssets, repaidAssets)
@@ -738,13 +795,14 @@ func Liquidate(
 		covered := fp.MinU64(badDebtAssets, rec.State.InsuranceReserve)
 		if covered > 0 {
 			rec.State.InsuranceReserve -= covered
-			// covered reduces bad debt without reducing TotalSupplyAssets; note loan escrow loses nothing
-			// because InsuranceReserve already held real backing in loan escrow!
 		}
 		// Step 2: Socialize any remaining uncovered bad debt strictly inside THIS market
 		uncovered := badDebtAssets - covered
 		if uncovered > 0 {
 			rec.State.TotalSupplyAssets = fp.SatSubU64(rec.State.TotalSupplyAssets, uncovered)
+			if rec.State.TotalSupplyAssets == 0 && rec.State.TotalSupplyShares > 0 {
+				rec.State.SupplyPaused = true
+			}
 		}
 	}
 
@@ -785,9 +843,13 @@ func FlashLoan(
 	if flashLoanActive || reentrancyDepth != 0 {
 		panic(types.ErrReentrancy)
 	}
+	rejectUnexpectedSend(cur)
+	key := "grc20:" + tokenKey
 	flashLoanActive = true
+	flashLoanAssetKey = key
 	defer func() {
 		flashLoanActive = false
+		flashLoanAssetKey = ""
 	}()
 
 	if amount == 0 || receiver == nil {
@@ -805,7 +867,6 @@ func FlashLoan(
 		panic(types.ErrInsufficientLiq)
 	}
 	preBal := uint64(preSigned)
-	key := "grc20:" + tokenKey
 	preExpected := getTreeU64(&expectedEscrow, key)
 	preSurplus := fp.SatSubU64(preBal, preExpected)
 

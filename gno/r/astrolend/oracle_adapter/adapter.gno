@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gno.land/p/astrooracle/types_v2"
+	"gno.land/p/astrolend/fp"
 	"gno.land/p/astrolend/interfaces"
 	"gno.land/p/astrolend/types"
 	"gno.land/p/nt/avl/v0"
@@ -34,17 +35,19 @@ type FeedPolicy struct {
 	FixedUSD8        uint64 // > 0 for fixed-peg Phase 1 AUSD/USD (100_000_000)
 	DepegGuardFeedID string // optional external feed e.g. "USDC/USD"
 	MinDepegGuard8   uint64 // minimum USD8 floor for DepegGuardFeedID
+	MaxDepegGuard8   uint64 // optional upper USD8 ceiling for DepegGuardFeedID
 }
 
 type astroOracle struct{}
 
 var (
-	selfAddr  address
-	admin     address
-	guardian  address
-	paused    bool
-	policies  avl.Tree // feedID -> *FeedPolicy
-	feedOrder []string
+	selfAddr     address
+	admin        address
+	pendingAdmin address
+	guardian     address
+	paused       bool
+	policies     avl.Tree // feedID -> *FeedPolicy
+	feedOrder    []string
 )
 
 func init(cur realm) {
@@ -70,8 +73,34 @@ func assertAdminOrGuardian(cur realm) {
 	}
 }
 
-func Address() address { return selfAddr }
-func Admin() address   { return admin }
+func Address() address      { return selfAddr }
+func Admin() address        { return admin }
+func PendingAdmin() address { return pendingAdmin }
+func Guardian() address     { return guardian }
+
+func ProposeAdmin(cur realm, candidate address) {
+	assertAdmin(cur)
+	if !candidate.IsValid() || candidate == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	pendingAdmin = candidate
+	chain.Emit("OracleAdapterAdminProposed", "admin", admin.String(), "candidate", candidate.String())
+}
+
+func AcceptAdmin(cur realm) {
+	if !pendingAdmin.IsValid() || cur.Previous().Address() != pendingAdmin {
+		panic(types.ErrUnauthorized)
+	}
+	old := admin
+	admin = pendingAdmin
+	pendingAdmin = address("")
+	chain.Emit("OracleAdapterAdminAccepted", "old", old.String(), "new", admin.String())
+}
+
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
 
 func SetGuardian(cur realm, g address) {
 	assertAdmin(cur)
@@ -79,10 +108,15 @@ func SetGuardian(cur realm, g address) {
 		panic(types.ErrInvalidConfig)
 	}
 	guardian = g
+	chain.Emit("OracleAdapterGuardianSet", "guardian", g.String())
 }
 
 func SetPaused(cur realm, p bool) {
-	assertAdminOrGuardian(cur)
+	if !p {
+		assertAdmin(cur)
+	} else {
+		assertAdminOrGuardian(cur)
+	}
 	paused = p
 	chain.Emit("OracleAdapterPaused", "paused", strconv.FormatBool(p))
 }
@@ -106,12 +140,17 @@ func ConfigureFeed(cur realm, feedID string, maxAgeSec, safeModeStaleSec int64, 
 		MaxDevOverrideBp: maxDevOverrideBp,
 	}
 	savePolicy(feedID, pol)
+	chain.Emit("OracleFeedConfigured", "feed_id", feedID, "max_age", strconv.FormatInt(maxAgeSec, 10), "safe_stale", strconv.FormatInt(safeModeStaleSec, 10))
 }
 
 func ConfigureFixedPegFeed(cur realm, feedID string, fixedUSD8 uint64, guardFeedID string, minGuardUSD8 uint64) {
 	assertAdmin(cur)
 	if feedID == "" || fixedUSD8 == 0 {
 		panic(types.ErrInvalidConfig)
+	}
+	var maxGuard uint64
+	if guardFeedID != "" && minGuardUSD8 > 0 && fixedUSD8 > minGuardUSD8 {
+		maxGuard = fixedUSD8 + (fixedUSD8 - minGuardUSD8)
 	}
 	pol := &FeedPolicy{
 		FeedID:           feedID,
@@ -120,8 +159,10 @@ func ConfigureFixedPegFeed(cur realm, feedID string, fixedUSD8 uint64, guardFeed
 		FixedUSD8:        fixedUSD8,
 		DepegGuardFeedID: guardFeedID,
 		MinDepegGuard8:   minGuardUSD8,
+		MaxDepegGuard8:   maxGuard,
 	}
 	savePolicy(feedID, pol)
+	chain.Emit("OracleFixedPegConfigured", "feed_id", feedID, "fixed_usd8", strconv.FormatUint(fixedUSD8, 10), "guard", guardFeedID)
 }
 
 func RegisterInCore(cur realm, oracleID string) {
@@ -152,7 +193,21 @@ func checkPriceFormat(pd types_v2.PriceData) bool {
 	return pd.Decimals == 8 && pd.Price > 0 && pd.Timestamp > 0
 }
 
+// VerifyFreshSingleFeed verifies a single feed without "||" pair splitting and optionally
+// enforces a stricter maxAgeOverrideSec ceiling (e.g. 45s on swap_desk_v2).
+func VerifyFreshSingleFeed(cur realm, feedID, obs string, maxAgeOverrideSec int64) (uint64, bool) {
+	if paused || oracle_v2.IsPaused() {
+		return 0, false
+	}
+	singleObs, _ := splitObsPair(obs)
+	return verifySingleFeedWithMaxAge(cur, feedID, singleObs, maxAgeOverrideSec)
+}
+
 func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
+	return verifySingleFeedWithMaxAge(cur, feedID, obs, 0)
+}
+
+func verifySingleFeedWithMaxAge(cur realm, feedID, obs string, maxAgeOverrideSec int64) (uint64, bool) {
 	pol := getPolicy(feedID)
 	now := time.Now().Unix()
 
@@ -162,32 +217,45 @@ func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
 			var gp uint64
 			var gOk bool
 			if obs != "" {
-				gp, gOk = verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, guardPol.MaxAgeSec, pol.MaxDevOverrideBp, now)
+				gp, gOk = verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, guardPol.MaxAgeSec, guardPol.MaxDevOverrideBp, now, maxAgeOverrideSec)
 			} else {
-				if paused || oracle_v2.IsPaused() {
+				if paused || oracle_v2.IsPaused() || isFeedPausedInOracle(pol.DepegGuardFeedID) {
 					return 0, false
 				}
-				pd, err := oracle_v2.GetPriceStrict(pol.DepegGuardFeedID, guardPol.MaxAgeSec)
+				effAge := guardPol.MaxAgeSec
+				if maxAgeOverrideSec > 0 && (effAge <= 0 || maxAgeOverrideSec < effAge) {
+					effAge = maxAgeOverrideSec
+				}
+				pd, err := oracle_v2.GetPriceStrict(pol.DepegGuardFeedID, effAge)
 				if err == nil && checkPriceFormat(pd) {
 					gp, gOk = pd.Price, true
 				}
 			}
-			if !gOk || (pol.MinDepegGuard8 > 0 && gp < pol.MinDepegGuard8) {
+			if !gOk {
 				return 0, false
+			}
+			// Non-freezing depeg valuation: if guard drops below MinDepegGuard8, return min(FixedUSD8, gp)
+			// so Liquidate remains live while IsSafeMode() blocks new borrows/swaps.
+			if pol.MinDepegGuard8 > 0 && gp < pol.MinDepegGuard8 {
+				return fp.MinU64(pol.FixedUSD8, gp), true
 			}
 		}
 		return pol.FixedUSD8, true
 	}
 
-	return verifyOracleFeed(cur, feedID, obs, pol.MaxAgeSec, pol.MaxDevOverrideBp, now)
+	return verifyOracleFeed(cur, feedID, obs, pol.MaxAgeSec, pol.MaxDevOverrideBp, now, maxAgeOverrideSec)
 }
 
-func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverride uint64, now int64) (uint64, bool) {
+func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverride uint64, now int64, maxAgeOverrideSec int64) (uint64, bool) {
 	if paused || oracle_v2.IsPaused() || isFeedPausedInOracle(feedID) {
 		return 0, false
 	}
+	effMaxAge := maxAgeSec
+	if maxAgeOverrideSec > 0 && (effMaxAge <= 0 || maxAgeOverrideSec < effMaxAge) {
+		effMaxAge = maxAgeOverrideSec
+	}
 	if obs == "" {
-		pd, err := oracle_v2.GetPriceStrict(feedID, maxAgeSec)
+		pd, err := oracle_v2.GetPriceStrict(feedID, effMaxAge)
 		if err != nil || !checkPriceFormat(pd) {
 			return 0, false
 		}
@@ -198,24 +266,27 @@ func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverrid
 	var minTs int64
 	if prevErr == nil && prev.Timestamp > 0 {
 		minTs = prev.Timestamp
+		if minTs > now {
+			minTs = now
+		}
 	}
-	pd, err := oracle_v2.VerifyAndUpdateIfNewer(cross(cur), feedID, obs, minTs, maxAgeSec)
+	pd, err := oracle_v2.VerifyAndUpdateIfNewer(cross(cur), feedID, obs, minTs, effMaxAge)
 	if err != nil || !checkPriceFormat(pd) {
 		return 0, false
 	}
-	// GNO-C4 stateless deviation guard when oracle_v2 returns RoundID == 0
-	if pd.RoundID == 0 && prevErr == nil && prev.Price > 0 {
-		if pd.Timestamp < prev.Timestamp || (pd.Timestamp == prev.Timestamp && pd.Price != prev.Price) {
+	if maxAgeOverrideSec > 0 && now > pd.Timestamp && now-pd.Timestamp > maxAgeOverrideSec {
+		return 0, false
+	}
+	// GNO-C4 stateless guard: on ErrReplayTimestamp (RoundID == 0), ONLY accept an exact match
+	// to the already-committed oracle_v2 round so mixed-age signer subsets cannot bypass TWAP checks.
+	if pd.RoundID == 0 {
+		if prevErr != nil || prev.Price == 0 || pd.Timestamp != prev.Timestamp || pd.Price != prev.Price {
 			return 0, false
 		}
-		maxDev := devOverride
-		if maxDev == 0 {
-			eff, effErr := oracle_v2.EffectiveMaxDeviationBps(feedID, now)
-			if effErr == nil {
-				maxDev = eff
-			}
-		}
-		if maxDev > 0 && types_v2.DeviationBps(prev.Price, pd.Price) > maxDev {
+	}
+	// Enforce MaxDevOverrideBp unconditionally on BOTH new rounds and stateless matches.
+	if devOverride > 0 && prevErr == nil && prev.Price > 0 {
+		if types_v2.DeviationBps(prev.Price, pd.Price) > devOverride {
 			return 0, false
 		}
 	}
@@ -310,7 +381,8 @@ func (a *astroOracle) IsSafeMode(feedID string) bool {
 			pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
 			if err != nil || !checkPriceFormat(pd) ||
 				(now > pd.Timestamp && now-pd.Timestamp > guardPol.SafeModeStaleSec) ||
-				(pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
+				(pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) ||
+				(pol.MaxDepegGuard8 > 0 && pd.Price > pol.MaxDepegGuard8) {
 				return true
 			}
 		}

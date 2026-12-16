@@ -197,9 +197,12 @@ func TestSelfRepayingLPLoanAndNonDestructiveLiquidation(cur realm, t *testing.T)
 	}); rDust == nil {
 		t.Fatal("expected <$10 dust pledge to panic MinPledgeUSD6")
 	}
-	CancelReservePledge(cross(cur), dustLockID)
-	setCtx(Admin(), t0+2)
-	RescueUnpledgedLock(cross(cur), dustLockID, alice)
+	if rCancel := revive(func() {
+		CancelReservePledge(cross(cur), dustLockID)
+	}); rCancel == nil {
+		t.Fatal("expected CancelReservePledge after ownership transfer to selfAddr to panic ErrInvalidLock")
+	}
+	ReclaimUnpledgedLock(cross(cur), dustLockID)
 
 	setCtx(alice, t0+2)
 	core_v1.SupplyCollateral(cross(cur), mktAllp, shares, alice, "")

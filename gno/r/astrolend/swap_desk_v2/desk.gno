@@ -13,6 +13,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"gno.land/p/astrolend/fp"
 	"gno.land/p/astrolend/math"
@@ -33,25 +34,32 @@ const (
 )
 
 type DeskAsset struct {
-	AssetID      string
-	Kind         types.AssetKind
-	TokenKey     string
-	Decimals     uint8
-	FeedID       string
-	OracleSource string // "adapter" | "perp_nav"
-	SpreadBps    uint64
-	MaxSwapAusd  uint64
-	Enabled      bool
+	AssetID            string
+	Kind               types.AssetKind
+	TokenKey           string
+	Decimals           uint8
+	FeedID             string
+	OracleSource       string // "adapter" | "perp_nav"
+	PoRReserveID       string // optional PoR reserve ID ("" skips asset reserve check)
+	SpreadBps          uint64
+	MaxSwapAusd        uint64
+	MaxEpochVolumeAusd uint64 // 0 = fallback to MaxSwapAusd * 5 or unlimited if MaxSwapAusd == 0
+	EpochStart         int64
+	EpochUsedAusd      uint64
+	Enabled            bool
 }
 
 var (
-	selfAddr        address
-	admin           address
-	pendingAdmin    address
-	guardian        address
-	ausdFeedID      string
-	paused          bool
-	reentrancyDepth int
+	selfAddr         address
+	admin            address
+	pendingAdmin     address
+	guardian         address
+	ausdFeedID       string
+	ausdPoRReserveID string
+	deskMaxAgeSec    int64
+	epochDurationSec int64
+	paused           bool
+	reentrancyDepth  int
 
 	authorizedCallers avl.Tree // address -> bool (router_v3, adp_astrolock_v2, etc.)
 	assets            avl.Tree // assetID -> *DeskAsset
@@ -71,6 +79,9 @@ func init(cur realm) {
 	admin = deployer
 	guardian = deployer
 	ausdFeedID = "AUSD/USD"
+	ausdPoRReserveID = ""
+	deskMaxAgeSec = 45
+	epochDurationSec = 300
 }
 
 func Address() address                     { return selfAddr }
@@ -102,7 +113,7 @@ func assertAuthorizedCaller(cur realm) {
 func rejectUnexpectedSend(cur realm) {
 	// Only enforce against direct user calls; cross-realm callers (e.g. router_v3.LeverageLong
 	// accepting native ugnot collateral from OriginCaller) share the same tx OriginSend.
-	if cur.Previous().IsUserCall() && unsafe.OriginSend().AmountOf("ugnot") > 0 {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
 		panic(types.ErrInvalidAmount)
 	}
 }
@@ -185,9 +196,40 @@ func SetGuardian(cur realm, g address) {
 }
 
 func SetPaused(cur realm, p bool) {
-	assertAdminOrGuardian(cur)
+	if !p {
+		assertAdmin(cur)
+	} else {
+		assertAdminOrGuardian(cur)
+	}
 	paused = p
 	chain.Emit("SwapDeskPaused", "paused", strconv.FormatBool(p))
+}
+
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
+
+func SetDeskRiskParams(cur realm, maxAgeSec, epochDurSec int64, ausdPorID string) {
+	assertAdmin(cur)
+	if maxAgeSec < 10 || maxAgeSec > 300 || epochDurSec < 30 || epochDurSec > 86_400 {
+		panic(types.ErrInvalidConfig)
+	}
+	deskMaxAgeSec = maxAgeSec
+	epochDurationSec = epochDurSec
+	ausdPoRReserveID = ausdPorID
+	chain.Emit("SwapDeskRiskParamsUpdated", "max_age_sec", strconv.FormatInt(maxAgeSec, 10), "epoch_dur_sec", strconv.FormatInt(epochDurSec, 10))
+}
+
+func ConfigureAssetRisk(cur realm, assetID, porReserveID string, maxEpochVolAusd uint64) {
+	assertAdmin(cur)
+	cfg := getAsset(assetID)
+	if cfg == nil {
+		panic(types.ErrUnlistedModule)
+	}
+	cfg.PoRReserveID = porReserveID
+	cfg.MaxEpochVolumeAusd = maxEpochVolAusd
+	chain.Emit("SwapDeskAssetRiskUpdated", "asset_id", assetID, "por_reserve_id", porReserveID, "max_epoch_ausd", strconv.FormatUint(maxEpochVolAusd, 10))
 }
 
 func SetAusdFeedID(cur realm, feedID string) {
@@ -248,19 +290,43 @@ func ConfigureAsset(
 		panic(types.ErrInvalidConfig)
 	}
 
-	if !assets.Has(assetID) {
+	var porID string
+	var maxEpochVol uint64
+	var epochStart int64
+	var epochUsed uint64
+	if prev := getAsset(assetID); prev != nil {
+		if prev.Kind != k || prev.TokenKey != tokenKey || prev.Decimals != decimals {
+			hasInv := false
+			if prev.Kind == types.AssetNativeUgnot {
+				hasInv = expectedUgnot > 0
+			} else {
+				hasInv = getInv(assetID) > 0
+			}
+			if hasInv {
+				panic(types.ErrInvalidConfig)
+			}
+		}
+		porID = prev.PoRReserveID
+		maxEpochVol = prev.MaxEpochVolumeAusd
+		epochStart = prev.EpochStart
+		epochUsed = prev.EpochUsedAusd
+	} else {
 		assetOrder = append(assetOrder, assetID)
 	}
 	assets.Set(assetID, &DeskAsset{
-		AssetID:      assetID,
-		Kind:         k,
-		TokenKey:     tokenKey,
-		Decimals:     decimals,
-		FeedID:       feedID,
-		OracleSource: oracleSource,
-		SpreadBps:    spreadBps,
-		MaxSwapAusd:  maxSwapAusd,
-		Enabled:      enabled,
+		AssetID:            assetID,
+		Kind:               k,
+		TokenKey:           tokenKey,
+		Decimals:           decimals,
+		FeedID:             feedID,
+		OracleSource:       oracleSource,
+		PoRReserveID:       porID,
+		SpreadBps:          spreadBps,
+		MaxSwapAusd:        maxSwapAusd,
+		MaxEpochVolumeAusd: maxEpochVol,
+		EpochStart:         epochStart,
+		EpochUsedAusd:      epochUsed,
+		Enabled:            enabled,
 	})
 	chain.Emit("SwapDeskAssetConfigured", "asset_id", assetID, "feed_id", feedID, "enabled", strconv.FormatBool(enabled))
 }
@@ -438,36 +504,112 @@ func pushAssetTo(cur realm, cfg *DeskAsset, to address, amount uint64) {
 
 // ---------------------------------------------------------------- Oracle-Priced Atomic Swaps
 
-func resolveVerifiedPrices(cur realm, cfg *DeskAsset, packedObs string) (uint64, uint64) {
+func splitObsPair(packedObs string) (string, string) {
+	idx := strings.Index(packedObs, "||")
+	if idx < 0 {
+		return packedObs, ""
+	}
+	return packedObs[:idx], packedObs[idx+2:]
+}
+
+func checkAndRecordEpochVolume(cfg *DeskAsset, ausdAmt uint64) {
+	effCap := cfg.MaxEpochVolumeAusd
+	if effCap == 0 && cfg.MaxSwapAusd > 0 {
+		if cfg.MaxSwapAusd <= fp.MaxUint64/5 {
+			effCap = cfg.MaxSwapAusd * 5
+		}
+	}
+	if effCap == 0 {
+		return
+	}
+	now := time.Now().Unix()
+	if cfg.EpochStart == 0 || now < cfg.EpochStart || now-cfg.EpochStart >= epochDurationSec {
+		cfg.EpochStart = now
+		cfg.EpochUsedAusd = 0
+	}
+	next, ok := fp.AddU64(cfg.EpochUsedAusd, ausdAmt)
+	if !ok || next > effCap {
+		panic(types.ErrBorrowCapExceeded)
+	}
+	cfg.EpochUsedAusd = next
+}
+
+func resolveVerifiedPrices(cur realm, cfg *DeskAsset, packedObs string, isSellToUser bool) (uint64, uint64) {
+	if strings.TrimSpace(packedObs) == "" {
+		panic(types.ErrStalePrice)
+	}
+	baseOra := oracle_adapter.OracleHandle()
+	if cfg.PoRReserveID != "" {
+		baseOra.AssertBridgeHealthy(cfg.PoRReserveID)
+	}
+	if ausdPoRReserveID != "" {
+		baseOra.AssertBridgeHealthy(ausdPoRReserveID)
+	}
+
+	assetObs, loanObs := splitObsPair(packedObs)
+	ausdUSD8, okA := oracle_adapter.VerifyFreshSingleFeed(cross(cur), ausdFeedID, loanObs, deskMaxAgeSec)
+	if !okA || ausdUSD8 == 0 {
+		panic(types.ErrStalePrice)
+	}
+
 	if cfg.OracleSource == "perp_nav" {
+		usdcUSD8 := fp.PriceScale
+		if guardFeed := adp_perp_lp.DepegGuardFeedID(); guardFeed != "" {
+			var okU bool
+			usdcUSD8, okU = oracle_adapter.VerifyFreshSingleFeed(cross(cur), guardFeed, assetObs, deskMaxAgeSec)
+			if !okU || usdcUSD8 == 0 {
+				panic(types.ErrStalePrice)
+			}
+		}
 		ora := adp_perp_lp.OracleHandle()
-		if ora.IsSafeMode(cfg.FeedID) || ora.IsSafeMode(ausdFeedID) {
+		if ora.IsSafeMode(cfg.FeedID) || baseOra.IsSafeMode(ausdFeedID) {
 			panic(types.ErrOracleSafeMode)
 		}
-		assetUSD8, ausdUSD8, ok := ora.GetPriceUSD8(cross(cur), cfg.FeedID, ausdFeedID, packedObs)
-		if !ok || assetUSD8 == 0 || ausdUSD8 == 0 {
+		var assetUSD8 uint64
+		var okN bool
+		if isSellToUser {
+			assetUSD8, okN = adp_perp_lp.QuoteTrancheRawNavUSD8(cfg.TokenKey == "salp", usdcUSD8)
+		} else {
+			assetUSD8, okN = adp_perp_lp.QuoteTrancheNavUSD8(cfg.TokenKey == "salp", usdcUSD8)
+		}
+		if !okN || assetUSD8 == 0 {
 			panic(types.ErrStalePrice)
 		}
 		return assetUSD8, ausdUSD8
 	}
-	if strings.TrimSpace(packedObs) == "" {
+
+	assetUSD8, okC := oracle_adapter.VerifyFreshSingleFeed(cross(cur), cfg.FeedID, assetObs, deskMaxAgeSec)
+	if !okC || assetUSD8 == 0 {
 		panic(types.ErrStalePrice)
 	}
-	ora := oracle_adapter.OracleHandle()
-	if ora.IsSafeMode(cfg.FeedID) || ora.IsSafeMode(ausdFeedID) {
+	if baseOra.IsSafeMode(cfg.FeedID) || baseOra.IsSafeMode(ausdFeedID) {
 		panic(types.ErrOracleSafeMode)
-	}
-	assetUSD8, ausdUSD8, ok := ora.GetPriceUSD8(cross(cur), cfg.FeedID, ausdFeedID, packedObs)
-	if !ok || assetUSD8 == 0 || ausdUSD8 == 0 {
-		panic(types.ErrStalePrice)
 	}
 	return assetUSD8, ausdUSD8
 }
 
-func resolveReadOnlyPrices(cfg *DeskAsset) (uint64, uint64, bool) {
+func resolveReadOnlyPrices(cfg *DeskAsset, isSellToUser bool) (uint64, uint64, bool) {
 	if cfg.OracleSource == "perp_nav" {
-		a, l, stale := adp_perp_lp.OracleHandle().GetPriceReadOnly(cfg.FeedID, ausdFeedID)
-		return a, l, stale
+		_, ausdUSD8, staleA := oracle_adapter.OracleHandle().GetPriceReadOnly(ausdFeedID, ausdFeedID)
+		usdcUSD8 := fp.PriceScale
+		guardStale := false
+		if guardFeed := adp_perp_lp.DepegGuardFeedID(); guardFeed != "" {
+			g, _, st := oracle_adapter.OracleHandle().GetPriceReadOnly(guardFeed, guardFeed)
+			if st || g == 0 {
+				guardStale = true
+			} else {
+				usdcUSD8 = g
+			}
+		}
+		var assetUSD8 uint64
+		var okN bool
+		if isSellToUser {
+			assetUSD8, okN = adp_perp_lp.QuoteTrancheRawNavUSD8(cfg.TokenKey == "salp", usdcUSD8)
+		} else {
+			assetUSD8, okN = adp_perp_lp.QuoteTrancheNavUSD8(cfg.TokenKey == "salp", usdcUSD8)
+		}
+		safe := adp_perp_lp.OracleHandle().IsSafeMode(cfg.FeedID)
+		return assetUSD8, ausdUSD8, staleA || guardStale || !okN || safe
 	}
 	a, l, stale := oracle_adapter.OracleHandle().GetPriceReadOnly(cfg.FeedID, ausdFeedID)
 	return a, l, stale
@@ -490,8 +632,9 @@ func SwapAusdToAsset(cur realm, assetID string, ausdIn, minAssetOut uint64, pack
 	if cfg.MaxSwapAusd > 0 && ausdIn > cfg.MaxSwapAusd {
 		panic(types.ErrBorrowCapExceeded)
 	}
+	checkAndRecordEpochVolume(cfg, ausdIn)
 
-	assetUSD8, ausdUSD8 := resolveVerifiedPrices(cur, cfg, packedObs)
+	assetUSD8, ausdUSD8 := resolveVerifiedPrices(cur, cfg, packedObs, true)
 	grossOut, ok := math.CollateralValueInLoan(ausdIn, ausdUSD8, assetUSD8, 6, cfg.Decimals)
 	if !ok || grossOut == 0 {
 		panic(types.ErrInvalidAmount)
@@ -540,7 +683,7 @@ func SwapAssetToAusd(cur realm, assetID string, assetIn, minAusdOut uint64, pack
 		rejectUnexpectedSend(cur)
 	}
 
-	assetUSD8, ausdUSD8 := resolveVerifiedPrices(cur, cfg, packedObs)
+	assetUSD8, ausdUSD8 := resolveVerifiedPrices(cur, cfg, packedObs, false)
 	grossAusd, ok := math.CollateralValueInLoan(assetIn, assetUSD8, ausdUSD8, cfg.Decimals, 6)
 	if !ok || grossAusd == 0 {
 		panic(types.ErrInvalidAmount)
@@ -555,6 +698,7 @@ func SwapAssetToAusd(cur realm, assetID string, assetIn, minAusdOut uint64, pack
 	if cfg.MaxSwapAusd > 0 && ausdOut > cfg.MaxSwapAusd {
 		panic(types.ErrBorrowCapExceeded)
 	}
+	checkAndRecordEpochVolume(cfg, ausdOut)
 	if ausdOut > expectedAusd {
 		panic(types.ErrInsufficientLiq)
 	}
@@ -575,7 +719,7 @@ func QuoteAusdToAsset(assetID string, ausdIn uint64) (uint64, bool) {
 	if cfg == nil || !cfg.Enabled || ausdIn == 0 {
 		return 0, false
 	}
-	assetUSD8, ausdUSD8, stale := resolveReadOnlyPrices(cfg)
+	assetUSD8, ausdUSD8, stale := resolveReadOnlyPrices(cfg, true)
 	if stale || assetUSD8 == 0 || ausdUSD8 == 0 {
 		return 0, false
 	}
@@ -592,7 +736,7 @@ func QuoteAssetToAusd(assetID string, assetIn uint64) (uint64, bool) {
 	if cfg == nil || !cfg.Enabled || assetIn == 0 {
 		return 0, false
 	}
-	assetUSD8, ausdUSD8, stale := resolveReadOnlyPrices(cfg)
+	assetUSD8, ausdUSD8, stale := resolveReadOnlyPrices(cfg, false)
 	if stale || assetUSD8 == 0 || ausdUSD8 == 0 {
 		return 0, false
 	}

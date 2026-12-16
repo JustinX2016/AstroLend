@@ -108,9 +108,11 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		return store.ProtocolSnapshot{}, err
 	}
 
+	var degraded []string
 	var coreInv store.InvariantResult
 	if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".CheckInvariantsJSON()", &coreInv); err != nil {
 		coreInv = prev.CoreInvariant
+		degraded = append(degraded, "core_invariant")
 	}
 
 	vaultSnap := prev.Vault
@@ -119,12 +121,15 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		var tmpV store.VaultSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".ExportVaultJSON()", &tmpV); err != nil {
 			s.cfg.Logger.Printf("indexer: warn vault export: %v", err)
+			degraded = append(degraded, "vault")
 		} else {
 			vaultSnap = tmpV
 		}
 		var tmpVI store.InvariantResult
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".CheckInvariantsJSON()", &tmpVI); err == nil {
 			vaultInv = tmpVI
+		} else {
+			degraded = append(degraded, "vault_invariant")
 		}
 	}
 
@@ -132,6 +137,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 	if s.cfg.RegistryRealm != "" {
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.RegistryRealm+".ExportRegistryJSON()", &regSnap); err != nil {
 			s.cfg.Logger.Printf("indexer: warn registry export: %v", err)
+			degraded = append(degraded, "registry")
 		}
 	}
 
@@ -139,6 +145,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 	if s.cfg.OracleAdapterRealm != "" {
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap); err != nil {
 			s.cfg.Logger.Printf("indexer: warn oracle_adapter export: %v", err)
+			degraded = append(degraded, "oracle_adapter")
 		}
 	}
 
@@ -149,8 +156,14 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 			if sJSON, uErr := gno.UnwrapGnoString(raw); uErr == nil {
 				if parsed, pErr := oracle.ParsePoRRealmJSON(sJSON); pErr == nil {
 					porSnap = parsed
+				} else {
+					degraded = append(degraded, "por")
 				}
+			} else {
+				degraded = append(degraded, "por")
 			}
+		} else {
+			degraded = append(degraded, "por")
 		}
 	}
 
@@ -173,6 +186,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		var perpSnap store.PerpAdapterSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpPerpLpRealm+".ExportPerpAdapterJSON()", &perpSnap); err != nil {
 			s.cfg.Logger.Printf("indexer: warn adp_perp_lp export: %v", err)
+			degraded = append(degraded, "adp_perp_lp")
 		} else {
 			if perpSnap.SalpNavUSD8 > 0 {
 				adapterPrice["SALP/USD"] = perpSnap.SalpNavUSD8
@@ -187,6 +201,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		var tmp store.AstroLockAdapterSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpAstroLockRealm+".ExportAstroLockAdapterJSON()", &tmp); err != nil {
 			s.cfg.Logger.Printf("indexer: warn adp_astrolock export: %v", err)
+			degraded = append(degraded, "adp_astrolock")
 		} else {
 			lockSnap = &tmp
 			if tmp.AllpValid && tmp.AllpNavUSD8 > 0 {
@@ -236,12 +251,15 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		var spTmp store.StoragePoolSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spTmp); err != nil {
 			s.cfg.Logger.Printf("indexer: warn storage_pool export: %v", err)
+			degraded = append(degraded, "storage_pool")
 		} else {
 			storagePoolSnap = &spTmp
 		}
 		var spInv store.InvariantResult
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".CheckInvariantsJSON()", &spInv); err == nil {
 			storagePoolInv = &spInv
+		} else {
+			degraded = append(degraded, "storage_pool_invariant")
 		}
 	}
 
@@ -250,6 +268,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		var bdTmp store.TTLBoardSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLDemoRealm+".ExportBoardJSON()", &bdTmp); err != nil {
 			s.cfg.Logger.Printf("indexer: warn ttl_demo export: %v", err)
+			degraded = append(degraded, "ttl_demo")
 		} else {
 			ttlBoardSnap = &bdTmp
 		}
@@ -274,6 +293,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		CoreInvariant:        coreInv,
 		VaultInvariant:       vaultInv,
 		StoragePoolInvariant: storagePoolInv,
+		DegradedSubsystems:   degraded,
 	}
 
 	if err := s.cfg.Store.Save(snap); err != nil {

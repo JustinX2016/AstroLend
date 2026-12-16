@@ -19,19 +19,39 @@ const (
 // ---------------------------------------------------------------- Virtual Share Accounting
 
 func ToSharesDown(assets, totalAssets, totalShares uint64) (uint64, bool) {
-	return fp.MulDivDown(assets, totalShares+fp.VirtualShares, totalAssets+fp.VirtualAssets)
+	s, ok1 := fp.AddU64(totalShares, fp.VirtualShares)
+	a, ok2 := fp.AddU64(totalAssets, fp.VirtualAssets)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return fp.MulDivDown(assets, s, a)
 }
 
 func ToSharesUp(assets, totalAssets, totalShares uint64) (uint64, bool) {
-	return fp.MulDivUp(assets, totalShares+fp.VirtualShares, totalAssets+fp.VirtualAssets)
+	s, ok1 := fp.AddU64(totalShares, fp.VirtualShares)
+	a, ok2 := fp.AddU64(totalAssets, fp.VirtualAssets)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return fp.MulDivUp(assets, s, a)
 }
 
 func ToAssetsDown(shares, totalAssets, totalShares uint64) (uint64, bool) {
-	return fp.MulDivDown(shares, totalAssets+fp.VirtualAssets, totalShares+fp.VirtualShares)
+	a, ok1 := fp.AddU64(totalAssets, fp.VirtualAssets)
+	s, ok2 := fp.AddU64(totalShares, fp.VirtualShares)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return fp.MulDivDown(shares, a, s)
 }
 
 func ToAssetsUp(shares, totalAssets, totalShares uint64) (uint64, bool) {
-	return fp.MulDivUp(shares, totalAssets+fp.VirtualAssets, totalShares+fp.VirtualShares)
+	a, ok1 := fp.AddU64(totalAssets, fp.VirtualAssets)
+	s, ok2 := fp.AddU64(totalShares, fp.VirtualShares)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return fp.MulDivUp(shares, a, s)
 }
 
 // ---------------------------------------------------------------- Adaptive Curve IRM
@@ -41,7 +61,7 @@ type AdaptiveIRMParams struct {
 	CurveSteepness   uint64 // 4.0e18
 	AdjustSpeedWad   uint64 // 50e18 / SecPerYear (per-sec adaptation speed scaled by WAD)
 	InitRateAtTarget uint64 // 0.04e18 / SecPerYear
-	MinRateAtTarget  uint64 // 0.001e18 / SecPerYear
+	MinRateAtTarget  uint64 // 0.005e18 / SecPerYear
 	MaxRateAtTarget  uint64 // 2.00e18 / SecPerYear
 }
 
@@ -51,7 +71,7 @@ func DefaultAdaptiveIRMParams() AdaptiveIRMParams {
 		CurveSteepness:   4 * fp.WAD,                               // 4.0x
 		AdjustSpeedWad:   uint64(1_585_489_599_188),                // 50e18 / 31_536_000
 		InitRateAtTarget: (40_000_000_000_000_000) / fp.SecPerYear, // 4% APR
-		MinRateAtTarget:  (1_000_000_000_000_000) / fp.SecPerYear,  // 0.1% APR
+		MinRateAtTarget:  (5_000_000_000_000_000) / fp.SecPerYear,  // 0.5% APR
 		MaxRateAtTarget:  (2 * fp.WAD) / fp.SecPerYear,             // 200% APR
 	}
 }
@@ -186,7 +206,8 @@ func ComputeAdaptiveRate(
 	return avgBorrow, rEnd
 }
 
-// ComputeAccruedInterest computes compound borrow interest over dt and protocol fee split.
+// ComputeAccruedInterest computes compound borrow interest over dt (rounded DOWN to prevent
+// per-block ceiling griefing) and protocol fee split, clamping dormant overflows safely.
 func ComputeAccruedInterest(totalBorrowAssets uint64, borrowRatePerSecWad uint64, dt uint64, feeBps uint64) (interest uint64, feeAssets uint64, ok bool) {
 	if dt == 0 || totalBorrowAssets == 0 || borrowRatePerSecWad == 0 {
 		return 0, 0, true
@@ -196,9 +217,11 @@ func ComputeAccruedInterest(totalBorrowAssets uint64, borrowRatePerSecWad uint64
 		// Clamp extreme dormant rate*dt products rather than wedging market exits forever.
 		interest = totalBorrowAssets
 	} else {
-		interest, ok = fp.MulDivU128x64ToU64Ceil(compoundU128, totalBorrowAssets, fp.WAD)
-		if !ok {
-			return 0, 0, false
+		var mOk bool
+		interest, mOk = fp.MulDivU128x64ToU64Floor(compoundU128, totalBorrowAssets, fp.WAD)
+		if !mOk {
+			// Clamp uint64 overflow on long dormant periods so repayments/withdrawals never brick.
+			interest = totalBorrowAssets
 		}
 	}
 	if feeBps > 0 && interest > 0 {
@@ -242,6 +265,50 @@ func CollateralValueInLoan(collAmount, collUSD8, loanUSD8 uint64, collDec, loanD
 	return fp.U128ToU64(q2)
 }
 
+// CollateralValueInLoanUp converts collAmount (collDec) to loan asset units (loanDec),
+// rounding UP so Liquidation Mode A never under-prices seized collateral.
+func CollateralValueInLoanUp(collAmount, collUSD8, loanUSD8 uint64, collDec, loanDec uint8) (uint64, bool) {
+	if collAmount == 0 {
+		return 0, true
+	}
+	if collUSD8 == 0 || loanUSD8 == 0 {
+		return 0, false
+	}
+	prod128 := types_v2.Mul64(collAmount, collUSD8)
+	if loanDec == collDec {
+		return fp.MulDivU128x64ToU64Ceil(prod128, 1, loanUSD8)
+	}
+	if loanDec > collDec {
+		scaleUp, ok := fp.Pow10(loanDec - collDec)
+		if !ok {
+			return 0, false
+		}
+		return fp.MulDivU128x64ToU64Ceil(prod128, scaleUp, loanUSD8)
+	}
+	// ceil(ceil(prod128 / loanUSD8) / scaleDown)
+	scaleDown, ok := fp.Pow10(collDec - loanDec)
+	if !ok {
+		return 0, false
+	}
+	q1, rem1 := prod128.Div64(loanUSD8)
+	if rem1 > 0 {
+		var ov bool
+		q1, ov = q1.Add(types_v2.U128{Lo: 1})
+		if ov {
+			return 0, false
+		}
+	}
+	q2, rem2 := q1.Div64(scaleDown)
+	if rem2 > 0 {
+		var ov bool
+		q2, ov = q2.Add(types_v2.U128{Lo: 1})
+		if ov {
+			return 0, false
+		}
+	}
+	return fp.U128ToU64(q2)
+}
+
 func MaxBorrowable(collValueInLoan, lltvBps uint64) (uint64, bool) {
 	return fp.MulDivDown(collValueInLoan, lltvBps, fp.BpsScale)
 }
@@ -261,7 +328,13 @@ func HealthFactorWad(collAmount, collUSD8, loanUSD8 uint64, collDec, loanDec uin
 		return 0, 0, 0, false
 	}
 	mb, mOk := MaxBorrowable(val, lltvBps)
-	cb, cOk := ToAssetsUp(userBorrowShares, totalBorrowAssets, totalBorrowShares)
+	var cb uint64
+	var cOk bool
+	if userBorrowShares == totalBorrowShares {
+		cb, cOk = totalBorrowAssets, true
+	} else {
+		cb, cOk = ToAssetsUp(userBorrowShares, totalBorrowAssets, totalBorrowShares)
+	}
 	if !mOk || !cOk {
 		return 0, 0, 0, false
 	}

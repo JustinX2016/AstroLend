@@ -146,7 +146,7 @@ export function StoragePoolPage() {
   const ausdPriceUsd8 = pricesUsd8["AUSD/USD"] ?? 100_000_000n;
   const currentRentAprBps = BigInt(pool?.rentAprBps ?? 675);
   const protocolFeeBps = BigInt(pool?.protocolFeeBps ?? 1500);
-  const minCollRatioBps = BigInt(pool?.minCollRatioBps ?? 13_500);
+  const minCollRatioBps = BigInt(pool?.minCollRatioBps ?? 16_000);
 
   const calcStats = useMemo(() => {
     const ug = safeParseUnits(calcGnotStr || "0", 6) ?? 0n;
@@ -322,7 +322,13 @@ export function StoragePoolPage() {
       ],
       feedId: "GNOT/USD",
       build: (caller, packedObs) =>
-        client.buildStorageSweepTx({ caller, leaseId, maxItems: 25, packedObs }),
+        client.buildStorageSweepTx({
+          caller,
+          leaseId,
+          maxItems: 25,
+          minBountyAusd: (bountyEstAusd * 80n) / 100n,
+          packedObs,
+        }),
     });
   };
 
@@ -546,7 +552,7 @@ export function StoragePoolPage() {
                 {formatUnits(calcStats.minCollAusd, 6, 2)} aUSD
               </div>
               <div className="text-[11px] text-slate-500">
-                {((Number(minCollRatioBps) || 13500) / 100).toFixed(0)}% {t.storagePool.minCushionLabel}
+                {((Number(minCollRatioBps) || 16000) / 100).toFixed(0)}% {t.storagePool.minCushionLabel}
               </div>
             </div>
           </div>

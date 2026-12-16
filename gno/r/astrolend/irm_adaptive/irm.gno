@@ -24,6 +24,7 @@ type adaptiveIRM struct{}
 var (
 	selfAddr     address
 	admin        address
+	pendingAdmin address
 	coreAddr     address
 	params       math.AdaptiveIRMParams
 	rateAtTarget avl.Tree // string(MarketID) -> uint64 (per-sec WAD)
@@ -46,8 +47,33 @@ func assertAdmin(cur realm) {
 	}
 }
 
-func Address() address { return selfAddr }
-func Admin() address   { return admin }
+func Address() address      { return selfAddr }
+func Admin() address        { return admin }
+func PendingAdmin() address { return pendingAdmin }
+
+func ProposeAdmin(cur realm, candidate address) {
+	assertAdmin(cur)
+	if !candidate.IsValid() || candidate == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	pendingAdmin = candidate
+	chain.Emit("IRMAdminProposed", "admin", admin.String(), "candidate", candidate.String())
+}
+
+func AcceptAdmin(cur realm) {
+	if !pendingAdmin.IsValid() || cur.Previous().Address() != pendingAdmin {
+		panic(types.ErrUnauthorized)
+	}
+	old := admin
+	admin = pendingAdmin
+	pendingAdmin = address("")
+	chain.Emit("IRMAdminAccepted", "old", old.String(), "new", admin.String())
+}
+
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
 
 func SetCoreAddress(cur realm, addr address) {
 	assertAdmin(cur)
@@ -55,14 +81,23 @@ func SetCoreAddress(cur realm, addr address) {
 		panic(types.ErrInvalidConfig)
 	}
 	coreAddr = addr
+	chain.Emit("IRMCoreAddressSet", "core_addr", addr.String())
 }
 
 func SetParams(cur realm, p math.AdaptiveIRMParams) {
 	assertAdmin(cur)
-	if p.TargetUtilWad == 0 || p.TargetUtilWad >= fp.WAD || p.CurveSteepness < fp.WAD || p.MinRateAtTarget > p.MaxRateAtTarget {
+	maxAllowedRate := (5 * fp.WAD) / fp.SecPerYear          // 500% APR hard cap
+	minAllowedRate := uint64(1_000_000_000_000_000) / fp.SecPerYear // 0.1% APR floor
+	maxAdjustSpeed := uint64(200) * (fp.WAD / fp.SecPerYear)
+	if p.TargetUtilWad == 0 || p.TargetUtilWad >= fp.WAD ||
+		p.CurveSteepness < fp.WAD || p.CurveSteepness > 10*fp.WAD ||
+		p.AdjustSpeedWad == 0 || p.AdjustSpeedWad > maxAdjustSpeed ||
+		p.MinRateAtTarget < minAllowedRate || p.MinRateAtTarget > p.MaxRateAtTarget ||
+		p.MaxRateAtTarget > maxAllowedRate || p.InitRateAtTarget < p.MinRateAtTarget || p.InitRateAtTarget > p.MaxRateAtTarget {
 		panic(types.ErrInvalidConfig)
 	}
 	params = p
+	chain.Emit("IRMParamsUpdated", "target_util", strconv.FormatUint(p.TargetUtilWad, 10), "max_rate", strconv.FormatUint(p.MaxRateAtTarget, 10))
 }
 
 // RegisterInCore binds this IRM instance into core_v1 (core_v1 admin must AuthorizeModule first).

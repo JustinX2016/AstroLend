@@ -42,12 +42,16 @@ const (
 	StoragePriceUgnotPerByte uint64 = 100     // vm:p:storage_price = "100ugnot"
 	MinLeaseUgnot            uint64 = 100_000 // 1,000 bytes (0.1 GNOT)
 
-	YieldScale uint64 = 1_000_000_000_000 // 1e12 share reward scale
+	YieldScale uint64 = fp.WAD // 1e18 WAD share reward scale
 
-	DefaultMinCollRatioBps uint64 = 13_500 // 135.00%
-	DefaultLiqRatioBps     uint64 = 11_000 // 110.00%
-	DefaultLiqBonusBps     uint64 = 800    // 8.00% (100% + 8% = 108% <= 110%)
-	DefaultProtocolFeeBps  uint64 = 1_500  // 15.00%
+	DefaultMinCollRatioBps    uint64 = 16_000 // 160.00%
+	DefaultLiqRatioBps        uint64 = 12_500 // 125.00%
+	DefaultLiqBonusBps        uint64 = 500    // 5.00% (100% + 5% = 105% <= 125%)
+	DefaultProtocolFeeBps     uint64 = 1_500  // 15.00%
+	DefaultMaxUtilizationBps  uint64 = 9_000  // 90.00% pool utilization cap
+	DefaultMaxSingleLeaseBps  uint64 = 2_500  // 25.00% single-lease concentration cap
+	DefaultSingleLeaseFloorUg uint64 = 10_000_000 // 10 GNOT bootstrap floor for single-lease cap
+	DefaultInsuranceResBps    uint64 = 5_000  // 50.00% of protocol fees -> insurance reserve
 
 	DefaultYieldStreamSec      int64 = 86_400 // 24h smooth O(1) reward distribution
 	DefaultWithdrawCooldownSec int64 = 900    // 15m post-deposit withdrawal delay
@@ -123,6 +127,9 @@ var (
 	liqRatioBps         uint64 = DefaultLiqRatioBps
 	liqBonusBps         uint64 = DefaultLiqBonusBps
 	protocolFeeBps      uint64 = DefaultProtocolFeeBps
+	maxUtilizationBps   uint64 = DefaultMaxUtilizationBps
+	maxSingleLeaseBps   uint64 = DefaultMaxSingleLeaseBps
+	insuranceReserveBps uint64 = DefaultInsuranceResBps
 	yieldStreamDuration int64  = DefaultYieldStreamSec
 	withdrawCooldownSec int64  = DefaultWithdrawCooldownSec
 
@@ -132,13 +139,14 @@ var (
 	totalShares             uint64
 	cumRentRateWad          uint64
 	lastPoolSync            int64
-	accAusdPerShare         uint64 // scaled by YieldScale
+	accAusdPerShare         uint64 // scaled by fp.WAD (1e18)
 	yieldStreamRemaining    uint64
 	yieldStreamLast         int64
 	yieldStreamEnd          int64
 	totalTenantAusd         uint64
 	totalUnclaimedYieldAusd uint64
 	treasuryFeeAusd         uint64
+	insuranceReserveAusd    uint64
 	totalRentCollectedAusd  uint64
 	totalBountiesPaidAusd   uint64
 	totalPrunedItems        uint64
@@ -150,6 +158,7 @@ var (
 	activeLeases      avl.Tree // zero-padded id -> *StorageLease
 	prunables         avl.Tree // leaseIDStr -> ttl_v2.Prunable
 	approvedPrunables avl.Tree // pkgPath -> bool
+	approvedSponsors  avl.Tree // address -> bool
 	nextLeaseID       uint64
 )
 
@@ -178,6 +187,19 @@ func TotalShares() uint64   { return totalShares }
 func IsPrunableApproved(pkgPath string) bool {
 	v := approvedPrunables.Get(pkgPath)
 	return v != nil && v.(bool)
+}
+
+func IsSponsorApproved(sponsor address) bool {
+	if sponsor == admin {
+		return true
+	}
+	v := approvedSponsors.Get(sponsor.String())
+	return v != nil && v.(bool)
+}
+
+func IsLeaseActive(leaseID uint64) bool {
+	l := getLease(leaseID)
+	return l != nil && l.Active
 }
 
 func BalanceOfShares(user address) uint64 {
@@ -213,7 +235,7 @@ func assertAdminOrGuardian(cur realm) {
 }
 
 func rejectUnexpectedSend(cur realm) {
-	if cur.Previous().IsUserCall() && unsafe.OriginSend().AmountOf("ugnot") > 0 {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
 		panic(ErrUnexpectedCoins)
 	}
 }
@@ -534,9 +556,10 @@ func accrueLeaseRentInternal(cur realm, lease *StorageLease, now int64, packedOb
 	var gnotUSD8, ausdUSD8 uint64
 	var fresh bool
 	if packedObs != "" {
-		var ok bool
-		gnotUSD8, ausdUSD8, ok = oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), DefaultGnotFeedID, DefaultAusdFeedID, packedObs)
-		fresh = ok && gnotUSD8 > 0 && ausdUSD8 > 0
+		gnotUSD8, ausdUSD8, fresh = oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), DefaultGnotFeedID, DefaultAusdFeedID, packedObs)
+		if !fresh || gnotUSD8 == 0 || ausdUSD8 == 0 {
+			gnotUSD8, ausdUSD8, fresh = readGnotAusdPrice(lease)
+		}
 	}
 	if !fresh {
 		gnotUSD8, ausdUSD8, fresh = readGnotAusdPrice(lease)
@@ -556,7 +579,7 @@ func accrueLeaseRentInternal(cur realm, lease *StorageLease, now int64, packedOb
 	if !ok1 || leasedValAusd == 0 {
 		return 0
 	}
-	rentAusd, ok2 := fp.MulDivUp(leasedValAusd, deltaRateWad, fp.WAD)
+	rentAusd, ok2 := fp.MulDivDown(leasedValAusd, deltaRateWad, fp.WAD)
 	if !ok2 {
 		panic(types.ErrInvalidAmount)
 	}
@@ -572,7 +595,9 @@ func accrueLeaseRentInternal(cur realm, lease *StorageLease, now int64, packedOb
 
 	fee, _ := fp.MulDivDown(charged, protocolFeeBps, fp.BpsScale)
 	lenderAmt := charged - fee
-	treasuryFeeAusd += fee
+	insAmt, _ := fp.MulDivDown(fee, insuranceReserveBps, fp.BpsScale)
+	insuranceReserveAusd += insAmt
+	treasuryFeeAusd += fee - insAmt
 
 	if lenderAmt > 0 {
 		if yieldStreamDuration <= 0 {
@@ -600,7 +625,7 @@ func accrueLeaseRentInternal(cur realm, lease *StorageLease, now int64, packedOb
 
 func ProposeAdmin(cur realm, candidate address) {
 	assertAdmin(cur)
-	if !candidate.IsValid() {
+	if !candidate.IsValid() || candidate == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	pendingAdmin = candidate
@@ -617,10 +642,42 @@ func AcceptAdmin(cur realm) {
 	chain.Emit("AdminAccepted", "old", old.String(), "new", admin.String())
 }
 
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
+
 func SetPaused(cur realm, p bool) {
-	assertAdminOrGuardian(cur)
+	if !p {
+		assertAdmin(cur)
+	} else {
+		assertAdminOrGuardian(cur)
+	}
 	paused = p
 	chain.Emit("StoragePoolPaused", "paused", strconv.FormatBool(p))
+}
+
+func SetCapParams(cur realm, maxUtilBps, singleLeaseBps, insResBps uint64) {
+	assertAdmin(cur)
+	if maxUtilBps == 0 || maxUtilBps > 9_500 || singleLeaseBps == 0 || singleLeaseBps > 5_000 || insResBps > fp.BpsScale {
+		panic(types.ErrInvalidConfig)
+	}
+	maxUtilizationBps = maxUtilBps
+	maxSingleLeaseBps = singleLeaseBps
+	insuranceReserveBps = insResBps
+}
+
+func ApproveSponsor(cur realm, sponsor address, allowed bool) {
+	assertAdmin(cur)
+	if !sponsor.IsValid() || sponsor == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	if !allowed {
+		approvedSponsors.Remove(sponsor.String())
+	} else {
+		approvedSponsors.Set(sponsor.String(), true)
+	}
+	chain.Emit("StorageSponsorUpdated", "sponsor", sponsor.String(), "allowed", strconv.FormatBool(allowed))
 }
 
 func SetGuardian(cur realm, addr address) {
@@ -896,8 +953,23 @@ func OpenLease(
 
 	now := time.Now().Unix()
 	syncPoolIndices(now)
+	caller := cur.Previous().Address()
+	if caller != admin && !IsSponsorApproved(sponsorAddr) {
+		panic(types.ErrUnauthorized)
+	}
 	if leasedUgnot > idleUgnot {
 		panic(types.ErrInsufficientLiq)
+	}
+	if maxUtilCap, okU := fp.MulDivDown(totalGnotAssets, maxUtilizationBps, fp.BpsScale); okU {
+		if totalLeasedGnot+leasedUgnot > maxUtilCap {
+			panic(types.ErrBorrowCapExceeded)
+		}
+	}
+	if singleCapPct, okS := fp.MulDivDown(totalGnotAssets, maxSingleLeaseBps, fp.BpsScale); okS {
+		singleCap := fp.MaxU64(DefaultSingleLeaseFloorUg, singleCapPct)
+		if leasedUgnot > singleCap {
+			panic(types.ErrBorrowCapExceeded)
+		}
 	}
 
 	gnotUSD8, ausdUSD8, okOra := oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), DefaultGnotFeedID, DefaultAusdFeedID, packedObs)
@@ -909,7 +981,6 @@ func OpenLease(
 		panic(types.ErrInsufficientHealth)
 	}
 
-	caller := cur.Previous().Address()
 	pullAusd(cur, caller, ausdDeposit)
 
 	nextLeaseID++
@@ -1136,8 +1207,9 @@ func CloseLease(cur realm, leaseID uint64) uint64 {
 
 // SweepLease permissionlessly prunes expired state on the bound ttl_v2.Prunable realm.
 // Bounties require: active non-zero principal (LeasedUgnot > 0), fresh/unpaused oracle
-// pricing, surplus strictly above minCollRatioBps, and clamped pruned/freedBytes bounds.
-func SweepLease(cur realm, leaseID uint64, maxItems int, packedObs string) (pruned uint64, freedBytes uint64, bountyAusd uint64) {
+// pricing verified BEFORE invoking PruneExpired, surplus strictly above minCollRatioBps,
+// minBountyAusd slippage guarantee, and clamped pruned/freedBytes bounds.
+func SweepLease(cur realm, leaseID uint64, maxItems int, minBountyAusd uint64, packedObs string) (pruned uint64, freedBytes uint64, bountyAusd uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
 	if paused {
@@ -1154,6 +1226,17 @@ func SweepLease(cur realm, leaseID uint64, maxItems int, packedObs string) (prun
 
 	now := time.Now().Unix()
 	accrueLeaseRentInternal(cur, lease, now, packedObs)
+
+	var gnotUSD8, ausdUSD8 uint64
+	var fresh bool
+	if packedObs != "" {
+		gnotUSD8, ausdUSD8, fresh = oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), DefaultGnotFeedID, DefaultAusdFeedID, packedObs)
+	} else {
+		gnotUSD8, ausdUSD8, fresh = readGnotAusdPrice(lease)
+	}
+	if minBountyAusd > 0 && (!fresh || gnotUSD8 == 0 || ausdUSD8 == 0 || lease.LeasedUgnot == 0 || lease.BountyPerItemAusd == 0 || lease.MaxBountySweepAusd == 0 || lease.AusdBalance == 0) {
+		panic(types.ErrStalePrice)
+	}
 
 	if maxItems <= 0 {
 		maxItems = ttl_v2.DefaultPruneBatch
@@ -1188,12 +1271,14 @@ func SweepLease(cur realm, leaseID uint64, maxItems int, packedObs string) (prun
 	}
 
 	if pruned == 0 {
+		if minBountyAusd > 0 {
+			panic(types.ErrSlippageExceeded)
+		}
 		return 0, 0, 0
 	}
 
 	// Only pay bounties while lease holds financed principal & oracle is fresh/unpaused
 	if lease.LeasedUgnot > 0 && lease.BountyPerItemAusd > 0 && lease.MaxBountySweepAusd > 0 && lease.AusdBalance > 0 {
-		gnotUSD8, ausdUSD8, fresh := readGnotAusdPrice(lease)
 		if fresh && gnotUSD8 > 0 && ausdUSD8 > 0 {
 			rawBounty, okB := fp.MulU64(pruned, lease.BountyPerItemAusd)
 			if !okB || rawBounty > lease.MaxBountySweepAusd {
@@ -1203,6 +1288,9 @@ func SweepLease(cur realm, leaseID uint64, maxItems int, packedObs string) (prun
 			surplus := fp.SatSubU64(lease.AusdBalance, minReq)
 			bountyAusd = fp.MinU64(rawBounty, surplus)
 		}
+	}
+	if bountyAusd < minBountyAusd {
+		panic(types.ErrSlippageExceeded)
 	}
 
 	if bountyAusd > 0 {
@@ -1268,6 +1356,10 @@ func LiquidateLease(cur realm, leaseID uint64, minSeizedAusd uint64, packedObs s
 	if !lease.Active || lease.LeasedUgnot == 0 {
 		panic(ErrLeaseInactive)
 	}
+	caller := cur.Previous().Address()
+	if caller == lease.Tenant || caller == lease.Sponsor {
+		panic(types.ErrUnauthorized)
+	}
 	accrueLeaseRentInternal(cur, lease, time.Now().Unix(), packedObs)
 
 	gnotUSD8, ausdUSD8, okOra := oracle_adapter.OracleHandle().GetPriceUSD8(cross(cur), DefaultGnotFeedID, DefaultAusdFeedID, packedObs)
@@ -1282,12 +1374,8 @@ func LiquidateLease(cur realm, leaseID uint64, minSeizedAusd uint64, packedObs s
 	}
 
 	repaidUgnot = fp.MinU64(sent, lease.LeasedUgnot)
-	lease.LeasedUgnot -= repaidUgnot
-	lease.LeasedBytes = lease.LeasedUgnot / StoragePriceUgnotPerByte
-	totalLeasedGnot -= repaidUgnot
-	idleUgnot += repaidUgnot
 
-	// Floor rounding favors pool solvency during liquidation
+	// Floor rounding favors pool solvency during liquidation; cap repayment to equity if underwater.
 	repaidValAusd, okV := math.CollateralValueInLoan(repaidUgnot, gnotUSD8, ausdUSD8, 6, 6)
 	if !okV {
 		panic(types.ErrInvalidAmount)
@@ -1296,17 +1384,33 @@ func LiquidateLease(cur realm, leaseID uint64, minSeizedAusd uint64, packedObs s
 	if !okS {
 		panic(types.ErrInvalidAmount)
 	}
-	seizedAusd = fp.MinU64(quoteSeize, lease.AusdBalance)
+	if quoteSeize > lease.AusdBalance && lease.AusdBalance > 0 {
+		maxEffAusd, okE := fp.MulDivDown(lease.AusdBalance, fp.BpsScale, fp.BpsScale+liqBonusBps)
+		if !okE || maxEffAusd == 0 {
+			panic(types.ErrSlippageExceeded)
+		}
+		maxRepayUgnot, okR := math.CollateralValueInLoan(maxEffAusd, ausdUSD8, gnotUSD8, 6, 6)
+		if !okR || maxRepayUgnot == 0 {
+			panic(types.ErrSlippageExceeded)
+		}
+		repaidUgnot = fp.MinU64(repaidUgnot, maxRepayUgnot)
+		seizedAusd = lease.AusdBalance
+	} else {
+		seizedAusd = fp.MinU64(quoteSeize, lease.AusdBalance)
+	}
 	if seizedAusd == 0 || seizedAusd < minSeizedAusd {
 		panic(types.ErrSlippageExceeded)
 	}
 
+	lease.LeasedUgnot -= repaidUgnot
+	lease.LeasedBytes = lease.LeasedUgnot / StoragePriceUgnotPerByte
+	totalLeasedGnot -= repaidUgnot
+	idleUgnot += repaidUgnot
 	lease.AusdBalance -= seizedAusd
 	totalTenantAusd -= seizedAusd
 
 	socializeLeaseBadDebt(lease)
 
-	caller := cur.Previous().Address()
 	if sent > repaidUgnot {
 		sendUgnot(cur, caller, sent-repaidUgnot)
 	}
@@ -1389,9 +1493,9 @@ func CheckInvariants() error {
 	}
 
 	tok := grc20reg.Get(ausdTokenKey)
-	needAusd := totalTenantAusd + totalUnclaimedYieldAusd + yieldStreamRemaining + treasuryFeeAusd
+	needAusd := totalTenantAusd + totalUnclaimedYieldAusd + yieldStreamRemaining + treasuryFeeAusd + insuranceReserveAusd
 	if needAusd > 0 && (tok == nil || uint64(tok.BalanceOf(selfAddr)) < needAusd) {
-		return errors.New("storage_pool invariant: physical aUSD < required escrow+yield+stream+fees")
+		return errors.New("storage_pool invariant: physical aUSD < required escrow+yield+stream+fees+insurance")
 	}
 	return nil
 }
@@ -1495,6 +1599,7 @@ func ExportStoragePoolJSON() string {
 		`,"total_unclaimed_yield_ausd":` + strconv.FormatUint(totalUnclaimedYieldAusd, 10) +
 		`,"yield_stream_remaining_ausd":` + strconv.FormatUint(yieldStreamRemaining, 10) +
 		`,"treasury_fee_ausd":` + strconv.FormatUint(treasuryFeeAusd, 10) +
+		`,"insurance_reserve_ausd":` + strconv.FormatUint(insuranceReserveAusd, 10) +
 		`,"total_rent_collected_ausd":` + strconv.FormatUint(totalRentCollectedAusd, 10) +
 		`,"total_bounties_paid_ausd":` + strconv.FormatUint(totalBountiesPaidAusd, 10) +
 		`,"total_pruned_items":` + strconv.FormatUint(totalPrunedItems, 10) +

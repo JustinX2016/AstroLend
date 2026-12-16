@@ -15,8 +15,8 @@ const (
 	PriceScale    uint64 = 100_000_000               // 1e8 (AstroOracle oracle_v2)
 	BpsScale      uint64 = 10_000                    // 100.00%
 	SecPerYear    uint64 = 31_536_000                // 365 * 86400
-	VirtualShares uint64 = 1_000_000                 // 1e6 virtual share offset
-	VirtualAssets uint64 = 1_000_000                 // 1e6 virtual asset offset (1:1 parity at genesis)
+	VirtualShares uint64 = 1_000                     // 1e3 virtual share offset (Morpho-style asymmetric scaling)
+	VirtualAssets uint64 = 1                         // 1 wei virtual asset offset (<= 1 wei bias)
 	MaxUint64     uint64 = ^uint64(0)
 	MaxPow10Exp   uint8  = 19
 

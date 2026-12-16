@@ -23,7 +23,9 @@ type MarketListing struct {
 }
 
 var (
+	selfAddr        address
 	admin           address
+	pendingAdmin    address
 	activeCorePath  string
 	activeVaultPath string
 	listings        avl.Tree // marketID -> *MarketListing
@@ -31,13 +33,14 @@ var (
 )
 
 func init(cur realm) {
+	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
 		deployer = DefaultInitialAdmin
 	}
 	admin = deployer
 	activeCorePath = "gno.land/r/astrolend/core_v1"
-	activeVaultPath = "gno.land/r/astrolend/vault_v1"
+	activeVaultPath = "gno.land/r/astrolend/vault_v2"
 }
 
 func assertAdmin(cur realm) {
@@ -47,8 +50,33 @@ func assertAdmin(cur realm) {
 }
 
 func Admin() address           { return admin }
+func PendingAdmin() address    { return pendingAdmin }
 func ActiveCorePath() string   { return activeCorePath }
 func ActiveVaultPath() string  { return activeVaultPath }
+
+func ProposeAdmin(cur realm, candidate address) {
+	assertAdmin(cur)
+	if !candidate.IsValid() || candidate == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	pendingAdmin = candidate
+	chain.Emit("RegistryAdminProposed", "admin", admin.String(), "candidate", candidate.String())
+}
+
+func AcceptAdmin(cur realm) {
+	if !pendingAdmin.IsValid() || cur.Previous().Address() != pendingAdmin {
+		panic(types.ErrUnauthorized)
+	}
+	old := admin
+	admin = pendingAdmin
+	pendingAdmin = address("")
+	chain.Emit("RegistryAdminAccepted", "old", old.String(), "new", admin.String())
+}
+
+func CancelPendingAdmin(cur realm) {
+	assertAdmin(cur)
+	pendingAdmin = address("")
+}
 
 func SetActiveCore(cur realm, pkgPath string) {
 	assertAdmin(cur)
@@ -89,18 +117,18 @@ func RegisterMarket(cur realm, marketID, label, corePath, vaultPath, riskTier st
 
 func ExportRegistryJSON() string {
 	var b strings.Builder
-	b.WriteString(`{"active_core":"` + activeCorePath + `","active_vault":"` + activeVaultPath + `","markets":[`)
+	b.WriteString(`{"active_core":` + strconv.Quote(activeCorePath) + `,"active_vault":` + strconv.Quote(activeVaultPath) + `,"markets":[`)
 	for i, id := range listingOrder {
 		if i > 0 {
 			b.WriteByte(',')
 		}
 		m := listings.Get(id).(*MarketListing)
-		b.WriteString(`{"market_id":"` + m.MarketID +
-			`","label":"` + m.Label +
-			`","core_path":"` + m.CorePath +
-			`","vault_path":"` + m.VaultPath +
-			`","risk_tier":"` + m.RiskTier +
-			`","verified":` + strconv.FormatBool(m.Verified) + `}`)
+		b.WriteString(`{"market_id":` + strconv.Quote(m.MarketID) +
+			`,"label":` + strconv.Quote(m.Label) +
+			`,"core_path":` + strconv.Quote(m.CorePath) +
+			`,"vault_path":` + strconv.Quote(m.VaultPath) +
+			`,"risk_tier":` + strconv.Quote(m.RiskTier) +
+			`,"verified":` + strconv.FormatBool(m.Verified) + `}`)
 	}
 	b.WriteString(`]}`)
 	return b.String()

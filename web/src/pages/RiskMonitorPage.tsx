@@ -7,7 +7,7 @@ import { useApp } from "../lib/useProtocolData";
 
 export function RiskMonitorPage() {
   const { t } = useI18n();
-  const { liveOnChain, invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor, astroLockAdapter, storagePool } = useApp();
+  const { liveOnChain, invariants, por, oracleAdapter, vault, solvency, degradedSubsystems, pricesUsd8, bridgeHealthFor, astroLockAdapter, storagePool } = useApp();
   const [copiedDigest, setCopiedDigest] = useState(false);
 
   const handleCopyDigest = async (digest: string) => {
@@ -63,6 +63,18 @@ export function RiskMonitorPage() {
         <h1 className="text-3xl font-extrabold text-slate-900">{t.risk.title}</h1>
         <p className="mt-1.5 text-sm text-slate-600">{t.risk.subtitle}</p>
       </div>
+
+      {degradedSubsystems.length > 0 && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <ShieldAlert size={18} className="mt-0.5 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-bold">Degraded Indexer Subsystems</p>
+            <p className="mt-0.5 text-xs text-amber-800">
+              Partial RPC snapshot — unable to refresh: {degradedSubsystems.join(", ")}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* On-chain Accounting Invariants */}
       <Card>
