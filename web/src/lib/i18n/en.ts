@@ -252,7 +252,7 @@ export const en: Translations = {
     title: "Gno Storage Pool & Expiring State Sweeper",
     subtitle: "Supply GNOT to sponsor on-chain storage deposits for data-heavy dApps and earn real rent yield in aUSD. Apps using /p/astrolend/ttl unlock dead GNOT via permissionless Sweeper bounties.",
     kpiPooled: "Pooled GNOT Liquidity",
-    kpiCapacitySub: "KB storage financed",
+    kpiCapacitySub: "storage financed",
     kpiUtil: "Pool Utilization & Rent APR",
     kpiAprSub: "Paid continuously in aUSD",
     kpiYield: "Real aUSD Rent & Bounties",

@@ -372,7 +372,7 @@ export function StoragePoolPage() {
               </p>
               <div className="mt-4 space-y-3">
                 <div>
-                  <label className="label">{t.storagePool.amountGnot}</label>
+                  <label className="label block">{t.storagePool.amountGnot}</label>
                   <div className="mt-1.5 flex items-center gap-2">
                     <input
                       value={supplyAmt}
@@ -402,7 +402,7 @@ export function StoragePoolPage() {
               </p>
               <div className="mt-4 space-y-3">
                 <div>
-                  <label className="label">{t.storagePool.amountGnot}</label>
+                  <label className="label block">{t.storagePool.amountGnot}</label>
                   <input
                     value={withdrawAmt}
                     onChange={(e) => setWithdrawAmt(e.target.value)}
@@ -554,7 +554,7 @@ export function StoragePoolPage() {
             <h3 className="text-base font-bold text-slate-900">{t.storagePool.openLeaseTitle}</h3>
             <div className="mt-4 space-y-3 text-xs">
               <div>
-                <label className="label">{t.storagePool.leaseLabel}</label>
+                <label className="label block">{t.storagePool.leaseLabel}</label>
                 <input
                   value={leaseLabel}
                   onChange={(e) => setLeaseLabel(e.target.value)}
@@ -562,7 +562,7 @@ export function StoragePoolPage() {
                 />
               </div>
               <div>
-                <label className="label">{t.storagePool.targetRealm}</label>
+                <label className="label block">{t.storagePool.targetRealm}</label>
                 <input
                   value={targetRealm}
                   onChange={(e) => setTargetRealm(e.target.value)}
@@ -570,7 +570,7 @@ export function StoragePoolPage() {
                 />
               </div>
               <div>
-                <label className="label">{t.storagePool.sponsorAddr}</label>
+                <label className="label block">{t.storagePool.sponsorAddr}</label>
                 <input
                   value={sponsorAddr}
                   onChange={(e) => setSponsorAddr(e.target.value)}
@@ -580,7 +580,7 @@ export function StoragePoolPage() {
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="label">{t.storagePool.leaseGnotAmt}</label>
+                  <label className="label block">{t.storagePool.leaseGnotAmt}</label>
                   <input
                     value={leaseGnot}
                     onChange={(e) => setLeaseGnot(e.target.value)}
@@ -588,7 +588,7 @@ export function StoragePoolPage() {
                   />
                 </div>
                 <div>
-                  <label className="label">{t.storagePool.bountyPerItem}</label>
+                  <label className="label block">{t.storagePool.bountyPerItem}</label>
                   <input
                     value={bountyItem}
                     onChange={(e) => setBountyItem(e.target.value)}
@@ -597,8 +597,8 @@ export function StoragePoolPage() {
                 </div>
               </div>
               <div>
-                <div className="flex items-center justify-between">
-                  <label className="label">{t.storagePool.ausdCollAmt}</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="label block">{t.storagePool.ausdCollAmt}</label>
                   <span className="text-[11px] font-semibold text-[#0B63F6]">
                     {t.storagePool.minReqAusd}: {formatUnits(minLeaseAusdReq, 6, 3)} aUSD
                   </span>
@@ -710,7 +710,7 @@ export function StoragePoolPage() {
               <div className="mt-4 space-y-3 text-xs">
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="label">{t.storagePool.postCategory}</label>
+                    <label className="label block">{t.storagePool.postCategory}</label>
                     <input
                       value={postCat}
                       onChange={(e) => setPostCat(e.target.value)}
@@ -718,7 +718,7 @@ export function StoragePoolPage() {
                     />
                   </div>
                   <div>
-                    <label className="label">{t.storagePool.postTtl}</label>
+                    <label className="label block">{t.storagePool.postTtl}</label>
                     <select
                       value={postTtl}
                       onChange={(e) => setPostTtl(Number(e.target.value))}
@@ -732,7 +732,7 @@ export function StoragePoolPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="label">{t.storagePool.postName}</label>
+                  <label className="label block">{t.storagePool.postName}</label>
                   <input
                     value={postTitle}
                     onChange={(e) => setPostTitle(e.target.value)}
@@ -740,7 +740,7 @@ export function StoragePoolPage() {
                   />
                 </div>
                 <div>
-                  <label className="label">{t.storagePool.postPayload}</label>
+                  <label className="label block">{t.storagePool.postPayload}</label>
                   <textarea
                     rows={3}
                     value={postBody}

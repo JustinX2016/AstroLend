@@ -252,7 +252,7 @@ export const zh: Translations = {
     title: "Gno 存储资金池 & 过期状态清道夫",
     subtitle: "存入 GNOT 为数据密集型 dApp 赞助链上 Storage Deposit，赚取真实 aUSD 租金收益。集成 /p/astrolend/ttl 的合约可通过无许可 Sweeper 赏金主动清理死数据并解锁被占用的 GNOT。",
     kpiPooled: "池内 GNOT 总流动性",
-    kpiCapacitySub: "KB 存储空间已融资",
+    kpiCapacitySub: "已融存储容量",
     kpiUtil: "资金利用率与租金年化",
     kpiAprSub: "以 aUSD 持续结算",
     kpiYield: "真实 aUSD 租金与清理赏金",

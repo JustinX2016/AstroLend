@@ -252,7 +252,7 @@ export const tr: Translations = {
     title: "Gno Depolama Havuzu & TTL Temizleyici",
     subtitle: "Veri yoğun dApp'lerin zincir üstü Storage Deposit maliyetini finanse etmek için GNOT yatırın ve aUSD ile gerçek kira getirisi kazanın. /p/astrolend/ttl kullanan uygulamalar ölü GNOT'u ödüllü temizleyicilerle geri açar.",
     kpiPooled: "Havuzdaki GNOT Likiditesi",
-    kpiCapacitySub: "KB depolama finanse edildi",
+    kpiCapacitySub: "depolama finanse edildi",
     kpiUtil: "Havuz Kullanımı & Kira APR",
     kpiAprSub: "Sürekli aUSD olarak ödenir",
     kpiYield: "Gerçek aUSD Kira & Ödüller",

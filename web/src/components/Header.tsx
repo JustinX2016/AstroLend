@@ -43,14 +43,14 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
             </div>
           </button>
 
-          <nav className="ml-4 hidden items-center gap-1 lg:flex">
+          <nav className="ml-4 hidden items-center gap-0.5 lg:flex">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
                 className={cx(
-                  "rounded-xl px-3.5 py-2 text-sm font-semibold transition",
+                  "whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition",
                   tab === item.id
                     ? "bg-[#EFF6FF] text-[#0B63F6]"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -63,7 +63,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <div className="hidden md:flex">
+          <div className="hidden whitespace-nowrap md:flex">
             <Badge tone={liveOnChain ? "ok" : "info"}>
               <ShieldCheck size={12} />
               {liveOnChain ? t.common.liveOnOnyx : t.common.previewMode}

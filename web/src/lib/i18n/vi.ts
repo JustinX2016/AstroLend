@@ -252,7 +252,7 @@ export const vi: Translations = {
     title: "Gno Storage Pool & Bộ Dọn Dữ Liệu TTL",
     subtitle: "Gửi GNOT tài trợ phí Storage Deposit on-chain cho các dApp nặng dữ liệu và nhận lợi nhuận thực bằng aUSD. Realm dùng /p/astrolend/ttl cho phép Keeper gọi Prune() giải phóng GNOT chết và nhận thưởng.",
     kpiPooled: "Tổng Thanh khoản GNOT",
-    kpiCapacitySub: "KB dung lượng đang tài trợ",
+    kpiCapacitySub: "đang tài trợ",
     kpiUtil: "Tỷ lệ Sử dụng & Lãi Thuê",
     kpiAprSub: "Thanh toán liên tục bằng aUSD",
     kpiYield: "Doanh thu aUSD & Thưởng Sweep",
