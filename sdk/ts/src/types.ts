@@ -8,6 +8,9 @@ export interface AstroLendRealms {
   oracleAdapter: string;
   registry: string;
   vaultV1: string;
+  vault?: string;
+  vaultV2?: string;
+  vaultLegacyV1?: string;
   oracleV2: string;
   porV2: string;
   ausd: string;
@@ -15,11 +18,17 @@ export interface AstroLendRealms {
   mockIbcUsdc?: string;
   adpPerpLp?: string;
   adpAstroLock?: string;
+  adpAstroLockV2?: string;
+  adpAstroLockV1?: string;
   storagePool?: string;
   storagePoolV2?: string;
   storagePoolV1?: string;
   swapDeskV1?: string;
+  swapDesk?: string;
+  swapDeskV2?: string;
+  swapDeskLegacyV1?: string;
   router?: string;
+  routerV3?: string;
   routerV2?: string;
   routerV1?: string;
   ttlDemo?: string;

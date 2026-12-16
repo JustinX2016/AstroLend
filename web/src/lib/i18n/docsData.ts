@@ -498,7 +498,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
     openJsonLabel: "Open JSON",
     apiEndpoints: [
       { method: "GET", path: "/api/indexer/v1/overview", desc: "Full market snapshots, utilization, APRs, live Perp NAVs, vault allocations & invariants." },
-      { method: "GET", path: "/api/solvency/solvency", desc: "Real-time solvency health report covering core_v1, vault_v1, swap_desk_v1 & PoR alerts." },
+      { method: "GET", path: "/api/solvency/solvency", desc: "Real-time solvency health report covering core_v1, vault_v2, swap_desk_v2, adp_astrolock_v2, storage_pool_v2 & PoR alerts." },
       { method: "GET", path: "/deployment-onyx.json", desc: "Active onyx-1 realm paths, derived g1 addresses, block heights & registry keys." },
       { method: "GET", path: "/api/pull/v1/prices", desc: "Signed Ed25519 AstroOracle pull observations for ETH/USD, GNOT/USD & USDC/USD." },
     ],
@@ -846,7 +846,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
     openJsonLabel: "Mở JSON",
     apiEndpoints: [
       { method: "GET", path: "/api/indexer/v1/overview", desc: "Toàn bộ trạng thái 5 thị trường, hiệu suất vốn, APR, NAV Perp LP, phân bổ Vault & bất biến." },
-      { method: "GET", path: "/api/solvency/solvency", desc: "Báo cáo khả năng thanh toán thời gian thực của core_v1, vault_v1, swap_desk_v1 & cảnh báo PoR." },
+      { method: "GET", path: "/api/solvency/solvency", desc: "Báo cáo khả năng thanh toán thời gian thực của core_v1, vault_v2, swap_desk_v2, adp_astrolock_v2, storage_pool_v2 & cảnh báo PoR." },
       { method: "GET", path: "/deployment-onyx.json", desc: "File manifest chứa đường dẫn realm onyx-1, địa chỉ ví hợp đồng g1, block deploy & token key." },
       { method: "GET", path: "/api/pull/v1/prices", desc: "Dữ liệu giá ký số Ed25519 từ AstroOracle cho ETH/USD, GNOT/USD & USDC/USD." },
     ],
@@ -1188,7 +1188,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
     openJsonLabel: "打开 JSON",
     apiEndpoints: [
       { method: "GET", path: "/api/indexer/v1/overview", desc: "返回 5 个孤立市场供需、APR、Perp 实时净值、金库分配及账本不变量快照。" },
-      { method: "GET", path: "/api/solvency/solvency", desc: "实时检查 core_v1、vault_v1、swap_desk_v1 偿付能力与 PoR 储备告警。" },
+      { method: "GET", path: "/api/solvency/solvency", desc: "实时检查 core_v1、vault_v2、swap_desk_v2、adp_astrolock_v2、storage_pool_v2 偿付能力与 PoR 储备告警。" },
       { method: "GET", path: "/deployment-onyx.json", desc: "包含 Onyx-1 全套激活 Realm 路径、g1 地址、部署区块高度与代币注册键。" },
       { method: "GET", path: "/api/pull/v1/prices", desc: "从 AstroOracle 获取 ETH/USD、GNOT/USD 与 USDC/USD 最新 Ed25519 签名证明。" },
     ],
@@ -1530,7 +1530,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
     openJsonLabel: "JSON Aç",
     apiEndpoints: [
       { method: "GET", path: "/api/indexer/v1/overview", desc: "Tüm piyasa durumları, kullanım oranları, APR, canlı Perp NAV ve kasa dağılımı." },
-      { method: "GET", path: "/api/solvency/solvency", desc: "core_v1, vault_v1, swap_desk_v1 ödeme gücü ve PoR rezerv uyarı durumu." },
+      { method: "GET", path: "/api/solvency/solvency", desc: "core_v1, vault_v2, swap_desk_v2, adp_astrolock_v2, storage_pool_v2 ödeme gücü ve PoR rezerv uyarı durumu." },
       { method: "GET", path: "/deployment-onyx.json", desc: "Aktif onyx-1 realm yolları, türetilmiş g1 adresleri, blok yükseklikleri ve anahtarlar." },
       { method: "GET", path: "/api/pull/v1/prices", desc: "ETH/USD, GNOT/USD ve USDC/USD için imzalı Ed25519 AstroOracle fiyat kanıtları." },
     ],

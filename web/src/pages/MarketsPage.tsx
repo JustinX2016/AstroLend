@@ -79,9 +79,21 @@ export function MarketsPage({
     onConsumedIntent?.();
   }, [initialMarketId, initialTab, onConsumedIntent]);
 
+  const visibleMarkets = useMemo(() => {
+    return markets.filter((m) => {
+      const deadPaused = m.supplyPaused && m.borrowPaused && m.totalSupplyAssets === 0n && m.totalBorrowAssets === 0n;
+      if (!deadPaused) return true;
+      const p = positions[m.marketId];
+      return Boolean(p && (p.supplyShares > 0n || p.borrowShares > 0n || p.collateral > 0n));
+    });
+  }, [markets, positions]);
+
   const selected = useMemo(
-    () => markets.find((m) => m.marketId === selectedId) ?? markets[0],
-    [markets, selectedId]
+    () =>
+      markets.find((m) => m.marketId === selectedId) ??
+      visibleMarkets[0] ??
+      markets[0],
+    [markets, visibleMarkets, selectedId]
   );
 
   if (!selected) {
@@ -130,7 +142,8 @@ export function MarketsPage({
     Math.min(35_000, Math.floor((10_000 / Math.max(0.15, 1 - selected.lltvBps / 10_000)) * 0.85))
   );
   const effectiveLevBps = Math.min(maxLevBps, Math.max(12_000, leverageBps));
-  const isLeverageSupported = selected.loanAsset === "ausd" && selected.collAsset !== "allp";
+  const isAstroLockAsset = (a: string) => a === "allp" || a === "allp_v2";
+  const isLeverageSupported = selected.loanAsset === "ausd" && !isAstroLockAsset(selected.collAsset);
   const deskAsset = swapDesk?.assets.find((a) => a.assetId === selected.collAsset);
   const deskSpreadBps = deskAsset?.spreadBps ?? 20;
 
@@ -241,7 +254,7 @@ export function MarketsPage({
     if (kind === 0) return balances.ugnot;
     if (kind === 2) {
       if (tokenKey === "alp") return balances.alp;
-      if (tokenKey === "allp") return balances.allp;
+      if (isAstroLockAsset(tokenKey)) return balances.allp;
       return balances.salp;
     }
     if (tokenKey === client.config.tokens.weth?.registryKey || tokenKey === "weth") return balances.weth;
@@ -519,7 +532,7 @@ export function MarketsPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {markets.map((m) => {
+              {visibleMarkets.map((m) => {
                 const util = utilizationBps(m.totalSupplyAssets, m.totalBorrowAssets);
                 const bApr = borrowRateToAprBps(m.borrowRatePerSecWad);
                 const sApr = supplyAprBps(bApr, util, m.feeBps);
@@ -545,8 +558,8 @@ export function MarketsPage({
                           {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
                         </span>
                         {m.collKind === 2 && (
-                          <Badge tone={m.collAsset === "allp" ? "ok" : "info"}>
-                            {m.collAsset === "allp" ? t.markets.selfRepayBadge : t.markets.perpBadge}
+                          <Badge tone={isAstroLockAsset(m.collAsset) ? "ok" : "info"}>
+                            {isAstroLockAsset(m.collAsset) ? t.markets.selfRepayBadge : t.markets.perpBadge}
                           </Badge>
                         )}
                       </div>
@@ -1035,7 +1048,7 @@ export function MarketsPage({
             </div>
           </Card>
 
-          {selected.collAsset === "allp" && (
+          {isAstroLockAsset(selected.collAsset) && (
             <Card className="border-[#BBF7D0] bg-[#F0FDF4]/60">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1084,6 +1097,7 @@ export function MarketsPage({
                     requestTx({
                       title: `${t.markets.pledgeLockBtn} #${idNum}`,
                       feedId: "ALLP/USD",
+                      loanFeedId: "AUSD/USD",
                       summary: [
                         { label: t.markets.lockIdLabel, value: `#${idNum}` },
                         { label: t.markets.pair, value: "ALLP / aUSD" },
@@ -1133,6 +1147,7 @@ export function MarketsPage({
                           requestTx({
                             title: `${t.markets.harvestRepayBtn} (Lock #${lk.lockId.toString()})`,
                             feedId: "ALLP/USD",
+                            loanFeedId: "AUSD/USD",
                             summary: [
                               { label: t.markets.lockIdLabel, value: `#${lk.lockId.toString()}` },
                               { label: t.markets.pair, value: "ALLP / aUSD" },

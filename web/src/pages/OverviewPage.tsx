@@ -237,7 +237,9 @@ export function OverviewPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {markets.map((m) => {
+                {markets
+                  .filter((m) => !(m.supplyPaused && m.borrowPaused && m.totalSupplyAssets === 0n && m.totalBorrowAssets === 0n))
+                  .map((m) => {
                   const util = utilizationBps(m.totalSupplyAssets, m.totalBorrowAssets);
                   const bApr = borrowRateToAprBps(m.borrowRatePerSecWad);
                   const sApr = supplyAprBps(bApr, util, m.feeBps);
@@ -254,7 +256,11 @@ export function OverviewPage({
                           <span>
                             {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
                           </span>
-                          {m.collKind === 2 && <Badge tone="info">{t.markets.perpBadge}</Badge>}
+                          {m.collKind === 2 && (
+                            <Badge tone={m.collAsset === "allp" || m.collAsset === "allp_v2" ? "ok" : "info"}>
+                              {m.collAsset === "allp" || m.collAsset === "allp_v2" ? t.markets.selfRepayBadge : t.markets.perpBadge}
+                            </Badge>
+                          )}
                         </div>
                       </td>
                       <td className="num px-5 py-4">{(m.lltvBps / 100).toFixed(0)}%</td>

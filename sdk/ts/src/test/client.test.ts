@@ -168,7 +168,10 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   assert.deepEqual(sweepTx.messages[0]!.value.args, ["1", "25", "obs_gnot"]);
   assert.ok(cl.config.realms.storagePool?.endsWith("/storage_pool_v2"));
   assert.ok(cl.config.realms.ttlDemo?.endsWith("/ttl_demo_v2"));
-  assert.ok(cl.config.realms.router?.endsWith("/router_v2"));
+  assert.ok(cl.config.realms.router?.endsWith("/router_v3"));
+  assert.ok(cl.config.realms.vaultV1.endsWith("/vault_v2"));
+  assert.ok(cl.config.realms.swapDeskV1?.endsWith("/swap_desk_v2"));
+  assert.ok(cl.config.realms.adpAstroLock?.endsWith("/adp_astrolock_v2"));
 
   // PostEphemeral on ttl_demo_v2 bundles 1-popup Approve(0.20 aUSD) + PostEphemeral
   const postTx = cl.buildPostEphemeralTx({

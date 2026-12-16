@@ -660,8 +660,8 @@ export class AstroLendClient {
       return { pre: [], send: `${amount.toString()}ugnot` };
     }
     if (kind === 2) {
-      // "allp" receipts live inside adp_astrolock_v1's internal ledger; TransferIn debits directly without lp_vault approval.
-      if (tokenKey === "allp") {
+      // "allp" / "allp_v2" receipts live inside adp_astrolock_v2's internal ledger; TransferIn debits directly without lp_vault approval.
+      if (tokenKey === "allp" || tokenKey === "allp_v2") {
         return { pre: [], send: "" };
       }
       const lpVault = this.config.realms.perpLpVault;
