@@ -14,7 +14,10 @@ import {
   type PoRSnapshot,
   type PositionView,
   type RegistryOverview,
+  type StorageLenderView,
+  type StoragePoolOverview,
   type SwapDeskOverview,
+  type TTLBoardOverview,
   type TxManifest,
   type VaultOverview,
 } from "@astrolend/sdk";
@@ -72,10 +75,13 @@ export interface AppContextValue {
   registry: RegistryOverview | null;
   oracleAdapter: OracleAdapterOverview | null;
   por: PoRSnapshot | null;
-  invariants: { core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult };
+  invariants: { core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult; storagePool?: InvariantResult };
   solvency: SolvencySnapshot | null;
   swapDesk: SwapDeskOverview | null;
   astroLockAdapter: AstroLockAdapterOverview | null;
+  storagePool: StoragePoolOverview | null;
+  ttlBoard: TTLBoardOverview | null;
+  storageLender: StorageLenderView | null;
   routerActive: boolean;
   pricesUsd8: Record<string, bigint>;
   positions: Record<string, PositionView>;
@@ -282,13 +288,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [registry, setRegistry] = useState<RegistryOverview | null>(null);
   const [oracleAdapter, setOracleAdapter] = useState<OracleAdapterOverview | null>(null);
   const [por, setPor] = useState<PoRSnapshot | null>(null);
-  const [invariants, setInvariants] = useState<{ core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult }>({
+  const [invariants, setInvariants] = useState<{
+    core: InvariantResult;
+    vault: InvariantResult;
+    astroLock?: InvariantResult;
+    storagePool?: InvariantResult;
+  }>({
     core: { ok: true, error: "" },
     vault: { ok: true, error: "" },
+    storagePool: { ok: true, error: "" },
   });
   const [solvency, setSolvency] = useState<SolvencySnapshot | null>(null);
   const [swapDesk, setSwapDesk] = useState<SwapDeskOverview | null>(null);
   const [astroLockAdapter, setAstroLockAdapter] = useState<AstroLockAdapterOverview | null>(null);
+  const [storagePool, setStoragePool] = useState<StoragePoolOverview | null>(null);
+  const [ttlBoard, setTtlBoard] = useState<TTLBoardOverview | null>(null);
+  const [storageLender, setStorageLender] = useState<StorageLenderView | null>(null);
   const [routerActive, setRouterActive] = useState(false);
   const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
     "AUSD/USD": 100_000_000n,
@@ -395,13 +410,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!target) {
         setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n });
         setPositions({});
+        setStorageLender(null);
         return;
       }
-      const snap = await fetchAccountSnapshot(target);
+      const [snap, lenderView] = await Promise.all([
+        fetchAccountSnapshot(target),
+        client.getStorageLender(target).catch(() => null),
+      ]);
       setBalances(snap.balances);
       setPositions(snap.positions);
+      setStorageLender(lenderView);
     },
-    [adena.address, fetchAccountSnapshot]
+    [adena.address, client, fetchAccountSnapshot]
   );
 
   const refresh = useCallback(async () => {
@@ -437,7 +457,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setVault(vSnap);
       setRegistry(regSnap);
       setOracleAdapter(oraSnap);
-      let nextInv: { core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult } = inv;
+      let nextInv: {
+        core: InvariantResult;
+        vault: InvariantResult;
+        astroLock?: InvariantResult;
+        storagePool?: InvariantResult;
+      } = inv;
       if (net.realms.adpAstroLock) {
         try {
           const [lockSnap, lockInv] = await Promise.all([
@@ -448,9 +473,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (lockSnap?.allpValid && lockSnap.allpNavUsd8 > 0n) {
             setPricesUsd8((prev) => ({ ...prev, "ALLP/USD": lockSnap.allpNavUsd8 }));
           }
-          nextInv = { ...inv, astroLock: lockInv };
+          nextInv = { ...nextInv, astroLock: lockInv };
         } catch {
           setAstroLockAdapter(null);
+        }
+      }
+      if (net.realms.storagePoolV1) {
+        try {
+          const [spSnap, spInv, bdSnap] = await Promise.all([
+            client.getStoragePool(),
+            client.getStoragePoolInvariant(),
+            client.getTTLBoard().catch(() => null),
+          ]);
+          setStoragePool(spSnap);
+          setTtlBoard(bdSnap);
+          if (spInv) {
+            nextInv = { ...nextInv, storagePool: spInv };
+          }
+        } catch {
+          setStoragePool(null);
+          setTtlBoard(null);
         }
       }
       setInvariants(nextInv);
@@ -488,9 +530,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const targetAccount = watchAddr || adena.address;
       if (targetAccount) {
-        const acc = await queryAccountSnapshot(targetAccount, mkts);
+        const [acc, spLender] = await Promise.all([
+          queryAccountSnapshot(targetAccount, mkts),
+          client.getStorageLender(targetAccount).catch(() => null),
+        ]);
         setBalances(acc.balances);
         setPositions(acc.positions);
+        setStorageLender(spLender);
+      } else {
+        setStorageLender(null);
       }
     } catch {
       // Realm not yet deployed on Onyx-1 -> clean preview mode
@@ -518,7 +566,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLastSync(Date.now());
       setLoading(false);
     }
-  }, [client, adena.address, watchAddr, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.adpAstroLock, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
+  }, [client, adena.address, watchAddr, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.adpAstroLock, net.realms.storagePoolV1, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
@@ -593,6 +641,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         solvency,
         swapDesk,
         astroLockAdapter,
+        storagePool,
+        ttlBoard,
+        storageLender,
         routerActive,
         pricesUsd8,
         positions,

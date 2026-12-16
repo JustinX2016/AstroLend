@@ -6,7 +6,7 @@ import { useApp } from "../lib/useProtocolData";
 
 export function RiskMonitorPage() {
   const { t } = useI18n();
-  const { invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor, astroLockAdapter } = useApp();
+  const { invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor, astroLockAdapter, storagePool } = useApp();
 
   const reserveList = por?.reserves?.length
     ? por.reserves
@@ -66,7 +66,7 @@ export function RiskMonitorPage() {
           )}
         </div>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-3">
+        <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
             <div className="flex items-center gap-3">
               <Database size={18} className="text-[#0B63F6]" />
@@ -108,6 +108,22 @@ export function RiskMonitorPage() {
             <Badge tone={(invariants.astroLock?.ok ?? true) ? "ok" : "danger"}>
               {(invariants.astroLock?.ok ?? true) ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
               {(invariants.astroLock?.ok ?? true) ? t.risk.passed : t.risk.failed}
+            </Badge>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center gap-3">
+              <Database size={18} className="text-[#0B63F6]" />
+              <div>
+                <div className="font-bold text-slate-900">{t.risk.storagePoolLedger}</div>
+                <div className="text-xs text-slate-500">
+                  Leases: {storagePool?.activeLeaseCount ?? 0} · Pruned: {(storagePool?.totalPrunedItems ?? 0n).toString()}
+                </div>
+              </div>
+            </div>
+            <Badge tone={(invariants.storagePool?.ok ?? true) ? "ok" : "danger"}>
+              {(invariants.storagePool?.ok ?? true) ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+              {(invariants.storagePool?.ok ?? true) ? t.risk.passed : t.risk.failed}
             </Badge>
           </div>
         </div>

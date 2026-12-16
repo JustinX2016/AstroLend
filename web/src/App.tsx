@@ -9,6 +9,7 @@ import { EarnVaultPage } from "./pages/EarnVaultPage";
 import { MarketsPage, type ActionTab } from "./pages/MarketsPage";
 import { PortfolioPage } from "./pages/PortfolioPage";
 import { RiskMonitorPage } from "./pages/RiskMonitorPage";
+import { StoragePoolPage } from "./pages/StoragePoolPage";
 import { DocsPage } from "./pages/DocsPage";
 
 function AppShell() {
@@ -75,6 +76,7 @@ function AppShell() {
         {tab === "portfolio" && (
           <PortfolioPage onOpenMarket={openMarket} onOpenEarn={() => setTab("earn")} />
         )}
+        {tab === "storage" && <StoragePoolPage />}
         {tab === "risk" && <RiskMonitorPage />}
         {tab === "docs" && <DocsPage />}
       </main>

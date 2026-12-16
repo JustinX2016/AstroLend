@@ -56,6 +56,7 @@ func TestSolvencyReport(t *testing.T) {
 		CoreRealm:          "gno.land/r/astrolend/core_v1",
 		VaultRealm:         "gno.land/r/astrolend/vault_v1",
 		OracleAdapterRealm: "gno.land/r/astrolend/oracle_adapter",
+		StoragePoolRealm:   "gno.land/r/astrolend/storage_pool_v1",
 		PoRRealm:           "gno.land/r/astrooracle/por_v2",
 	})
 	if err != nil {
@@ -65,7 +66,7 @@ func TestSolvencyReport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckOnce: %v", err)
 	}
-	if !rep.Healthy || len(rep.Alerts) != 0 || len(rep.AttestationHex) != 64 {
+	if !rep.Healthy || rep.StoragePoolInvariant == nil || !rep.StoragePoolInvariant.OK || len(rep.Alerts) != 0 || len(rep.AttestationHex) != 64 {
 		t.Fatalf("unexpected solvency report: %+v", rep)
 	}
 }

@@ -40,6 +40,8 @@ type Config struct {
 	OracleAdapterRealm string
 	AdpPerpLpRealm     string
 	AdpAstroLockRealm  string
+	StoragePoolRealm   string
+	TTLDemoRealm       string
 	PoRRealm           string
 	PollInterval       time.Duration
 	CORSOrigin         string
@@ -206,22 +208,50 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 
 	vaultSnap.ProjectedApyBps = computeVaultApyBps(vaultSnap, supplyApyByMkt)
 
+	var storagePoolSnap *store.StoragePoolSnapshot
+	var storagePoolInv *store.InvariantResult
+	if s.cfg.StoragePoolRealm != "" {
+		var spTmp store.StoragePoolSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spTmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn storage_pool export: %v", err)
+		} else {
+			storagePoolSnap = &spTmp
+		}
+		var spInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".CheckInvariantsJSON()", &spInv); err == nil {
+			storagePoolInv = &spInv
+		}
+	}
+
+	var ttlBoardSnap *store.TTLBoardSnapshot
+	if s.cfg.TTLDemoRealm != "" {
+		var bdTmp store.TTLBoardSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLDemoRealm+".ExportBoardJSON()", &bdTmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn ttl_demo export: %v", err)
+		} else {
+			ttlBoardSnap = &bdTmp
+		}
+	}
+
 	snap := store.ProtocolSnapshot{
-		ChainID:         st.ChainID,
-		BlockHeight:     st.BlockHeight,
-		BlockTime:       st.BlockTime,
-		IndexedAt:       time.Now().UTC(),
-		TotalTVLUSD8:    totalTVL,
-		TotalBorrowUSD8: totalBorrow,
-		Markets:         mktsResp.Markets,
-		Vault:           vaultSnap,
-		Registry:        regSnap,
-		OracleAdapter:   oraSnap,
-		AstroLock:       lockSnap,
-		PoR:             porSnap,
-		Prices:          prices,
-		CoreInvariant:   coreInv,
-		VaultInvariant:  vaultInv,
+		ChainID:              st.ChainID,
+		BlockHeight:          st.BlockHeight,
+		BlockTime:            st.BlockTime,
+		IndexedAt:            time.Now().UTC(),
+		TotalTVLUSD8:         totalTVL,
+		TotalBorrowUSD8:      totalBorrow,
+		Markets:              mktsResp.Markets,
+		Vault:                vaultSnap,
+		Registry:             regSnap,
+		OracleAdapter:        oraSnap,
+		AstroLock:            lockSnap,
+		StoragePool:          storagePoolSnap,
+		TTLBoard:             ttlBoardSnap,
+		PoR:                  porSnap,
+		Prices:               prices,
+		CoreInvariant:        coreInv,
+		VaultInvariant:       vaultInv,
+		StoragePoolInvariant: storagePoolInv,
 	}
 
 	if err := s.cfg.Store.Save(snap); err != nil {
@@ -307,6 +337,16 @@ func (s *Service) Handler() http.Handler {
 	})
 	mux.HandleFunc("/v1/por", func(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusOK, s.cfg.Store.Snapshot().PoR)
+	})
+	mux.HandleFunc("/v1/storage-pool", func(w http.ResponseWriter, r *http.Request) {
+		snap := s.cfg.Store.Snapshot()
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"chain_id":               snap.ChainID,
+			"block_height":           snap.BlockHeight,
+			"storage_pool":           snap.StoragePool,
+			"ttl_board":              snap.TTLBoard,
+			"storage_pool_invariant": snap.StoragePoolInvariant,
+		})
 	})
 	mux.HandleFunc("/v1/position", func(w http.ResponseWriter, r *http.Request) {
 		mkt := strings.TrimSpace(r.URL.Query().Get("market"))

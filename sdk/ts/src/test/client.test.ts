@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AstroLendClient, GAS_PRESETS, buildGnokeyCli, derivePkgAddress, executeManifest } from "../index.js";
+import { AstroLendClient, GAS_PRESETS, buildGnokeyCli, decodeStoragePool, decodeTTLBoard, derivePkgAddress, executeManifest } from "../index.js";
 
 const ALICE = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x";
 
@@ -103,4 +103,56 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
     ),
     /wrong-chain/
   );
+
+  // Storage Pool decoders & 1-popup tx builders
+  const sp = decodeStoragePool({
+    address: "g1sp000",
+    paused: false,
+    ausd_token_key: "ausd",
+    storage_price_ugnot: 100,
+    total_gnot_assets: 15_000_000,
+    total_leased_gnot: 5_000_000,
+    idle_ugnot: 10_000_000,
+    total_shares: 15_000_000,
+    utilization_bps: 3333,
+    rent_apr_bps: 713,
+    min_coll_ratio_bps: 13500,
+    liq_ratio_bps: 11000,
+    protocol_fee_bps: 1500,
+    total_pruned_items: 2,
+    total_freed_bytes: 512,
+    active_lease_count: 1,
+    leases: [{ lease_id: 1, label: "AstroBoard", leased_ugnot: 5_000_000, active: true, has_prunable: true, expired_count: 1 }],
+  });
+  assert.equal(sp.totalGnotAssets, 15_000_000n);
+  assert.equal(sp.leases[0]!.label, "AstroBoard");
+
+  const bd = decodeTTLBoard({
+    address: "g1bd000",
+    bound_lease_id: 1,
+    total_entries: 2,
+    active_entries: 1,
+    expired_entries: 1,
+    stored_bytes: 500,
+    total_pruned: 2,
+    total_freed_bytes: 512,
+    entries: [{ key: "p-00000001", expired: true, est_bytes: 256 }],
+  });
+  assert.equal(bd.expiredEntries, 1n);
+
+  const openLeaseTx = cl.buildStorageOpenLeaseTx({
+    caller: ALICE,
+    label: "AstroBoard Demo",
+    targetRealmPath: cl.config.realms.ttlDemoV1,
+    sponsorAddr: ALICE,
+    leasedUgnot: 5_000_000n,
+    ausdDeposit: 15_000_000n,
+    packedObs: "gnot_obs||usdc_obs",
+  });
+  assert.equal(openLeaseTx.messages.length, 2);
+  assert.equal(openLeaseTx.messages[0]!.value.func, "Approve");
+  assert.equal(openLeaseTx.messages[1]!.value.func, "OpenLease");
+
+  const sweepTx = cl.buildStorageSweepTx({ caller: ALICE, leaseId: 1n, maxItems: 25 });
+  assert.equal(sweepTx.messages[0]!.value.func, "SweepLease");
 });

@@ -659,6 +659,19 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
             </pre>
           </Card>
 
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Code2 size={16} className="text-[#0B63F6]" />
+                <h3 className="font-bold text-slate-900">Gno Storage Pool & Expiring State (/p/astrolend/ttl)</h3>
+              </div>
+              <Badge tone="info">100 ugnot / byte</Badge>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              dApps embed <code className="font-mono font-semibold text-[#1D4ED8]">gno.land/p/{net.namespace}/{net.prefix}/ttl</code> to index ephemeral state in dual AVL trees and bind <code className="font-mono font-semibold text-[#1D4ED8]">ttl.Prunable</code> to <code className="font-mono font-semibold text-[#1D4ED8]">storage_pool_v1.SweepLease()</code> for permissionless GNOT reclamation + aUSD sweeper bounties.
+            </p>
+          </Card>
+
           <Card className="overflow-hidden p-0">
             <div className="p-6">
               <h3 className="text-lg font-bold text-slate-900">{doc.apiTitle}</h3>

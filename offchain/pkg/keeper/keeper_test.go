@@ -155,3 +155,52 @@ func TestKeeperGRC20ApproveUnderwaterPaginationAndDepegGuard(t *testing.T) {
 		t.Fatalf("expected seizedAssets underwater branch + usdc_guard_obs pair, got: %s", calls[1])
 	}
 }
+
+func TestKeeperStoragePoolTTLSweeper(t *testing.T) {
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		rawData, _ := base64.StdEncoding.DecodeString(req.Params["data"].(string))
+		expr := string(rawData)
+		var out string
+		switch {
+		case strings.Contains(expr, "ExportMarketsJSON"):
+			out = wrapStr(`{"markets":[]}`)
+		case strings.Contains(expr, "ExportOracleAdapterJSON"):
+			out = wrapStr(`{"feeds":[]}`)
+		case strings.Contains(expr, "ExportStoragePoolJSON"):
+			out = wrapStr(`{"paused":false,"leases":[{"lease_id":1,"active":true,"has_prunable":true,"expired_count":3},{"lease_id":2,"active":true,"has_prunable":true,"expired_count":0}]}`)
+		}
+		b64 := base64.StdEncoding.EncodeToString([]byte(out))
+		_, _ = w.Write([]byte(`{"result":{"response":{"ResponseBase":{"Data":"` + b64 + `"}}}}`))
+	}))
+	defer rpc.Close()
+
+	gnoCl, _ := gno.NewClient([]string{rpc.URL}, 2*time.Second)
+	bc, _ := gno.NewBroadcaster(gno.BroadcasterConfig{KeyName: "keeper", ChainID: "onyx-1", Remotes: []string{rpc.URL}})
+
+	var calls []string
+	bc.SetRunner(func(_ context.Context, _ string, args []string, _ string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return []byte("OK"), nil
+	})
+
+	svc, _ := New(Config{
+		GnoClient:          gnoCl,
+		Broadcaster:        bc,
+		CoreRealm:          "gno.land/r/astrolend/core_v1",
+		OracleAdapterRealm: "gno.land/r/astrolend/oracle_adapter",
+		StoragePoolRealm:   "gno.land/r/astrolend/storage_pool_v1",
+		ReceiverAddress:    "g1keeper00000000000000000000000000000000",
+		DryRun:             false,
+	})
+	rep, err := svc.TickOnce(context.Background(), time.Unix(1760000010, 0))
+	if err != nil {
+		t.Fatalf("TickOnce: %v", err)
+	}
+	if rep.SweepsSent != 1 || len(calls) != 1 || !strings.Contains(calls[0], "-func=SweepLease") || !strings.Contains(calls[0], "-args=1 -args=25") {
+		t.Fatalf("expected 1 SweepLease call for lease 1, got rep=%+v calls=%v", rep, calls)
+	}
+}

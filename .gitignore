@@ -16,6 +16,7 @@ gnohome/
 node_modules/
 dist/
 coverage/
+video/out/
 
 # OS / Editor
 .DS_Store

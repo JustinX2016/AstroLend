@@ -73,6 +73,14 @@ export function TxModal() {
       LeverageLong: t.txModal.stepLeverage,
       Deleverage: t.txModal.stepDeleverage,
       Faucet: t.txModal.stepFaucet,
+      DepositGnot: t.txModal.stepStorageDeposit,
+      WithdrawGnot: t.txModal.stepStorageWithdraw,
+      ClaimYield: t.txModal.stepStorageClaimYield,
+      OpenLease: t.txModal.stepStorageOpenLease,
+      TopUpRentAusd: t.txModal.stepStorageTopUp,
+      RepayStorageGnot: t.txModal.stepStorageRepay,
+      SweepLease: t.txModal.stepStorageSweep,
+      PostEphemeral: t.txModal.stepPostEphemeral,
     };
     return map[funcName] ?? funcName;
   };

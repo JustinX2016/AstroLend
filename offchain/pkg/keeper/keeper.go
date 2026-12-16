@@ -29,6 +29,7 @@ const (
 
 	GasAccrueInterest uint64 = 45_000_000
 	GasHarvestRepay   uint64 = 180_000_000
+	GasSweepTTL       uint64 = 120_000_000
 	GasLiquidate      uint64 = 300_000_000
 )
 
@@ -41,6 +42,7 @@ type Config struct {
 	OracleAdapterRealm string
 	AdpPerpLpRealm     string
 	AdpAstroLockRealm  string
+	StoragePoolRealm   string
 	ReceiverAddress    string
 	TickInterval       time.Duration
 	AccrueInterval     time.Duration
@@ -58,13 +60,14 @@ type failState struct {
 }
 
 type TickReport struct {
-	Timestamp     time.Time `json:"timestamp"`
-	MarketsScanned int      `json:"markets_scanned"`
-	AccrualsSent  int       `json:"accruals_sent"`
-	HarvestsSent  int       `json:"harvests_sent"`
-	Liquidations  int       `json:"liquidations"`
-	DryRun        bool      `json:"dry_run"`
-	LastError     string    `json:"last_error,omitempty"`
+	Timestamp      time.Time `json:"timestamp"`
+	MarketsScanned int       `json:"markets_scanned"`
+	AccrualsSent   int       `json:"accruals_sent"`
+	HarvestsSent   int       `json:"harvests_sent"`
+	SweepsSent     int       `json:"sweeps_sent"`
+	Liquidations   int       `json:"liquidations"`
+	DryRun         bool      `json:"dry_run"`
+	LastError      string    `json:"last_error,omitempty"`
 }
 
 type Service struct {
@@ -80,6 +83,7 @@ type Service struct {
 	ticksFail  atomic.Uint64
 	accrualsOK atomic.Uint64
 	harvestsOK atomic.Uint64
+	sweepsOK   atomic.Uint64
 	liqsOK     atomic.Uint64
 	liqsFail   atomic.Uint64
 }
@@ -312,6 +316,32 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		s.markHarvest(now)
 	}
 
+	// 5. Permissionless TTL Expiring-State Sweeper on Gno Storage Pool leases
+	if s.cfg.StoragePoolRealm != "" {
+		var spSnap store.StoragePoolSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spSnap); err == nil && !spSnap.Paused {
+			for _, lease := range spSnap.Leases {
+				if !lease.Active || !lease.HasPrunable || lease.ExpiredCount == 0 {
+					continue
+				}
+				key := fmt.Sprintf("sweep:%d", lease.LeaseID)
+				if !s.shouldAttempt(key, now) {
+					continue
+				}
+				if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "SweepLease", []string{
+					strconv.FormatUint(lease.LeaseID, 10), "25",
+				}, "", GasSweepTTL); err != nil {
+					s.recordFailure(key, now)
+					s.cfg.Logger.Printf("keeper: SweepLease(%d) failed: %v", lease.LeaseID, err)
+				} else {
+					s.clearFailure(key)
+					rep.SweepsSent++
+					s.sweepsOK.Add(1)
+				}
+			}
+		}
+	}
+
 	s.ticksOK.Add(1)
 	s.setReport(rep)
 	return rep, nil
@@ -418,6 +448,7 @@ func (s *Service) Handler() http.Handler {
 			"ticks_fail":  s.ticksFail.Load(),
 			"accruals_ok": s.accrualsOK.Load(),
 			"harvests_ok": s.harvestsOK.Load(),
+			"sweeps_ok":   s.sweepsOK.Load(),
 			"liqs_ok":     s.liqsOK.Load(),
 			"liqs_fail":   s.liqsFail.Load(),
 		})
@@ -435,6 +466,7 @@ func (s *Service) Handler() http.Handler {
 		fmt.Fprintf(w, "astrolend_keeper_ticks_fail %d\n", s.ticksFail.Load())
 		fmt.Fprintf(w, "astrolend_keeper_accruals_ok %d\n", s.accrualsOK.Load())
 		fmt.Fprintf(w, "astrolend_keeper_harvests_ok %d\n", s.harvestsOK.Load())
+		fmt.Fprintf(w, "astrolend_keeper_sweeps_ok %d\n", s.sweepsOK.Load())
 		fmt.Fprintf(w, "astrolend_keeper_liquidations_ok %d\n", s.liqsOK.Load())
 		fmt.Fprintf(w, "astrolend_keeper_liquidations_fail %d\n", s.liqsFail.Load())
 	})

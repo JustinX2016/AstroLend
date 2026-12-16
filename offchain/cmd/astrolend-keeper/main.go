@@ -44,6 +44,7 @@ func main() {
 	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter"), "oracle_adapter realm path")
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock realm path")
+	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v1 realm path")
 	keyName := flag.String("key", envOr("ASTROLEND_KEEPER_KEY", ""), "gnokey account name")
 	keyPass := flag.String("password", envOr("ASTROLEND_KEEPER_PASSWORD", ""), "gnokey password (env recommended)")
 	homeDir := flag.String("home", envOr("ASTROLEND_GNOKEY_HOME", ""), "gnokey home dir")
@@ -89,6 +90,7 @@ func main() {
 		OracleAdapterRealm: *adapterRealm,
 		AdpPerpLpRealm:     *adpPerpLpRealm,
 		AdpAstroLockRealm:  *adpAstroLockRealm,
+		StoragePoolRealm:   *storagePoolRealm,
 		ReceiverAddress:    *receiver,
 		TickInterval:       time.Duration(*tickSec) * time.Second,
 		DryRun:             *dryRun,

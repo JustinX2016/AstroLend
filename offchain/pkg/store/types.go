@@ -192,27 +192,100 @@ type AstroLockAdapterSnapshot struct {
 	Locks           []PledgedLockSummary `json:"locks"`
 }
 
+type StorageLeaseSummary struct {
+	LeaseID           uint64 `json:"lease_id"`
+	Tenant            string `json:"tenant"`
+	Sponsor           string `json:"sponsor"`
+	Label             string `json:"label"`
+	TargetRealmPath   string `json:"target_realm_path"`
+	LeasedUgnot       uint64 `json:"leased_ugnot"`
+	LeasedBytes       uint64 `json:"leased_bytes"`
+	AusdBalance       uint64 `json:"ausd_balance"`
+	HealthBps         uint64 `json:"health_bps"`
+	BountyPerItemAusd uint64 `json:"bounty_per_item_ausd"`
+	MaxBountySweepAusd uint64 `json:"max_bounty_sweep_ausd"`
+	TotalRentPaidAusd uint64 `json:"total_rent_paid_ausd"`
+	TotalPruned       uint64 `json:"total_pruned"`
+	TotalFreedBytes   uint64 `json:"total_freed_bytes"`
+	TotalBountyPaidAusd uint64 `json:"total_bounty_paid_ausd"`
+	HasPrunable       bool   `json:"has_prunable"`
+	ExpiredCount      uint64 `json:"expired_count"`
+	CreatedAt         int64  `json:"created_at"`
+	LastRentAccrual   int64  `json:"last_rent_accrual"`
+	Active            bool   `json:"active"`
+}
+
+type StoragePoolSnapshot struct {
+	Address                string                `json:"address"`
+	Paused                 bool                  `json:"paused"`
+	AusdTokenKey           string                `json:"ausd_token_key"`
+	StoragePriceUgnot      uint64                `json:"storage_price_ugnot"`
+	TotalGnotAssets        uint64                `json:"total_gnot_assets"`
+	TotalLeasedGnot        uint64                `json:"total_leased_gnot"`
+	IdleUgnot              uint64                `json:"idle_ugnot"`
+	TotalShares            uint64                `json:"total_shares"`
+	UtilizationBps         uint64                `json:"utilization_bps"`
+	RentAprBps             uint64                `json:"rent_apr_bps"`
+	MinCollRatioBps        uint64                `json:"min_coll_ratio_bps"`
+	LiqRatioBps            uint64                `json:"liq_ratio_bps"`
+	ProtocolFeeBps         uint64                `json:"protocol_fee_bps"`
+	TotalTenantAusd        uint64                `json:"total_tenant_ausd"`
+	TotalUnclaimedYieldAusd uint64               `json:"total_unclaimed_yield_ausd"`
+	TreasuryFeeAusd        uint64                `json:"treasury_fee_ausd"`
+	TotalRentCollectedAusd uint64                `json:"total_rent_collected_ausd"`
+	TotalBountiesPaidAusd  uint64                `json:"total_bounties_paid_ausd"`
+	TotalPrunedItems       uint64                `json:"total_pruned_items"`
+	TotalFreedBytes        uint64                `json:"total_freed_bytes"`
+	ActiveLeaseCount       int                   `json:"active_lease_count"`
+	Leases                 []StorageLeaseSummary `json:"leases"`
+}
+
+type TTLBoardEntry struct {
+	Key       string `json:"key"`
+	Owner     string `json:"owner"`
+	Payload   string `json:"payload"`
+	CreatedAt int64  `json:"created_at"`
+	ExpiresAt int64  `json:"expires_at"`
+	EstBytes  uint64 `json:"est_bytes"`
+	Expired   bool   `json:"expired"`
+}
+
+type TTLBoardSnapshot struct {
+	Address         string          `json:"address"`
+	BoundLeaseID    uint64          `json:"bound_lease_id"`
+	TotalEntries    uint64          `json:"total_entries"`
+	ActiveEntries   uint64          `json:"active_entries"`
+	ExpiredEntries  uint64          `json:"expired_entries"`
+	StoredBytes     uint64          `json:"stored_bytes"`
+	TotalPruned     uint64          `json:"total_pruned"`
+	TotalFreedBytes uint64          `json:"total_freed_bytes"`
+	Entries         []TTLBoardEntry `json:"entries"`
+}
+
 type InvariantResult struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error"`
 }
 
 type ProtocolSnapshot struct {
-	ChainID         string                        `json:"chain_id"`
-	BlockHeight     int64                         `json:"block_height"`
-	BlockTime       time.Time                     `json:"block_time"`
-	IndexedAt       time.Time                     `json:"indexed_at"`
-	TotalTVLUSD8    uint64                        `json:"total_tvl_usd8"`
-	TotalBorrowUSD8 uint64                        `json:"total_borrow_usd8"`
-	Markets         []MarketSnapshot              `json:"markets"`
-	Vault           VaultSnapshot                 `json:"vault"`
-	Registry        RegistrySnapshot              `json:"registry"`
-	OracleAdapter   OracleAdapterSnapshot         `json:"oracle_adapter"`
-	AstroLock       *AstroLockAdapterSnapshot     `json:"astro_lock,omitempty"`
-	PoR             oracle.PoRRealmState          `json:"por"`
-	Prices          map[string]oracle.PriceBundle `json:"prices"`
-	CoreInvariant   InvariantResult               `json:"core_invariant"`
-	VaultInvariant  InvariantResult               `json:"vault_invariant"`
+	ChainID              string                        `json:"chain_id"`
+	BlockHeight          int64                         `json:"block_height"`
+	BlockTime            time.Time                     `json:"block_time"`
+	IndexedAt            time.Time                     `json:"indexed_at"`
+	TotalTVLUSD8         uint64                        `json:"total_tvl_usd8"`
+	TotalBorrowUSD8      uint64                        `json:"total_borrow_usd8"`
+	Markets              []MarketSnapshot              `json:"markets"`
+	Vault                VaultSnapshot                 `json:"vault"`
+	Registry             RegistrySnapshot              `json:"registry"`
+	OracleAdapter        OracleAdapterSnapshot         `json:"oracle_adapter"`
+	AstroLock            *AstroLockAdapterSnapshot     `json:"astro_lock,omitempty"`
+	StoragePool          *StoragePoolSnapshot          `json:"storage_pool,omitempty"`
+	TTLBoard             *TTLBoardSnapshot             `json:"ttl_board,omitempty"`
+	PoR                  oracle.PoRRealmState          `json:"por"`
+	Prices               map[string]oracle.PriceBundle `json:"prices"`
+	CoreInvariant        InvariantResult               `json:"core_invariant"`
+	VaultInvariant       InvariantResult               `json:"vault_invariant"`
+	StoragePoolInvariant *InvariantResult              `json:"storage_pool_invariant,omitempty"`
 }
 
 type MarketRiskSummary struct {
@@ -242,10 +315,11 @@ type SolvencyReport struct {
 	BlockHeight       int64                `json:"block_height"`
 	CheckedAt         time.Time            `json:"checked_at"`
 	Healthy           bool                 `json:"healthy"`
-	CoreInvariant      InvariantResult      `json:"core_invariant"`
-	VaultInvariant     InvariantResult      `json:"vault_invariant"`
-	SwapDeskInvariant  *InvariantResult     `json:"swap_desk_invariant,omitempty"`
-	AstroLockInvariant *InvariantResult     `json:"astro_lock_invariant,omitempty"`
+	CoreInvariant        InvariantResult      `json:"core_invariant"`
+	VaultInvariant       InvariantResult      `json:"vault_invariant"`
+	SwapDeskInvariant    *InvariantResult     `json:"swap_desk_invariant,omitempty"`
+	AstroLockInvariant   *InvariantResult     `json:"astro_lock_invariant,omitempty"`
+	StoragePoolInvariant *InvariantResult     `json:"storage_pool_invariant,omitempty"`
 	Bridges           []BridgeHealthReport `json:"bridges"`
 	Markets           []MarketRiskSummary  `json:"markets"`
 	VaultTotalAssets  uint64               `json:"vault_total_assets"`

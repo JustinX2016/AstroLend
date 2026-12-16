@@ -15,8 +15,10 @@ export interface AstroLendRealms {
   mockIbcUsdc?: string;
   adpPerpLp?: string;
   adpAstroLock?: string;
+  storagePoolV1?: string;
   swapDeskV1?: string;
   routerV1?: string;
+  ttlDemoV1?: string;
   perpLpVault?: string;
   perpEngine?: string;
   astrolock?: string;
@@ -244,6 +246,83 @@ export interface AstroLockAdapterOverview {
   totalRepaidAusd: bigint;
   totalHarvests: bigint;
   locks: PledgedLockView[];
+}
+
+export interface StorageLeaseView {
+  leaseId: bigint;
+  tenant: string;
+  sponsor: string;
+  label: string;
+  targetRealmPath: string;
+  leasedUgnot: bigint;
+  leasedBytes: bigint;
+  ausdBalance: bigint;
+  healthBps: number;
+  bountyPerItemAusd: bigint;
+  maxBountySweepAusd: bigint;
+  totalRentPaidAusd: bigint;
+  totalPruned: bigint;
+  totalFreedBytes: bigint;
+  totalBountyPaidAusd: bigint;
+  hasPrunable: boolean;
+  expiredCount: bigint;
+  createdAt: number;
+  lastRentAccrual: number;
+  active: boolean;
+}
+
+export interface StoragePoolOverview {
+  address: string;
+  paused: boolean;
+  ausdTokenKey: string;
+  storagePriceUgnot: bigint;
+  totalGnotAssets: bigint;
+  totalLeasedGnot: bigint;
+  idleUgnot: bigint;
+  totalShares: bigint;
+  utilizationBps: number;
+  rentAprBps: number;
+  minCollRatioBps: number;
+  liqRatioBps: number;
+  protocolFeeBps: number;
+  totalTenantAusd: bigint;
+  totalUnclaimedYieldAusd: bigint;
+  treasuryFeeAusd: bigint;
+  totalRentCollectedAusd: bigint;
+  totalBountiesPaidAusd: bigint;
+  totalPrunedItems: bigint;
+  totalFreedBytes: bigint;
+  activeLeaseCount: number;
+  leases: StorageLeaseView[];
+}
+
+export interface StorageLenderView {
+  user: string;
+  shares: bigint;
+  gnotValue: bigint;
+  pendingYieldAusd: bigint;
+}
+
+export interface TTLBoardEntryView {
+  key: string;
+  owner: string;
+  payload: string;
+  createdAt: number;
+  expiresAt: number;
+  estBytes: bigint;
+  expired: boolean;
+}
+
+export interface TTLBoardOverview {
+  address: string;
+  boundLeaseId: bigint;
+  totalEntries: bigint;
+  activeEntries: bigint;
+  expiredEntries: bigint;
+  storedBytes: bigint;
+  totalPruned: bigint;
+  totalFreedBytes: bigint;
+  entries: TTLBoardEntryView[];
 }
 
 export interface InvariantResult {

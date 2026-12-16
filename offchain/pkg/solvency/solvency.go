@@ -28,6 +28,7 @@ type Config struct {
 	OracleAdapterRealm string
 	SwapDeskRealm      string
 	AdpAstroLockRealm  string
+	StoragePoolRealm   string
 	PoRRealm           string
 	RequiredReserves   []string
 	PollInterval       time.Duration
@@ -148,6 +149,19 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		}
 	}
 
+	var spInv *store.InvariantResult
+	if s.cfg.StoragePoolRealm != "" {
+		var sInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".CheckInvariantsJSON()", &sInv); err != nil {
+			sInv = store.InvariantResult{OK: false, Error: err.Error()}
+		}
+		spInv = &sInv
+		if !sInv.OK {
+			healthy = false
+			alerts = append(alerts, "storage_pool_invariant_failed: "+sInv.Error)
+		}
+	}
+
 	// Track all required bridge reserves + any reserve referenced by markets
 	reserveSet := make(map[string]bool)
 	var reserveList []string
@@ -239,10 +253,11 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		BlockHeight:       st.BlockHeight,
 		CheckedAt:         time.Now().UTC(),
 		Healthy:           healthy,
-		CoreInvariant:      coreInv,
-		VaultInvariant:     vaultInv,
-		SwapDeskInvariant:  swapDeskInv,
-		AstroLockInvariant: lockInv,
+		CoreInvariant:        coreInv,
+		VaultInvariant:       vaultInv,
+		SwapDeskInvariant:    swapDeskInv,
+		AstroLockInvariant:   lockInv,
+		StoragePoolInvariant: spInv,
 		Bridges:           bridges,
 		Markets:          mkSummaries,
 		VaultTotalAssets: vaultSnap.TotalAssets,

@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Coins,
+  HardDrive,
   Layers,
   Shield,
   Sliders,
@@ -136,6 +137,24 @@ export function OverviewPage({
         <StatTile label={t.overview.kpiBorrowed} value={formatUsd8(totalBorrowUsd8)} sub="Overcollateralized debt" />
         <StatTile label={t.overview.kpiVaultApy} value={formatBpsPct(vaultApy)} sub="Net of vault fees" />
         <StatTile label={t.overview.kpiMarkets} value={String(markets.length)} sub="Isolated per-pair risk" />
+      </section>
+
+      {/* 2b. Gno-Native Storage Pool Spotlight Banner */}
+      <section className="flex flex-col justify-between gap-5 rounded-3xl border border-[#BFDBFE] bg-[#F8FAFF] p-6 sm:flex-row sm:items-center sm:p-7">
+        <div className="space-y-1.5">
+          <Badge tone="info">
+            <HardDrive size={12} /> {t.storagePool.badge}
+          </Badge>
+          <h2 className="text-xl font-extrabold text-slate-900">{t.storagePool.title}</h2>
+          <p className="max-w-3xl text-sm leading-relaxed text-slate-600">{t.storagePool.subtitle}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate("storage")}
+          className="btn-primary shrink-0 px-5 py-3 text-sm"
+        >
+          <HardDrive size={16} /> {t.nav.storagePool} <ArrowRight size={15} />
+        </button>
       </section>
 
       {/* 3. Alternating Visual Feature Spotlights */}

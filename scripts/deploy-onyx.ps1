@@ -164,18 +164,21 @@ $AstroLendDag = @(
     @{ Level = 1; Kind = "p"; Rel = "types" },
     @{ Level = 1; Kind = "p"; Rel = "interfaces" },
     @{ Level = 1; Kind = "p"; Rel = "math" },
+    @{ Level = 1; Kind = "p"; Rel = "ttl" },
     # Level 2: Immutable Core
     @{ Level = 2; Kind = "r"; Rel = "core_v1" },
-    # Level 3: Pluggable Adapters, Swap Desk & Registry
+    # Level 3: Pluggable Adapters, Swap Desk, Storage Pool & Registry
     @{ Level = 3; Kind = "r"; Rel = "irm_adaptive" },
     @{ Level = 3; Kind = "r"; Rel = "oracle_adapter" },
     @{ Level = 3; Kind = "r"; Rel = "adp_perp_lp" },
     @{ Level = 3; Kind = "r"; Rel = "swap_desk_v1" },
     @{ Level = 3; Kind = "r"; Rel = "adp_astrolock_v1" },
+    @{ Level = 3; Kind = "r"; Rel = "storage_pool_v1" },
     @{ Level = 3; Kind = "r"; Rel = "registry" },
-    # Level 4: Curated Vault & 1-Click Leverage Router
+    # Level 4: Curated Vault, 1-Click Leverage Router & TTL Showcase
     @{ Level = 4; Kind = "r"; Rel = "vault_v1" },
-    @{ Level = 4; Kind = "r"; Rel = "router_v1" }
+    @{ Level = 4; Kind = "r"; Rel = "router_v1" },
+    @{ Level = 4; Kind = "r"; Rel = "ttl_demo_v1" }
 )
 
 $missingPkgs = @()
@@ -213,11 +216,12 @@ if (-not $SkipTests) {
     try {
         Invoke-Native -FilePath $GnoBin -Arguments @(
             "test", "-v", "-p", "1",
-            "./p/astrolend/fp", "./p/astrolend/math",
+            "./p/astrolend/fp", "./p/astrolend/math", "./p/astrolend/ttl",
             "./r/astrolend/core_v1", "./r/astrolend/irm_adaptive",
             "./r/astrolend/oracle_adapter", "./r/astrolend/registry",
             "./r/astrolend/vault_v1", "./r/astrolend/adp_perp_lp",
-            "./r/astrolend/adp_astrolock_v1", "./r/astrolend/swap_desk_v1", "./r/astrolend/router_v1"
+            "./r/astrolend/adp_astrolock_v1", "./r/astrolend/swap_desk_v1",
+            "./r/astrolend/storage_pool_v1", "./r/astrolend/router_v1", "./r/astrolend/ttl_demo_v1"
         )
     } finally {
         Pop-Location
@@ -625,25 +629,29 @@ if ($SimulateOnly) {
     exit 0
 }
 
-$CorePath      = "gno.land/r/$Namespace/$Prefix/core_v1"
-$IrmPath       = "gno.land/r/$Namespace/$Prefix/irm_adaptive"
-$AdapterPath   = "gno.land/r/$Namespace/$Prefix/oracle_adapter"
-$AdpPerpLpPath  = "gno.land/r/$Namespace/$Prefix/adp_perp_lp"
-$AdpLockPath    = "gno.land/r/$Namespace/$Prefix/adp_astrolock_v1"
-$DeskPath       = "gno.land/r/$Namespace/$Prefix/swap_desk_v1"
-$RegistryPath   = "gno.land/r/$Namespace/$Prefix/registry"
-$VaultPath      = "gno.land/r/$Namespace/$Prefix/vault_v1"
-$RouterPath     = "gno.land/r/$Namespace/$Prefix/router_v1"
+$CorePath        = "gno.land/r/$Namespace/$Prefix/core_v1"
+$IrmPath         = "gno.land/r/$Namespace/$Prefix/irm_adaptive"
+$AdapterPath     = "gno.land/r/$Namespace/$Prefix/oracle_adapter"
+$AdpPerpLpPath   = "gno.land/r/$Namespace/$Prefix/adp_perp_lp"
+$AdpLockPath     = "gno.land/r/$Namespace/$Prefix/adp_astrolock_v1"
+$StoragePoolPath = "gno.land/r/$Namespace/$Prefix/storage_pool_v1"
+$DeskPath        = "gno.land/r/$Namespace/$Prefix/swap_desk_v1"
+$RegistryPath    = "gno.land/r/$Namespace/$Prefix/registry"
+$VaultPath       = "gno.land/r/$Namespace/$Prefix/vault_v1"
+$RouterPath      = "gno.land/r/$Namespace/$Prefix/router_v1"
+$TTLDemoPath     = "gno.land/r/$Namespace/$Prefix/ttl_demo_v1"
 
-$CoreAddr       = Derive-GnoPkgAddress $CorePath
-$IrmAddr        = Derive-GnoPkgAddress $IrmPath
-$AdapterAddr    = Derive-GnoPkgAddress $AdapterPath
-$AdpPerpLpAddr  = Derive-GnoPkgAddress $AdpPerpLpPath
-$AdpLockAddr    = Derive-GnoPkgAddress $AdpLockPath
-$DeskAddr       = Derive-GnoPkgAddress $DeskPath
-$RegistryAddr  = Derive-GnoPkgAddress $RegistryPath
-$VaultAddr     = Derive-GnoPkgAddress $VaultPath
-$RouterAddr    = Derive-GnoPkgAddress $RouterPath
+$CoreAddr        = Derive-GnoPkgAddress $CorePath
+$IrmAddr         = Derive-GnoPkgAddress $IrmPath
+$AdapterAddr     = Derive-GnoPkgAddress $AdapterPath
+$AdpPerpLpAddr   = Derive-GnoPkgAddress $AdpPerpLpPath
+$AdpLockAddr     = Derive-GnoPkgAddress $AdpLockPath
+$StoragePoolAddr = Derive-GnoPkgAddress $StoragePoolPath
+$DeskAddr        = Derive-GnoPkgAddress $DeskPath
+$RegistryAddr    = Derive-GnoPkgAddress $RegistryPath
+$VaultAddr       = Derive-GnoPkgAddress $VaultPath
+$RouterAddr      = Derive-GnoPkgAddress $RouterPath
+$TTLDemoAddr     = Derive-GnoPkgAddress $TTLDemoPath
 
 $AusdRegKey = Extract-QuotedString (Query-RealmEval "$AusdPath.GetRegistryKey()")
 $WethRegKey = Extract-QuotedString (Query-RealmEval "$MockWethPath.GetRegistryKey()")
@@ -666,6 +674,8 @@ ASTROLEND_IRM_REALM=$IrmPath
 ASTROLEND_ADAPTER_REALM=$AdapterPath
 ASTROLEND_ADP_PERP_LP_REALM=$AdpPerpLpPath
 ASTROLEND_ADP_ASTROLOCK_REALM=$AdpLockPath
+ASTROLEND_STORAGE_POOL_REALM=$StoragePoolPath
+ASTROLEND_TTL_DEMO_REALM=$TTLDemoPath
 ASTROLEND_SWAP_DESK_REALM=$DeskPath
 ASTROLEND_REGISTRY_REALM=$RegistryPath
 ASTROLEND_VAULT_REALM=$VaultPath
@@ -680,6 +690,7 @@ ASTROLEND_CORE_ADDR=$CoreAddr
 ASTROLEND_VAULT_ADDR=$VaultAddr
 ASTROLEND_DESK_ADDR=$DeskAddr
 ASTROLEND_ROUTER_ADDR=$RouterAddr
+ASTROLEND_STORAGE_POOL_ADDR=$StoragePoolAddr
 "@
 Write-Utf8NoBom -Path $EnvPath -Content $EnvContent
 Write-Host "Wrote $EnvPath" -ForegroundColor Green
@@ -705,10 +716,12 @@ $DeployManifest = [ordered]@{
         oracleAdapter = $AdapterPath
         adpPerpLp     = $AdpPerpLpPath
         adpAstroLock  = $AdpLockPath
+        storagePoolV1 = $StoragePoolPath
         swapDeskV1    = $DeskPath
         registry      = $RegistryPath
         vaultV1       = $VaultPath
         routerV1      = $RouterPath
+        ttlDemoV1     = $TTLDemoPath
         oracleV2      = $OraclePath
         porV2         = $PorPath
         ausd          = $AusdPath
@@ -725,10 +738,12 @@ $DeployManifest = [ordered]@{
         oracleAdapter = $AdapterAddr
         adpPerpLp     = $AdpPerpLpAddr
         adpAstroLock  = $AdpLockAddr
+        storagePoolV1 = $StoragePoolAddr
         swapDeskV1    = $DeskAddr
         registry      = $RegistryAddr
         vaultV1       = $VaultAddr
         routerV1      = $RouterAddr
+        ttlDemoV1     = $TTLDemoAddr
     }
     registryKeys     = [ordered]@{
         ausd    = $AusdRegKey
@@ -891,8 +906,8 @@ if ($Bootstrap) {
         }
     }
 
-    # 6. Verify CheckInvariants() on core_v1, vault_v1, swap_desk_v1, and adp_astrolock
-    foreach ($invRealm in @($CorePath, $VaultPath, $DeskPath, $AdpLockPath)) {
+    # 6. Verify CheckInvariants() on core_v1, vault_v1, swap_desk_v1, adp_astrolock, and storage_pool_v1
+    foreach ($invRealm in @($CorePath, $VaultPath, $DeskPath, $AdpLockPath, $StoragePoolPath)) {
         $invOut = Query-RealmEval "$invRealm.CheckInvariants()"
         if ($invOut -notmatch '(\(nil|\(undefined\))') {
             throw "CheckInvariants() failed on ${invRealm}: $invOut"
