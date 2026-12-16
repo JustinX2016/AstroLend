@@ -195,52 +195,158 @@ type AstroLockAdapterSnapshot struct {
 }
 
 type StorageLeaseSummary struct {
-	LeaseID           uint64 `json:"lease_id"`
-	Tenant            string `json:"tenant"`
-	Sponsor           string `json:"sponsor"`
-	Label             string `json:"label"`
-	TargetRealmPath   string `json:"target_realm_path"`
-	LeasedUgnot       uint64 `json:"leased_ugnot"`
-	LeasedBytes       uint64 `json:"leased_bytes"`
-	AusdBalance       uint64 `json:"ausd_balance"`
-	HealthBps         uint64 `json:"health_bps"`
-	BountyPerItemAusd uint64 `json:"bounty_per_item_ausd"`
-	MaxBountySweepAusd uint64 `json:"max_bounty_sweep_ausd"`
-	TotalRentPaidAusd uint64 `json:"total_rent_paid_ausd"`
-	TotalPruned       uint64 `json:"total_pruned"`
-	TotalFreedBytes   uint64 `json:"total_freed_bytes"`
-	TotalBountyPaidAusd uint64 `json:"total_bounty_paid_ausd"`
-	HasPrunable       bool   `json:"has_prunable"`
-	ExpiredCount      uint64 `json:"expired_count"`
-	CreatedAt         int64  `json:"created_at"`
-	LastRentAccrual   int64  `json:"last_rent_accrual"`
-	Active            bool   `json:"active"`
+	LeaseID                uint64 `json:"lease_id"`
+	Tenant                 string `json:"tenant"`
+	Sponsor                string `json:"sponsor"`
+	RefundRecipient        string `json:"refund_recipient,omitempty"`
+	IsSponsored            bool   `json:"is_sponsored,omitempty"`
+	Label                  string `json:"label"`
+	TargetRealmPath        string `json:"target_realm_path"`
+	LeasedUgnot            uint64 `json:"leased_ugnot"`
+	LeasedBytes            uint64 `json:"leased_bytes"`
+	AusdBalance            uint64 `json:"ausd_balance"`
+	HealthBps              uint64 `json:"health_bps"`
+	BountyPerItemAusd      uint64 `json:"bounty_per_item_ausd"`
+	MaxBountyPerItemAusd   uint64 `json:"max_bounty_per_item_ausd,omitempty"`
+	LiveBountyPerItemAusd  uint64 `json:"live_bounty_per_item_ausd,omitempty"`
+	MaxBountySweepAusd     uint64 `json:"max_bounty_sweep_ausd"`
+	TotalRentPaidAusd      uint64 `json:"total_rent_paid_ausd"`
+	TotalOriginationFee    uint64 `json:"total_origination_fee_ausd,omitempty"`
+	TotalPruned            uint64 `json:"total_pruned"`
+	TotalFreedBytes        uint64 `json:"total_freed_bytes"`
+	TotalBountyPaidAusd    uint64 `json:"total_bounty_paid_ausd"`
+	HasPrunable            bool   `json:"has_prunable"`
+	ExpiredCount           uint64 `json:"expired_count"`
+	OldestExpiredAt        int64  `json:"oldest_expired_at,omitempty"`
+	CreatedAt              int64  `json:"created_at"`
+	LastRentAccrual        int64  `json:"last_rent_accrual"`
+	Active                 bool   `json:"active"`
 }
 
 type StoragePoolSnapshot struct {
-	Address                string                `json:"address"`
-	Paused                 bool                  `json:"paused"`
-	AusdTokenKey           string                `json:"ausd_token_key"`
-	StoragePriceUgnot      uint64                `json:"storage_price_ugnot"`
-	TotalGnotAssets        uint64                `json:"total_gnot_assets"`
-	TotalLeasedGnot        uint64                `json:"total_leased_gnot"`
-	IdleUgnot              uint64                `json:"idle_ugnot"`
-	TotalShares            uint64                `json:"total_shares"`
-	UtilizationBps         uint64                `json:"utilization_bps"`
-	RentAprBps             uint64                `json:"rent_apr_bps"`
-	MinCollRatioBps        uint64                `json:"min_coll_ratio_bps"`
-	LiqRatioBps            uint64                `json:"liq_ratio_bps"`
-	ProtocolFeeBps         uint64                `json:"protocol_fee_bps"`
-	TotalTenantAusd        uint64                `json:"total_tenant_ausd"`
-	TotalUnclaimedYieldAusd uint64               `json:"total_unclaimed_yield_ausd"`
-	TreasuryFeeAusd        uint64                `json:"treasury_fee_ausd"`
-	InsuranceReserveAusd   uint64                `json:"insurance_reserve_ausd,omitempty"`
-	TotalRentCollectedAusd uint64                `json:"total_rent_collected_ausd"`
-	TotalBountiesPaidAusd  uint64                `json:"total_bounties_paid_ausd"`
-	TotalPrunedItems       uint64                `json:"total_pruned_items"`
-	TotalFreedBytes        uint64                `json:"total_freed_bytes"`
-	ActiveLeaseCount       int                   `json:"active_lease_count"`
-	Leases                 []StorageLeaseSummary `json:"leases"`
+	Address                 string                `json:"address"`
+	Paused                  bool                  `json:"paused"`
+	AusdTokenKey            string                `json:"ausd_token_key"`
+	BountyPolicyID          string                `json:"bounty_policy_id,omitempty"`
+	StoragePriceUgnot       uint64                `json:"storage_price_ugnot"`
+	TotalGnotAssets         uint64                `json:"total_gnot_assets"`
+	TotalLeasedGnot         uint64                `json:"total_leased_gnot"`
+	IdleUgnot               uint64                `json:"idle_ugnot"`
+	TotalShares             uint64                `json:"total_shares"`
+	SharePriceWad           uint64                `json:"share_price_wad,omitempty"`
+	UtilizationBps          uint64                `json:"utilization_bps"`
+	RentAprBps              uint64                `json:"rent_apr_bps"`
+	MinCollRatioBps         uint64                `json:"min_coll_ratio_bps"`
+	LiqRatioBps             uint64                `json:"liq_ratio_bps"`
+	OriginationFeeBps       uint64                `json:"origination_fee_bps,omitempty"`
+	ProtocolFeeBps          uint64                `json:"protocol_fee_bps"`
+	SweeperProtoFeeBps      uint64                `json:"sweeper_proto_fee_bps,omitempty"`
+	InsuranceReserveBps     uint64                `json:"insurance_reserve_bps,omitempty"`
+	TotalTenantAusd         uint64                `json:"total_tenant_ausd"`
+	TotalUnclaimedYieldAusd uint64                `json:"total_unclaimed_yield_ausd"`
+	YieldStreamRemainingAusd uint64               `json:"yield_stream_remaining_ausd,omitempty"`
+	TreasuryFeeAusd         uint64                `json:"treasury_fee_ausd"`
+	InsuranceReserveAusd    uint64                `json:"insurance_reserve_ausd,omitempty"`
+	TotalRentCollectedAusd  uint64                `json:"total_rent_collected_ausd"`
+	TotalOriginationFees    uint64                `json:"total_origination_fees_ausd,omitempty"`
+	TotalSweeperFees        uint64                `json:"total_sweeper_fees_ausd,omitempty"`
+	TotalBountiesPaidAusd   uint64                `json:"total_bounties_paid_ausd"`
+	TotalPrunedItems        uint64                `json:"total_pruned_items"`
+	TotalFreedBytes         uint64                `json:"total_freed_bytes"`
+	TotalBadDebtUgnot       uint64                `json:"total_bad_debt_ugnot,omitempty"`
+	ActiveLeaseCount        int                   `json:"active_lease_count"`
+	Leases                  []StorageLeaseSummary `json:"leases"`
+}
+
+type StGnotAdapterSnapshot struct {
+	AdapterID              string `json:"adapter_id"`
+	OracleID               string `json:"oracle_id"`
+	Address                string `json:"address"`
+	Paused                 bool   `json:"paused"`
+	SafeMode               bool   `json:"safe_mode"`
+	OracleStale            bool   `json:"oracle_stale"`
+	EscrowShares           uint64 `json:"escrow_shares"`
+	SharePriceWad          uint64 `json:"share_price_wad"`
+	DiscountedNavUSD8      uint64 `json:"discounted_nav_usd8"`
+	HaircutBps             uint64 `json:"haircut_bps"`
+	MaxSafeUtilBps         uint64 `json:"max_safe_util_bps"`
+	HarvestFeeBps          uint64 `json:"harvest_fee_bps"`
+	KeeperBountyBps        uint64 `json:"keeper_bounty_bps"`
+	TotalClaimedVaultAusd  uint64 `json:"total_claimed_vault_ausd"`
+	TotalRepaidAusd        uint64 `json:"total_repaid_ausd"`
+	TotalTreasuryFeesAusd  uint64 `json:"total_treasury_fees_ausd"`
+	TreasuryFeeAusd        uint64 `json:"treasury_fee_ausd"`
+	TotalHarvests          uint64 `json:"total_harvests"`
+}
+
+type GrantProgramSummary struct {
+	ProgramID      uint64 `json:"program_id"`
+	Name           string `json:"name"`
+	Sponsor        string `json:"sponsor"`
+	BudgetAusd     uint64 `json:"budget_ausd"`
+	AllocatedAusd  uint64 `json:"allocated_ausd"`
+	MaxLeaseUgnot  uint64 `json:"max_lease_ugnot"`
+	MaxDepositAusd uint64 `json:"max_deposit_ausd"`
+	Active         bool   `json:"active"`
+}
+
+type SponsoredLeaseSummary struct {
+	LeaseID               uint64 `json:"lease_id"`
+	ProgramID             uint64 `json:"program_id"`
+	Tenant                string `json:"tenant"`
+	TargetRealm           string `json:"target_realm"`
+	InitialDepositAusd    uint64 `json:"initial_deposit_ausd"`
+	RecoupedAusd          uint64 `json:"recouped_ausd"`
+	TotalTopUpAusd        uint64 `json:"total_topup_ausd"`
+	CumulativeRevenueAusd uint64 `json:"cumulative_revenue_ausd"`
+	CreditTier            uint8  `json:"credit_tier"`
+	Active                bool   `json:"active"`
+}
+
+type StorageGrantsSnapshot struct {
+	Address              string                  `json:"address"`
+	Paused               bool                    `json:"paused"`
+	PlatformFeeBps       uint64                  `json:"platform_fee_bps"`
+	TopUpSplitBps        uint64                  `json:"topup_split_bps"`
+	TreasuryFeeAusd      uint64                  `json:"treasury_fee_ausd"`
+	TotalPlatformFees    uint64                  `json:"total_platform_fees"`
+	TotalFundedAusd      uint64                  `json:"total_funded_ausd"`
+	TotalSponsoredAusd   uint64                  `json:"total_sponsored_ausd"`
+	TotalRevenueRouted   uint64                  `json:"total_revenue_routed"`
+	TotalRecoupedToDaos  uint64                  `json:"total_recouped_to_daos"`
+	Programs             []GrantProgramSummary   `json:"programs"`
+	SponsoredLeases      []SponsoredLeaseSummary `json:"sponsored_leases"`
+}
+
+type StorageRegistrySnapshot struct {
+	Version             uint64 `json:"version"`
+	Admin               string `json:"admin"`
+	ActiveVault         string `json:"active_vault"`
+	ActiveBountyPolicy  string `json:"active_bounty_policy"`
+	ActiveStGnotAdapter string `json:"active_stgnot_adapter"`
+	ActiveGrants        string `json:"active_grants"`
+	ActiveBonds         string `json:"active_bonds"`
+	ActiveShowcase      string `json:"active_showcase"`
+	ActiveLegacyPool    string `json:"active_legacy_pool"`
+}
+
+type TTLShowcaseSnapshot struct {
+	Address          string `json:"address"`
+	Paused           bool   `json:"paused"`
+	BoundLeaseID     uint64 `json:"bound_lease_id"`
+	RouteFeeAusd     uint64 `json:"route_fee_ausd"`
+	UseGrantsRouter  bool   `json:"use_grants_router"`
+	TotalEntries     int    `json:"total_entries"`
+	ExpiredCount     uint64 `json:"expired_count"`
+	ActiveCount      uint64 `json:"active_count"`
+	StoredBytes      uint64 `json:"stored_bytes"`
+	OldestExpiredAt  int64  `json:"oldest_expired_at"`
+	TotalOrderWrites uint64 `json:"total_order_writes"`
+	TotalGameWrites  uint64 `json:"total_game_writes"`
+	TotalCacheWrites uint64 `json:"total_cache_writes"`
+	TotalPruned      uint64 `json:"total_pruned"`
+	TotalFreedBytes  uint64 `json:"total_freed_bytes"`
+	TotalFeesRouted  uint64 `json:"total_fees_routed"`
 }
 
 type PaginatedLeasesResponse struct {
@@ -287,15 +393,23 @@ type ProtocolSnapshot struct {
 	Vault                VaultSnapshot                 `json:"vault"`
 	Registry             RegistrySnapshot              `json:"registry"`
 	OracleAdapter        OracleAdapterSnapshot         `json:"oracle_adapter"`
-	AstroLock            *AstroLockAdapterSnapshot     `json:"astro_lock,omitempty"`
-	StoragePool          *StoragePoolSnapshot          `json:"storage_pool,omitempty"`
-	TTLBoard             *TTLBoardSnapshot             `json:"ttl_board,omitempty"`
-	PoR                  oracle.PoRRealmState          `json:"por"`
-	Prices               map[string]oracle.PriceBundle `json:"prices"`
-	CoreInvariant        InvariantResult               `json:"core_invariant"`
-	VaultInvariant       InvariantResult               `json:"vault_invariant"`
-	StoragePoolInvariant *InvariantResult              `json:"storage_pool_invariant,omitempty"`
-	DegradedSubsystems   []string                      `json:"degraded_subsystems,omitempty"`
+	AstroLock             *AstroLockAdapterSnapshot     `json:"astro_lock,omitempty"`
+	StoragePool           *StoragePoolSnapshot          `json:"storage_pool,omitempty"`
+	StorageVault          *StoragePoolSnapshot          `json:"storage_vault,omitempty"`
+	StGnotAdapter         *StGnotAdapterSnapshot        `json:"stgnot_adapter,omitempty"`
+	StorageGrants         *StorageGrantsSnapshot        `json:"storage_grants,omitempty"`
+	StorageRegistry       *StorageRegistrySnapshot      `json:"storage_registry,omitempty"`
+	TTLShowcase           *TTLShowcaseSnapshot          `json:"ttl_showcase,omitempty"`
+	TTLBoard              *TTLBoardSnapshot             `json:"ttl_board,omitempty"`
+	PoR                   oracle.PoRRealmState          `json:"por"`
+	Prices                map[string]oracle.PriceBundle `json:"prices"`
+	CoreInvariant         InvariantResult               `json:"core_invariant"`
+	VaultInvariant        InvariantResult               `json:"vault_invariant"`
+	StoragePoolInvariant  *InvariantResult              `json:"storage_pool_invariant,omitempty"`
+	StorageVaultInvariant *InvariantResult              `json:"storage_vault_invariant,omitempty"`
+	StGnotInvariant       *InvariantResult              `json:"stgnot_invariant,omitempty"`
+	StorageGrantsInvariant *InvariantResult             `json:"storage_grants_invariant,omitempty"`
+	DegradedSubsystems    []string                      `json:"degraded_subsystems,omitempty"`
 }
 
 type MarketRiskSummary struct {
@@ -327,9 +441,12 @@ type SolvencyReport struct {
 	Healthy           bool                 `json:"healthy"`
 	CoreInvariant        InvariantResult      `json:"core_invariant"`
 	VaultInvariant       InvariantResult      `json:"vault_invariant"`
-	SwapDeskInvariant    *InvariantResult     `json:"swap_desk_invariant,omitempty"`
-	AstroLockInvariant   *InvariantResult     `json:"astro_lock_invariant,omitempty"`
-	StoragePoolInvariant *InvariantResult     `json:"storage_pool_invariant,omitempty"`
+	SwapDeskInvariant      *InvariantResult     `json:"swap_desk_invariant,omitempty"`
+	AstroLockInvariant     *InvariantResult     `json:"astro_lock_invariant,omitempty"`
+	StoragePoolInvariant   *InvariantResult     `json:"storage_pool_invariant,omitempty"`
+	StorageVaultInvariant  *InvariantResult     `json:"storage_vault_invariant,omitempty"`
+	StGnotInvariant        *InvariantResult     `json:"stgnot_invariant,omitempty"`
+	StorageGrantsInvariant *InvariantResult     `json:"storage_grants_invariant,omitempty"`
 	Bridges           []BridgeHealthReport `json:"bridges"`
 	Markets           []MarketRiskSummary  `json:"markets"`
 	VaultTotalAssets  uint64               `json:"vault_total_assets"`

@@ -41,16 +41,19 @@ export function PortfolioPage({
   const { t } = useI18n();
   const {
     net,
+    client,
     adena,
     markets,
     vault,
     pricesUsd8,
     positions,
     balances,
+    stGnotPendingYield,
     watchAddr,
     setWatchAddr,
     txHistory,
     clearTxHistory,
+    requestTx,
     routerActive,
   } = useApp();
 
@@ -187,6 +190,7 @@ export function PortfolioPage({
 
   const walletTiles = [
     { symbol: "GNOT", amount: activeBalances.ugnot, decimals: 6, usd8: toUsd8(activeBalances.ugnot, 6, priceOf("GNOT/USD")) },
+    { symbol: "stGNOT", amount: activeBalances.stgnot ?? 0n, decimals: 9, usd8: toUsd8(activeBalances.stgnot ?? 0n, 9, priceOf("STGNOT/USD")) },
     { symbol: "aUSD", amount: activeBalances.ausd, decimals: 6, usd8: toUsd8(activeBalances.ausd, 6, ausdPx) },
     { symbol: "alAUSD", amount: activeBalances.alAusd, decimals: 9, usd8: vaultUnderlyingUsd8 },
     { symbol: "wETH", amount: activeBalances.weth, decimals: 8, usd8: toUsd8(activeBalances.weth, 8, priceOf("ETH/USD")) },
@@ -433,6 +437,24 @@ export function PortfolioPage({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                      {row.pos.borrowShares > 0n && m.collAsset === "stgnot" && stGnotPendingYield > 0n && !watchAddr && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            requestTx({
+                              title: t.storagePool.suite.harvestStgnotBtn,
+                              summary: [
+                                { label: t.portfolio.collateralCol, value: `${m.collAsset.toUpperCase()} -> ${m.loanAsset.toUpperCase()}` },
+                                { label: t.storagePool.suite.stGnotPendingBorrowYield, value: `${formatUnits(stGnotPendingYield, 6, 4)} aUSD` },
+                              ],
+                              build: (caller) => client.buildStGnotHarvestRepayTx({ caller, marketId: m.marketId, borrower: caller }),
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                        >
+                          {t.storagePool.suite.harvestStgnotBtn}
+                        </button>
+                      )}
                       {row.pos.borrowShares > 0n && m.loanAsset === "ausd" && (
                         <button
                           type="button"

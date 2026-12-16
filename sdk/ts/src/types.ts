@@ -34,6 +34,12 @@ export interface AstroLendRealms {
   ttlDemo?: string;
   ttlDemoV2?: string;
   ttlDemoV1?: string;
+  bountyDutchV1?: string;
+  storageVaultV1?: string;
+  adpStgnotV1?: string;
+  storageGrantsV1?: string;
+  storageRegistry?: string;
+  ttlShowcaseV1?: string;
   perpLpVault?: string;
   perpEngine?: string;
   astrolock?: string;
@@ -269,6 +275,8 @@ export interface StorageLeaseView {
   leaseId: bigint;
   tenant: string;
   sponsor: string;
+  refundRecipient?: string;
+  isSponsored?: boolean;
   label: string;
   targetRealmPath: string;
   leasedUgnot: bigint;
@@ -276,13 +284,17 @@ export interface StorageLeaseView {
   ausdBalance: bigint;
   healthBps: number;
   bountyPerItemAusd: bigint;
+  maxBountyPerItemAusd?: bigint;
+  liveBountyPerItemAusd?: bigint;
   maxBountySweepAusd: bigint;
   totalRentPaidAusd: bigint;
+  totalOriginationFeeAusd?: bigint;
   totalPruned: bigint;
   totalFreedBytes: bigint;
   totalBountyPaidAusd: bigint;
   hasPrunable: boolean;
   expiredCount: bigint;
+  oldestExpiredAt?: number;
   createdAt: number;
   lastRentAccrual: number;
   active: boolean;
@@ -292,27 +304,126 @@ export interface StoragePoolOverview {
   address: string;
   paused: boolean;
   ausdTokenKey: string;
+  bountyPolicyId?: string;
   storagePriceUgnot: bigint;
   totalGnotAssets: bigint;
   totalLeasedGnot: bigint;
   idleUgnot: bigint;
   totalShares: bigint;
+  sharePriceWad?: bigint;
   utilizationBps: number;
   rentAprBps: number;
   minCollRatioBps: number;
   liqRatioBps: number;
+  originationFeeBps?: number;
   protocolFeeBps: number;
+  sweeperProtoFeeBps?: number;
+  insuranceReserveBps?: number;
   totalTenantAusd: bigint;
   totalUnclaimedYieldAusd: bigint;
   yieldStreamRemainingAusd?: bigint;
   treasuryFeeAusd: bigint;
   insuranceReserveAusd?: bigint;
   totalRentCollectedAusd: bigint;
+  totalOriginationFeesAusd?: bigint;
+  totalSweeperFeesAusd?: bigint;
   totalBountiesPaidAusd: bigint;
   totalPrunedItems: bigint;
   totalFreedBytes: bigint;
+  totalBadDebtUgnot?: bigint;
   activeLeaseCount: number;
   leases: StorageLeaseView[];
+}
+
+export interface StGnotAdapterOverview {
+  adapterId: string;
+  oracleId: string;
+  address: string;
+  paused: boolean;
+  safeMode: boolean;
+  oracleStale: boolean;
+  escrowShares: bigint;
+  sharePriceWad: bigint;
+  discountedNavUsd8: bigint;
+  haircutBps: number;
+  maxSafeUtilBps: number;
+  harvestFeeBps: number;
+  keeperBountyBps: number;
+  totalClaimedVaultAusd: bigint;
+  totalRepaidAusd: bigint;
+  totalTreasuryFeesAusd: bigint;
+  treasuryFeeAusd: bigint;
+  totalHarvests: bigint;
+}
+
+export interface GrantProgramView {
+  programId: bigint;
+  name: string;
+  sponsor: string;
+  budgetAusd: bigint;
+  allocatedAusd: bigint;
+  maxLeaseUgnot: bigint;
+  maxDepositAusd: bigint;
+  active: boolean;
+}
+
+export interface SponsoredLeaseView {
+  leaseId: bigint;
+  programId: bigint;
+  tenant: string;
+  targetRealm: string;
+  initialDepositAusd: bigint;
+  recoupedAusd: bigint;
+  totalTopUpAusd: bigint;
+  cumulativeRevenueAusd: bigint;
+  creditTier: number;
+  active: boolean;
+}
+
+export interface StorageGrantsOverview {
+  address: string;
+  paused: boolean;
+  platformFeeBps: number;
+  topUpSplitBps: number;
+  treasuryFeeAusd: bigint;
+  totalPlatformFees: bigint;
+  totalFundedAusd: bigint;
+  totalSponsoredAusd: bigint;
+  totalRevenueRouted: bigint;
+  totalRecoupedToDaos: bigint;
+  programs: GrantProgramView[];
+  sponsoredLeases: SponsoredLeaseView[];
+}
+
+export interface StorageRegistryOverview {
+  version: number;
+  admin: string;
+  activeVault: string;
+  activeBountyPolicy: string;
+  activeStGnotAdapter: string;
+  activeGrants: string;
+  activeBonds: string;
+  activeShowcase: string;
+  activeLegacyPool: string;
+}
+
+export interface TTLShowcaseOverview {
+  address: string;
+  paused: boolean;
+  boundLeaseId: bigint;
+  routeFeeAusd: bigint;
+  useGrantsRouter: boolean;
+  totalEntries: number;
+  expiredCount: bigint;
+  activeCount: bigint;
+  storedBytes: bigint;
+  oldestExpiredAt: number;
+  totalOrderWrites: bigint;
+  totalGameWrites: bigint;
+  totalCacheWrites: bigint;
+  totalPruned: bigint;
+  totalFreedBytes: bigint;
+  totalFeesRouted: bigint;
 }
 
 export interface StorageLenderView {

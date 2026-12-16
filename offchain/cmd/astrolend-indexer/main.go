@@ -35,6 +35,11 @@ func main() {
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
 	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v2 realm path")
+	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v1 realm path")
+	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v1 realm path")
+	storageGrantsRealm := flag.String("storage-grants", envOr("ASTROLEND_STORAGE_GRANTS_REALM", ""), "storage_grants_v1 realm path")
+	storageRegRealm := flag.String("storage-registry", envOr("ASTROLEND_STORAGE_REGISTRY_REALM", ""), "storage_registry realm path")
+	ttlShowcaseRealm := flag.String("ttl-showcase", envOr("ASTROLEND_TTL_SHOWCASE_REALM", ""), "ttl_showcase_v1 realm path")
 	ttlDemoRealm := flag.String("ttl-demo", envOr("ASTROLEND_TTL_DEMO_REALM", ""), "ttl_demo_v2 realm path")
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"), "por_v2 realm path")
 	storePath := flag.String("store", envOr("ASTROLEND_INDEXER_STORE", "/var/lib/astrolend/indexer.json"), "atomic JSON snapshot path")
@@ -70,9 +75,14 @@ func main() {
 		RegistryRealm:      *regRealm,
 		OracleAdapterRealm: *adapterRealm,
 		AdpPerpLpRealm:     *adpPerpLpRealm,
-		AdpAstroLockRealm:  *adpAstroLockRealm,
-		StoragePoolRealm:   *storagePoolRealm,
-		TTLDemoRealm:       *ttlDemoRealm,
+		AdpAstroLockRealm:    *adpAstroLockRealm,
+		StoragePoolRealm:     *storagePoolRealm,
+		StorageVaultRealm:    *storageVaultRealm,
+		AdpStgnotRealm:       *adpStgnotRealm,
+		StorageGrantsRealm:   *storageGrantsRealm,
+		StorageRegistryRealm: *storageRegRealm,
+		TTLShowcaseRealm:     *ttlShowcaseRealm,
+		TTLDemoRealm:         *ttlDemoRealm,
 		PoRRealm:           *porRealm,
 		PollInterval:       time.Duration(*pollSec) * time.Second,
 		CORSOrigin:         *corsOrigin,

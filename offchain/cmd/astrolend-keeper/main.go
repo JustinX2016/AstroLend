@@ -46,6 +46,9 @@ func main() {
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
 	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v2 realm path")
+	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v1 realm path")
+	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v1 realm path")
+	ttlShowcaseRealm := flag.String("ttl-showcase", envOr("ASTROLEND_TTL_SHOWCASE_REALM", ""), "ttl_showcase_v1 realm path")
 	ttlDemoRealm := flag.String("ttl-demo", envOr("ASTROLEND_TTL_DEMO_REALM", ""), "ttl_demo_v2 realm path")
 	keyName := flag.String("key", envOr("ASTROLEND_KEEPER_KEY", ""), "gnokey account name")
 	homeDir := flag.String("home", envOr("ASTROLEND_GNOKEY_HOME", ""), "gnokey home dir")
@@ -95,6 +98,9 @@ func main() {
 		AdpPerpLpRealm:     *adpPerpLpRealm,
 		AdpAstroLockRealm:  *adpAstroLockRealm,
 		StoragePoolRealm:   *storagePoolRealm,
+		StorageVaultRealm:  *storageVaultRealm,
+		AdpStgnotRealm:     *adpStgnotRealm,
+		TTLShowcaseRealm:   *ttlShowcaseRealm,
 		TTLDemoRealm:       *ttlDemoRealm,
 		ReceiverAddress:    *receiver,
 		TickInterval:       time.Duration(*tickSec) * time.Second,

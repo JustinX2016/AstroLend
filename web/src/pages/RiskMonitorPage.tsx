@@ -7,7 +7,22 @@ import { useApp } from "../lib/useProtocolData";
 
 export function RiskMonitorPage() {
   const { t } = useI18n();
-  const { liveOnChain, invariants, por, oracleAdapter, vault, solvency, degradedSubsystems, pricesUsd8, bridgeHealthFor, astroLockAdapter, storagePool } = useApp();
+  const {
+    liveOnChain,
+    invariants,
+    por,
+    oracleAdapter,
+    vault,
+    solvency,
+    degradedSubsystems,
+    pricesUsd8,
+    bridgeHealthFor,
+    astroLockAdapter,
+    storagePool,
+    storageVault,
+    stGnotAdapter,
+    storageGrants,
+  } = useApp();
   const [copiedDigest, setCopiedDigest] = useState(false);
 
   const handleCopyDigest = async (digest: string) => {
@@ -195,6 +210,66 @@ export function RiskMonitorPage() {
               <Badge tone={invariants.storagePool.ok ? "ok" : "danger"}>
                 {invariants.storagePool.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
                 {invariants.storagePool.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center gap-3">
+              <Database size={18} className="text-[#0B63F6]" />
+              <div>
+                <div className="font-bold text-slate-900">{t.risk.storageVaultLedger}</div>
+                <div className="text-xs text-slate-500">
+                  {t.storagePool.prunedTotal}: {(storageVault?.totalPrunedItems ?? 0n).toString()} · #{storageVault?.activeLeaseCount ?? 0}
+                </div>
+              </div>
+            </div>
+            {!liveOnChain || !invariants.storageVault ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.storageVault.ok ? "ok" : "danger"}>
+                {invariants.storageVault.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.storageVault.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center gap-3">
+              <Database size={18} className="text-emerald-600" />
+              <div>
+                <div className="font-bold text-slate-900">{t.risk.stGnotLedger}</div>
+                <div className="text-xs text-slate-500">
+                  Harvests: {(stGnotAdapter?.totalHarvests ?? 0n).toString()} · Fee {stGnotAdapter?.harvestFeeBps ?? 1000} bps
+                </div>
+              </div>
+            </div>
+            {!liveOnChain || !invariants.stGnot ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.stGnot.ok ? "ok" : "danger"}>
+                {invariants.stGnot.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.stGnot.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center gap-3">
+              <Database size={18} className="text-[#0B63F6]" />
+              <div>
+                <div className="font-bold text-slate-900">{t.risk.storageGrantsLedger}</div>
+                <div className="text-xs text-slate-500">
+                  Programs: {storageGrants?.programs.length ?? 0} · B2B Fee {(storageGrants?.platformFeeBps ?? 500) / 100}%
+                </div>
+              </div>
+            </div>
+            {!liveOnChain || !invariants.storageGrants ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.storageGrants.ok ? "ok" : "danger"}>
+                {invariants.storageGrants.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.storageGrants.ok ? t.risk.passed : t.risk.failed}
               </Badge>
             )}
           </div>

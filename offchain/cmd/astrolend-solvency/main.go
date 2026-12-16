@@ -31,6 +31,9 @@ func main() {
 	swapDeskRealm := flag.String("swap-desk", envOr("ASTROLEND_SWAP_DESK_REALM", ""), "swap_desk_v2 realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
 	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v2 realm path")
+	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v1 realm path")
+	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v1 realm path")
+	storageGrantsRealm := flag.String("storage-grants", envOr("ASTROLEND_STORAGE_GRANTS_REALM", ""), "storage_grants_v1 realm path")
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"), "por_v2 realm path")
 	reservesCSV := flag.String("reserves", envOr("ASTROLEND_POR_RESERVES", "WETH_BRIDGE,IBCUSDC_BRIDGE"), "comma-separated required PoR reserve IDs")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_SOLVENCY_LISTEN", "127.0.0.1:8196"), "HTTP listen address")
@@ -60,6 +63,9 @@ func main() {
 		SwapDeskRealm:      *swapDeskRealm,
 		AdpAstroLockRealm:  *adpAstroLockRealm,
 		StoragePoolRealm:   *storagePoolRealm,
+		StorageVaultRealm:  *storageVaultRealm,
+		AdpStgnotRealm:     *adpStgnotRealm,
+		StorageGrantsRealm: *storageGrantsRealm,
 		PoRRealm:           *porRealm,
 		RequiredReserves:   reserves,
 		PollInterval:       time.Duration(*pollSec) * time.Second,

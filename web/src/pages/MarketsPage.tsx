@@ -253,6 +253,7 @@ export function MarketsPage({
   const walletAvailFor = (kind: number, tokenKey: string): bigint => {
     if (kind === 0) return balances.ugnot;
     if (kind === 2) {
+      if (tokenKey === "stgnot") return balances.stgnot;
       if (tokenKey === "alp") return balances.alp;
       if (isAstroLockAsset(tokenKey)) return balances.allp;
       return balances.salp;

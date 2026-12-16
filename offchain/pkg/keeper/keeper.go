@@ -37,29 +37,33 @@ const (
 )
 
 type Config struct {
-	GnoClient          *gno.Client
-	OracleClient       *oracle.Client
-	Broadcaster        *gno.Broadcaster
-	CoreRealm          string
-	VaultRealm         string
-	OracleAdapterRealm string
-	OracleV2Realm      string
-	AdpPerpLpRealm     string
-	AdpAstroLockRealm  string
-	StoragePoolRealm   string
-	TTLDemoRealm       string
-	ReceiverAddress    string
-	TickInterval       time.Duration
-	AccrueInterval     time.Duration
-	VaultFeeInterval   time.Duration
-	HarvestInterval    time.Duration
-	SweepCooldown      time.Duration
-	MinSweepBountyAusd uint64
-	MaxTxPerTick       int
-	BaseBackoff        time.Duration
-	MaxBackoff         time.Duration
-	DryRun             bool
-	Logger             *log.Logger
+	GnoClient            *gno.Client
+	OracleClient         *oracle.Client
+	Broadcaster          *gno.Broadcaster
+	CoreRealm            string
+	VaultRealm           string
+	OracleAdapterRealm   string
+	OracleV2Realm        string
+	AdpPerpLpRealm       string
+	AdpAstroLockRealm    string
+	StoragePoolRealm     string
+	StorageVaultRealm    string
+	AdpStgnotRealm       string
+	TTLShowcaseRealm     string
+	TTLDemoRealm         string
+	ReceiverAddress      string
+	TickInterval         time.Duration
+	AccrueInterval       time.Duration
+	VaultFeeInterval     time.Duration
+	HarvestInterval      time.Duration
+	SweepCooldown        time.Duration
+	MinSweepBountyAusd   uint64
+	MinStGnotHarvestAusd uint64
+	MaxTxPerTick         int
+	BaseBackoff          time.Duration
+	MaxBackoff           time.Duration
+	DryRun               bool
+	Logger               *log.Logger
 }
 
 type failState struct {
@@ -124,6 +128,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.MinSweepBountyAusd == 0 {
 		cfg.MinSweepBountyAusd = 100_000 // $0.10 min sweep profitability floor
+	}
+	if cfg.MinStGnotHarvestAusd == 0 {
+		cfg.MinStGnotHarvestAusd = 500_000 // $0.50 min stGNOT collateral harvest floor
 	}
 	if cfg.MaxTxPerTick <= 0 {
 		cfg.MaxTxPerTick = 6
@@ -206,9 +213,24 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			s.cfg.Logger.Printf("keeper: warn adp_astrolock export: %v", err)
 		}
 	}
+	var stgnotSnap store.StGnotAdapterSnapshot
+	if s.cfg.AdpStgnotRealm != "" {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpStgnotRealm+".ExportStGnotAdapterJSON()", &stgnotSnap); err == nil {
+			if stgnotSnap.DiscountedNavUSD8 > 0 {
+				perpNav["STGNOT/USD"] = stgnotSnap.DiscountedNavUSD8
+			}
+		} else {
+			s.cfg.Logger.Printf("keeper: warn adp_stgnot export: %v", err)
+		}
+	}
 
 	coreAddr := gno.DerivePkgAddress(s.cfg.CoreRealm)
 	boundDebtors := make(map[string]bool)
+	type stGnotDebtor struct {
+		marketID string
+		user     string
+	}
+	var stGnotDebtors []stGnotDebtor
 	txSent := 0
 
 	// 0. Auto-push stale on-chain oracle_v2 feeds when Pull API has fresh quorum bundles
@@ -294,6 +316,9 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				}
 				if lockSnap.BoundMarketID != "" && m.MarketID == lockSnap.BoundMarketID {
 					boundDebtors[pos.User] = true
+				}
+				if m.CollAsset == "stgnot" && pos.Collateral > 0 {
+					stGnotDebtors = append(stGnotDebtors, stGnotDebtor{marketID: m.MarketID, user: pos.User})
 				}
 				hfWad, ok := HealthFactorWad(
 					pos.Collateral, collPrice, loanPrice,
@@ -433,7 +458,7 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		s.markHarvest(now)
 	}
 
-	// 5. Permissionless TTL Expiring-State Sweeper & Lease Health monitor on Gno Storage Pool
+	// 5. Permissionless TTL Expiring-State Sweeper & Lease Health monitor on Legacy Storage Pool (v2)
 	if s.cfg.StoragePoolRealm != "" {
 		var spSnap store.StoragePoolSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spSnap); err == nil && !spSnap.Paused {
@@ -442,47 +467,19 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLDemoRealm+".ExportBoardJSON()", &boardSnap)
 			}
 			leases := spSnap.Leases
-			if paginated, errL := s.fetchAllStorageLeases(ctx); errL == nil && len(paginated) > 0 {
+			if paginated, errL := s.fetchStorageLeasesFrom(ctx, s.cfg.StoragePoolRealm); errL == nil && len(paginated) > 0 {
 				leases = paginated
 			}
 			gnotPrice, gnotObs, hasGnot := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 			ausdPrice, ausdObs, hasAusd := resolveFeed("AUSD/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 			isV2Pool := strings.Contains(s.cfg.StoragePoolRealm, "storage_pool_v2")
+			obsPair := buildPackedObs(gnotObs, ausdObs)
 			for _, lease := range leases {
 				if txSent >= s.cfg.MaxTxPerTick {
 					break
 				}
-				// Unhealthy lease monitoring / bad-debt cleanup or liquidation
-				if isV2Pool && lease.Active && lease.LeasedUgnot > 0 && spSnap.LiqRatioBps > 0 && lease.HealthBps > 0 && lease.HealthBps < spSnap.LiqRatioBps {
-					liqKey := fmt.Sprintf("sp_liq:%d", lease.LeaseID)
-					if s.shouldAttempt(liqKey, now) && hasGnot {
-						obsPair := buildPackedObs(gnotObs, ausdObs)
-						if lease.AusdBalance == 0 {
-							txSent++
-							if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "WriteOffBadDebt", []string{
-								strconv.FormatUint(lease.LeaseID, 10), obsPair,
-							}, "", GasLiquidateLease); err != nil {
-								s.recordFailure(liqKey, now)
-							} else {
-								s.clearFailure(liqKey)
-								rep.Liquidations++
-								s.liqsOK.Add(1)
-							}
-							continue
-						} else if hasAusd && gnotPrice > 0 && ausdPrice > 0 && s.cfg.ReceiverAddress != lease.Tenant && s.cfg.ReceiverAddress != lease.Sponsor {
-							txSent++
-							if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "LiquidateLease", []string{
-								strconv.FormatUint(lease.LeaseID, 10), "1", obsPair,
-							}, fmt.Sprintf("%dugnot", lease.LeasedUgnot), GasLiquidateLease); err != nil {
-								s.recordFailure(liqKey, now)
-							} else {
-								s.clearFailure(liqKey)
-								rep.Liquidations++
-								s.liqsOK.Add(1)
-							}
-							continue
-						}
-					}
+				if isV2Pool && s.handleLeaseHealth(ctx, s.cfg.StoragePoolRealm, lease, spSnap.LiqRatioBps, hasGnot, hasAusd, gnotPrice, ausdPrice, obsPair, now, &txSent, &rep) {
+					continue
 				}
 
 				expCount := lease.ExpiredCount
@@ -510,7 +507,7 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 					if !hasGnot {
 						continue
 					}
-					sweepArgs = append(sweepArgs, strconv.FormatUint(minBounty, 10), buildPackedObs(gnotObs, ausdObs))
+					sweepArgs = append(sweepArgs, strconv.FormatUint(minBounty, 10), obsPair)
 				}
 				txSent++
 				s.markLeaseSwept(lease.LeaseID, now)
@@ -522,6 +519,119 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 					rep.SweepsSent++
 					s.sweepsOK.Add(1)
 				}
+			}
+		}
+	}
+
+	// 6. Modular Storage Vault (storage_vault_v1): Rent Accrual, Health Monitoring & Dutch-Auction Sweeper
+	if s.cfg.StorageVaultRealm != "" {
+		var svSnap store.StoragePoolSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageVaultRealm+".ExportStoragePoolJSON()", &svSnap); err == nil && !svSnap.Paused {
+			var showSnap store.TTLShowcaseSnapshot
+			if s.cfg.TTLShowcaseRealm != "" {
+				_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLShowcaseRealm+".ExportShowcaseJSON()", &showSnap)
+			}
+			leases := svSnap.Leases
+			if paginated, errL := s.fetchStorageLeasesFrom(ctx, s.cfg.StorageVaultRealm); errL == nil && len(paginated) > 0 {
+				leases = paginated
+			}
+			gnotPrice, gnotObs, hasGnot := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+			ausdPrice, ausdObs, hasAusd := resolveFeed("AUSD/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+			obsPair := buildPackedObs(gnotObs, ausdObs)
+			for _, lease := range leases {
+				if txSent >= s.cfg.MaxTxPerTick {
+					break
+				}
+				if s.handleLeaseHealth(ctx, s.cfg.StorageVaultRealm, lease, svSnap.LiqRatioBps, hasGnot, hasAusd, gnotPrice, ausdPrice, obsPair, now, &txSent, &rep) {
+					continue
+				}
+				if !lease.Active || lease.LeasedUgnot == 0 {
+					continue
+				}
+				// Periodic lease rent accrual
+				accKey := fmt.Sprintf("sv_accrue:%d", lease.LeaseID)
+				if hasGnot && now.Unix()-lease.LastRentAccrual >= int64(s.cfg.AccrueInterval/time.Second) && s.shouldAttempt(accKey, now) && txSent < s.cfg.MaxTxPerTick {
+					txSent++
+					if err := s.execCall(ctx, s.cfg.StorageVaultRealm, "AccrueLeaseRent", []string{
+						strconv.FormatUint(lease.LeaseID, 10), obsPair,
+					}, "", GasAccrueInterest); err != nil {
+						s.recordFailure(accKey, now)
+						s.cfg.Logger.Printf("keeper: AccrueLeaseRent(%d) failed: %v", lease.LeaseID, err)
+					} else {
+						s.clearFailure(accKey)
+						rep.AccrualsSent++
+						s.accrualsOK.Add(1)
+					}
+					continue
+				}
+
+				expCount := lease.ExpiredCount
+				if expCount == 0 && showSnap.BoundLeaseID == lease.LeaseID {
+					expCount = showSnap.ExpiredCount
+				}
+				if !lease.HasPrunable || expCount == 0 || !hasGnot {
+					continue
+				}
+				batch := min(expCount, 25)
+				unitBounty := max(lease.LiveBountyPerItemAusd, lease.BountyPerItemAusd)
+				if unitBounty == 0 || lease.MaxBountySweepAusd == 0 {
+					continue
+				}
+				grossBounty := batch * unitBounty
+				if grossBounty > lease.MaxBountySweepAusd {
+					grossBounty = lease.MaxBountySweepAusd
+				}
+				netBounty := (grossBounty * (bpsScale - svSnap.SweeperProtoFeeBps)) / bpsScale
+				if netBounty < s.cfg.MinSweepBountyAusd {
+					continue
+				}
+				swKey := fmt.Sprintf("sv_sweep:%d", lease.LeaseID)
+				if !s.shouldSweepLease(1_000_000+lease.LeaseID, now) || !s.shouldAttempt(swKey, now) {
+					continue
+				}
+				minNet := max(s.cfg.MinSweepBountyAusd, (netBounty*80)/100)
+				txSent++
+				s.markLeaseSwept(1_000_000+lease.LeaseID, now)
+				if err := s.execCall(ctx, s.cfg.StorageVaultRealm, "SweepLease", []string{
+					strconv.FormatUint(lease.LeaseID, 10), "25", strconv.FormatUint(minNet, 10), obsPair,
+				}, "", GasSweepTTL); err != nil {
+					s.recordFailure(swKey, now)
+					s.cfg.Logger.Printf("keeper: storage_vault SweepLease(%d) failed: %v", lease.LeaseID, err)
+				} else {
+					s.clearFailure(swKey)
+					rep.SweepsSent++
+					s.sweepsOK.Add(1)
+				}
+			}
+		}
+	}
+
+	// 7. Self-Repaying stGNOT Collateral Yield Harvester (adp_stgnot_v1)
+	if s.cfg.AdpStgnotRealm != "" && !stgnotSnap.Paused && len(stGnotDebtors) > 0 {
+		for _, db := range stGnotDebtors {
+			if txSent >= s.cfg.MaxTxPerTick {
+				break
+			}
+			hKey := "stgnot_harvest:" + db.marketID + ":" + db.user
+			if !s.shouldAttempt(hKey, now) {
+				continue
+			}
+			raw, err := s.cfg.GnoClient.QEval(ctx, fmt.Sprintf("%s.PendingYieldAusd(%q)", s.cfg.AdpStgnotRealm, db.user))
+			if err != nil {
+				continue
+			}
+			pendingAusd, okP := parseUint64QEval(raw)
+			if !okP || pendingAusd < s.cfg.MinStGnotHarvestAusd {
+				continue
+			}
+			txSent++
+			if err := s.execCall(ctx, s.cfg.AdpStgnotRealm, "HarvestAndRepay", []string{db.marketID, db.user}, "", GasHarvestRepay); err != nil {
+				s.recordFailure(hKey, now)
+				s.cfg.Logger.Printf("keeper: adp_stgnot HarvestAndRepay(%s, %s) failed: %v", db.marketID, db.user, err)
+			} else {
+				s.clearFailure(hKey)
+				rep.HarvestsSent++
+				s.harvestsOK.Add(1)
 			}
 		}
 	}
@@ -608,11 +718,14 @@ func (s *Service) markOraclePushed(feedID string, now time.Time) {
 	s.lastOraclePush[feedID] = now
 }
 
-func (s *Service) fetchAllStorageLeases(ctx context.Context) ([]store.StorageLeaseSummary, error) {
+func (s *Service) fetchStorageLeasesFrom(ctx context.Context, realmPath string) ([]store.StorageLeaseSummary, error) {
+	if realmPath == "" {
+		return nil, nil
+	}
 	var all []store.StorageLeaseSummary
 	for offset := 0; ; {
 		var page store.PaginatedLeasesResponse
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf("%s.ExportLeasesJSON(%d, 50)", s.cfg.StoragePoolRealm, offset), &page); err != nil {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf("%s.ExportLeasesJSON(%d, 50)", realmPath, offset), &page); err != nil {
 			return all, err
 		}
 		all = append(all, page.Leases...)
@@ -622,6 +735,68 @@ func (s *Service) fetchAllStorageLeases(ctx context.Context) ([]store.StorageLea
 		offset += len(page.Leases)
 	}
 	return all, nil
+}
+
+func (s *Service) handleLeaseHealth(
+	ctx context.Context,
+	realmPath string,
+	lease store.StorageLeaseSummary,
+	liqRatioBps uint64,
+	hasGnot, hasAusd bool,
+	gnotPrice, ausdPrice uint64,
+	obsPair string,
+	now time.Time,
+	txSent *int,
+	rep *TickReport,
+) bool {
+	if !lease.Active || lease.LeasedUgnot == 0 || liqRatioBps == 0 || lease.HealthBps == 0 || lease.HealthBps >= liqRatioBps {
+		return false
+	}
+	liqKey := fmt.Sprintf("liq:%s:%d", realmPath, lease.LeaseID)
+	if !s.shouldAttempt(liqKey, now) || !hasGnot {
+		return false
+	}
+	if lease.AusdBalance == 0 {
+		*txSent++
+		if err := s.execCall(ctx, realmPath, "WriteOffBadDebt", []string{
+			strconv.FormatUint(lease.LeaseID, 10), obsPair,
+		}, "", GasLiquidateLease); err != nil {
+			s.recordFailure(liqKey, now)
+		} else {
+			s.clearFailure(liqKey)
+			rep.Liquidations++
+			s.liqsOK.Add(1)
+		}
+		return true
+	}
+	if hasAusd && gnotPrice > 0 && ausdPrice > 0 && s.cfg.ReceiverAddress != lease.Tenant && s.cfg.ReceiverAddress != lease.Sponsor {
+		*txSent++
+		if err := s.execCall(ctx, realmPath, "LiquidateLease", []string{
+			strconv.FormatUint(lease.LeaseID, 10), "1", obsPair,
+		}, fmt.Sprintf("%dugnot", lease.LeasedUgnot), GasLiquidateLease); err != nil {
+			s.recordFailure(liqKey, now)
+		} else {
+			s.clearFailure(liqKey)
+			rep.Liquidations++
+			s.liqsOK.Add(1)
+		}
+		return true
+	}
+	return false
+}
+
+func parseUint64QEval(raw string) (uint64, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "(") && strings.HasSuffix(trimmed, ")") {
+		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		fields := strings.Fields(inner)
+		if len(fields) >= 1 {
+			v, err := strconv.ParseUint(fields[0], 10, 64)
+			return v, err == nil
+		}
+	}
+	v, err := strconv.ParseUint(trimmed, 10, 64)
+	return v, err == nil
 }
 
 func estimateDebtUSD8(debt uint64, loanDec uint8, loanPriceUSD8 uint64) uint64 {
@@ -757,6 +932,16 @@ func resolveFeed(feedID string, fixed map[string]uint64, guards map[string]strin
 			}
 		}
 		return f, obs, true
+	}
+	if k == "STGNOT/USD" {
+		if nav := perpNav[k]; nav > 0 {
+			obs := ""
+			if gb, gOk := prices["GNOT/USD"]; gOk {
+				obs = gb.PackedObservations
+			}
+			return nav, obs, true
+		}
+		return 0, "", false
 	}
 	if k == "ALLP/USD" {
 		if nav := perpNav[k]; nav > 0 {

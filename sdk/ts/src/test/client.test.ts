@@ -202,4 +202,31 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   // packObsPair deduplicates identical feeds
   assert.equal(packObsPair("obsA", "obsA"), "obsA");
   assert.equal(packObsPair("obsA", "obsB"), "obsA||obsB");
+
+  // stGNOT collateral uses storageVaultV1.ApproveShares(adpStgnotV1) & builds storage grants / dutch sweep txs
+  assert.equal(cl.config.tokens.stgnot?.decimals, 9);
+  assert.ok(cl.config.realms.storageVaultV1?.endsWith("/storage_vault_v1"));
+  const stgCollTx = cl.buildSupplyCollateralTx({
+    caller: ALICE,
+    market: { marketId: "mkt_stgnot", collKind: 2, collAsset: "stgnot", collTokenKey: "stgnot" },
+    amount: 500_000_000_000n,
+  });
+  assert.equal(stgCollTx.messages.length, 2);
+  assert.equal(stgCollTx.messages[0]!.value.pkg_path, cl.config.realms.storageVaultV1);
+  assert.equal(stgCollTx.messages[0]!.value.func, "ApproveShares");
+  assert.equal(stgCollTx.messages[1]!.value.func, "SupplyCollateral");
+
+  const grantRevTx = cl.buildRouteProtocolRevenueTx({ caller: ALICE, leaseId: 4n, amountAusd: 10_000_000n });
+  assert.equal(grantRevTx.messages.length, 2);
+  assert.equal(grantRevTx.messages[0]!.value.func, "Approve");
+  assert.equal(grantRevTx.messages[1]!.value.pkg_path, cl.config.realms.storageGrantsV1);
+  assert.equal(grantRevTx.messages[1]!.value.func, "RouteProtocolRevenue");
+
+  const dutchSweepTx = cl.buildVaultSweepLeaseTx({ caller: ALICE, leaseId: 4n, maxItems: 25, minBountyAusd: 500_000n, packedObs: "gnot_obs" });
+  assert.equal(dutchSweepTx.messages[0]!.value.pkg_path, cl.config.realms.storageVaultV1);
+  assert.deepEqual(dutchSweepTx.messages[0]!.value.args, ["4", "25", "500000", "gnot_obs"]);
+
+  const harvestStgTx = cl.buildStGnotHarvestRepayTx({ caller: ALICE, marketId: "mkt_stgnot" });
+  assert.equal(harvestStgTx.messages[0]!.value.pkg_path, cl.config.realms.adpStgnotV1);
+  assert.equal(harvestStgTx.messages[0]!.value.func, "HarvestAndRepay");
 });

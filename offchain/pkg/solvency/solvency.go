@@ -29,6 +29,9 @@ type Config struct {
 	SwapDeskRealm      string
 	AdpAstroLockRealm  string
 	StoragePoolRealm   string
+	StorageVaultRealm  string
+	AdpStgnotRealm     string
+	StorageGrantsRealm string
 	PoRRealm           string
 	RequiredReserves   []string
 	PollInterval       time.Duration
@@ -181,6 +184,45 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		}
 	}
 
+	var svInv *store.InvariantResult
+	if s.cfg.StorageVaultRealm != "" {
+		var tmpInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageVaultRealm+".CheckInvariantsJSON()", &tmpInv); err != nil {
+			tmpInv = store.InvariantResult{OK: false, Error: err.Error()}
+		}
+		svInv = &tmpInv
+		if !tmpInv.OK {
+			healthy = false
+			alerts = append(alerts, "storage_vault_invariant_failed: "+tmpInv.Error)
+		}
+	}
+
+	var stgnotInv *store.InvariantResult
+	if s.cfg.AdpStgnotRealm != "" {
+		var tmpInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpStgnotRealm+".CheckInvariantsJSON()", &tmpInv); err != nil {
+			tmpInv = store.InvariantResult{OK: false, Error: err.Error()}
+		}
+		stgnotInv = &tmpInv
+		if !tmpInv.OK {
+			healthy = false
+			alerts = append(alerts, "adp_stgnot_invariant_failed: "+tmpInv.Error)
+		}
+	}
+
+	var grantsInv *store.InvariantResult
+	if s.cfg.StorageGrantsRealm != "" {
+		var tmpInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageGrantsRealm+".CheckInvariantsJSON()", &tmpInv); err != nil {
+			tmpInv = store.InvariantResult{OK: false, Error: err.Error()}
+		}
+		grantsInv = &tmpInv
+		if !tmpInv.OK {
+			healthy = false
+			alerts = append(alerts, "storage_grants_invariant_failed: "+tmpInv.Error)
+		}
+	}
+
 	// Track all required bridge reserves + any reserve referenced by markets
 	reserveSet := make(map[string]bool)
 	var reserveList []string
@@ -266,27 +308,33 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 	swapDeskOK := swapDeskInv == nil || swapDeskInv.OK
 	lockOK := lockInv == nil || lockInv.OK
 	spOK := spInv == nil || spInv.OK
+	svOK := svInv == nil || svInv.OK
+	stgnotOK := stgnotInv == nil || stgnotInv.OK
+	grantsOK := grantsInv == nil || grantsInv.OK
 	unhealthyBridges := 0
 	for _, b := range bridges {
 		if !b.Healthy {
 			unhealthyBridges++
 		}
 	}
-	digestInput := fmt.Sprintf("ASTRO_LEND_SOLVENCY_V1|%s|%d|%t|%t|%t|%t|%t|%t|%d|%d|%d",
-		st.ChainID, st.BlockHeight, healthy, coreInv.OK, vaultInv.OK, swapDeskOK, lockOK, spOK, unhealthyBridges, vaultSnap.TotalAssets, len(mkSummaries))
+	digestInput := fmt.Sprintf("ASTRO_LEND_SOLVENCY_V1|%s|%d|%t|%t|%t|%t|%t|%t|%t|%t|%t|%d|%d|%d",
+		st.ChainID, st.BlockHeight, healthy, coreInv.OK, vaultInv.OK, swapDeskOK, lockOK, spOK, svOK, stgnotOK, grantsOK, unhealthyBridges, vaultSnap.TotalAssets, len(mkSummaries))
 	sum := sha256.Sum256([]byte(digestInput))
 
 	rep := store.SolvencyReport{
-		Schema:            "ASTRO_LEND_SOLVENCY_V1",
-		ChainID:           st.ChainID,
-		BlockHeight:       st.BlockHeight,
-		CheckedAt:         time.Now().UTC(),
-		Healthy:           healthy,
-		CoreInvariant:        coreInv,
-		VaultInvariant:       vaultInv,
-		SwapDeskInvariant:    swapDeskInv,
-		AstroLockInvariant:   lockInv,
-		StoragePoolInvariant: spInv,
+		Schema:                 "ASTRO_LEND_SOLVENCY_V1",
+		ChainID:                st.ChainID,
+		BlockHeight:            st.BlockHeight,
+		CheckedAt:              time.Now().UTC(),
+		Healthy:                healthy,
+		CoreInvariant:          coreInv,
+		VaultInvariant:         vaultInv,
+		SwapDeskInvariant:      swapDeskInv,
+		AstroLockInvariant:     lockInv,
+		StoragePoolInvariant:   spInv,
+		StorageVaultInvariant:  svInv,
+		StGnotInvariant:        stgnotInv,
+		StorageGrantsInvariant: grantsInv,
 		Bridges:           bridges,
 		Markets:          mkSummaries,
 		VaultTotalAssets: vaultSnap.TotalAssets,

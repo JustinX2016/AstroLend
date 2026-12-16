@@ -31,10 +31,15 @@ import type {
   PositionView,
   PullOptions,
   RegistryOverview,
+  StGnotAdapterOverview,
+  StorageGrantsOverview,
+  StorageLeaseView,
   StorageLenderView,
   StoragePoolOverview,
+  StorageRegistryOverview,
   SwapDeskOverview,
   TTLBoardOverview,
+  TTLShowcaseOverview,
   TxManifest,
   VaultOverview,
 } from "./types.js";
@@ -326,57 +331,175 @@ export function decodeAstroLockAdapter(o: JsonObj): AstroLockAdapterOverview {
   };
 }
 
+export function decodeStorageLease(obj: JsonObj): StorageLeaseView {
+  return {
+    leaseId: toBig(obj.lease_id),
+    tenant: toStr(obj.tenant),
+    sponsor: toStr(obj.sponsor),
+    refundRecipient: toStr(obj.refund_recipient),
+    isSponsored: toBool(obj.is_sponsored),
+    label: toStr(obj.label),
+    targetRealmPath: toStr(obj.target_realm_path),
+    leasedUgnot: toBig(obj.leased_ugnot),
+    leasedBytes: toBig(obj.leased_bytes),
+    ausdBalance: toBig(obj.ausd_balance),
+    healthBps: toNum(obj.health_bps),
+    bountyPerItemAusd: toBig(obj.bounty_per_item_ausd),
+    maxBountyPerItemAusd: toBig(obj.max_bounty_per_item_ausd),
+    liveBountyPerItemAusd: toBig(obj.live_bounty_per_item_ausd),
+    maxBountySweepAusd: toBig(obj.max_bounty_sweep_ausd),
+    totalRentPaidAusd: toBig(obj.total_rent_paid_ausd),
+    totalOriginationFeeAusd: toBig(obj.total_origination_fee_ausd),
+    totalPruned: toBig(obj.total_pruned),
+    totalFreedBytes: toBig(obj.total_freed_bytes),
+    totalBountyPaidAusd: toBig(obj.total_bounty_paid_ausd),
+    hasPrunable: toBool(obj.has_prunable),
+    expiredCount: toBig(obj.expired_count),
+    oldestExpiredAt: toNum(obj.oldest_expired_at),
+    createdAt: toNum(obj.created_at),
+    lastRentAccrual: toNum(obj.last_rent_accrual),
+    active: toBool(obj.active),
+  };
+}
+
 export function decodeStoragePool(o: JsonObj): StoragePoolOverview {
   const leases = Array.isArray(o.leases) ? o.leases : [];
   return {
     address: toStr(o.address),
     paused: toBool(o.paused),
     ausdTokenKey: toStr(o.ausd_token_key),
+    bountyPolicyId: toStr(o.bounty_policy_id),
     storagePriceUgnot: toBig(o.storage_price_ugnot),
     totalGnotAssets: toBig(o.total_gnot_assets),
     totalLeasedGnot: toBig(o.total_leased_gnot),
     idleUgnot: toBig(o.idle_ugnot),
     totalShares: toBig(o.total_shares),
+    sharePriceWad: toBig(o.share_price_wad),
     utilizationBps: toNum(o.utilization_bps),
     rentAprBps: toNum(o.rent_apr_bps),
     minCollRatioBps: toNum(o.min_coll_ratio_bps),
     liqRatioBps: toNum(o.liq_ratio_bps),
+    originationFeeBps: toNum(o.origination_fee_bps),
     protocolFeeBps: toNum(o.protocol_fee_bps),
+    sweeperProtoFeeBps: toNum(o.sweeper_proto_fee_bps),
+    insuranceReserveBps: toNum(o.insurance_reserve_bps),
     totalTenantAusd: toBig(o.total_tenant_ausd),
     totalUnclaimedYieldAusd: toBig(o.total_unclaimed_yield_ausd),
     yieldStreamRemainingAusd: toBig(o.yield_stream_remaining_ausd),
     treasuryFeeAusd: toBig(o.treasury_fee_ausd),
     insuranceReserveAusd: toBig(o.insurance_reserve_ausd),
     totalRentCollectedAusd: toBig(o.total_rent_collected_ausd),
+    totalOriginationFeesAusd: toBig(o.total_origination_fees_ausd),
+    totalSweeperFeesAusd: toBig(o.total_sweeper_fees_ausd),
     totalBountiesPaidAusd: toBig(o.total_bounties_paid_ausd),
     totalPrunedItems: toBig(o.total_pruned_items),
     totalFreedBytes: toBig(o.total_freed_bytes),
+    totalBadDebtUgnot: toBig(o.total_bad_debt_ugnot),
     activeLeaseCount: toNum(o.active_lease_count),
-    leases: leases.map((l) => {
-      const obj = l as JsonObj;
+    leases: leases.map((l) => decodeStorageLease(l as JsonObj)),
+  };
+}
+
+export function decodeStGnotAdapter(o: JsonObj): StGnotAdapterOverview {
+  return {
+    adapterId: toStr(o.adapter_id),
+    oracleId: toStr(o.oracle_id),
+    address: toStr(o.address),
+    paused: toBool(o.paused),
+    safeMode: toBool(o.safe_mode),
+    oracleStale: toBool(o.oracle_stale),
+    escrowShares: toBig(o.escrow_shares),
+    sharePriceWad: toBig(o.share_price_wad),
+    discountedNavUsd8: toBig(o.discounted_nav_usd8),
+    haircutBps: toNum(o.haircut_bps),
+    maxSafeUtilBps: toNum(o.max_safe_util_bps),
+    harvestFeeBps: toNum(o.harvest_fee_bps),
+    keeperBountyBps: toNum(o.keeper_bounty_bps),
+    totalClaimedVaultAusd: toBig(o.total_claimed_vault_ausd),
+    totalRepaidAusd: toBig(o.total_repaid_ausd),
+    totalTreasuryFeesAusd: toBig(o.total_treasury_fees_ausd),
+    treasuryFeeAusd: toBig(o.treasury_fee_ausd),
+    totalHarvests: toBig(o.total_harvests),
+  };
+}
+
+export function decodeStorageGrants(o: JsonObj): StorageGrantsOverview {
+  const progs = Array.isArray(o.programs) ? o.programs : [];
+  const leases = Array.isArray(o.sponsored_leases) ? o.sponsored_leases : [];
+  return {
+    address: toStr(o.address),
+    paused: toBool(o.paused),
+    platformFeeBps: toNum(o.platform_fee_bps),
+    topUpSplitBps: toNum(o.topup_split_bps),
+    treasuryFeeAusd: toBig(o.treasury_fee_ausd),
+    totalPlatformFees: toBig(o.total_platform_fees),
+    totalFundedAusd: toBig(o.total_funded_ausd),
+    totalSponsoredAusd: toBig(o.total_sponsored_ausd),
+    totalRevenueRouted: toBig(o.total_revenue_routed),
+    totalRecoupedToDaos: toBig(o.total_recouped_to_daos),
+    programs: progs.map((p) => {
+      const obj = p as JsonObj;
       return {
-        leaseId: toBig(obj.lease_id),
-        tenant: toStr(obj.tenant),
+        programId: toBig(obj.program_id),
+        name: toStr(obj.name),
         sponsor: toStr(obj.sponsor),
-        label: toStr(obj.label),
-        targetRealmPath: toStr(obj.target_realm_path),
-        leasedUgnot: toBig(obj.leased_ugnot),
-        leasedBytes: toBig(obj.leased_bytes),
-        ausdBalance: toBig(obj.ausd_balance),
-        healthBps: toNum(obj.health_bps),
-        bountyPerItemAusd: toBig(obj.bounty_per_item_ausd),
-        maxBountySweepAusd: toBig(obj.max_bounty_sweep_ausd),
-        totalRentPaidAusd: toBig(obj.total_rent_paid_ausd),
-        totalPruned: toBig(obj.total_pruned),
-        totalFreedBytes: toBig(obj.total_freed_bytes),
-        totalBountyPaidAusd: toBig(obj.total_bounty_paid_ausd),
-        hasPrunable: toBool(obj.has_prunable),
-        expiredCount: toBig(obj.expired_count),
-        createdAt: toNum(obj.created_at),
-        lastRentAccrual: toNum(obj.last_rent_accrual),
+        budgetAusd: toBig(obj.budget_ausd),
+        allocatedAusd: toBig(obj.allocated_ausd),
+        maxLeaseUgnot: toBig(obj.max_lease_ugnot),
+        maxDepositAusd: toBig(obj.max_deposit_ausd),
         active: toBool(obj.active),
       };
     }),
+    sponsoredLeases: leases.map((s) => {
+      const obj = s as JsonObj;
+      return {
+        leaseId: toBig(obj.lease_id),
+        programId: toBig(obj.program_id),
+        tenant: toStr(obj.tenant),
+        targetRealm: toStr(obj.target_realm),
+        initialDepositAusd: toBig(obj.initial_deposit_ausd),
+        recoupedAusd: toBig(obj.recouped_ausd),
+        totalTopUpAusd: toBig(obj.total_topup_ausd),
+        cumulativeRevenueAusd: toBig(obj.cumulative_revenue_ausd),
+        creditTier: toNum(obj.credit_tier),
+        active: toBool(obj.active),
+      };
+    }),
+  };
+}
+
+export function decodeStorageRegistry(o: JsonObj): StorageRegistryOverview {
+  return {
+    version: toNum(o.version),
+    admin: toStr(o.admin),
+    activeVault: toStr(o.active_vault),
+    activeBountyPolicy: toStr(o.active_bounty_policy),
+    activeStGnotAdapter: toStr(o.active_stgnot_adapter),
+    activeGrants: toStr(o.active_grants),
+    activeBonds: toStr(o.active_bonds),
+    activeShowcase: toStr(o.active_showcase),
+    activeLegacyPool: toStr(o.active_legacy_pool),
+  };
+}
+
+export function decodeTTLShowcase(o: JsonObj): TTLShowcaseOverview {
+  return {
+    address: toStr(o.address),
+    paused: toBool(o.paused),
+    boundLeaseId: toBig(o.bound_lease_id),
+    routeFeeAusd: toBig(o.route_fee_ausd),
+    useGrantsRouter: toBool(o.use_grants_router),
+    totalEntries: toNum(o.total_entries),
+    expiredCount: toBig(o.expired_count),
+    activeCount: toBig(o.active_count),
+    storedBytes: toBig(o.stored_bytes),
+    oldestExpiredAt: toNum(o.oldest_expired_at),
+    totalOrderWrites: toBig(o.total_order_writes),
+    totalGameWrites: toBig(o.total_game_writes),
+    totalCacheWrites: toBig(o.total_cache_writes),
+    totalPruned: toBig(o.total_pruned),
+    totalFreedBytes: toBig(o.total_freed_bytes),
+    totalFeesRouted: toBig(o.total_fees_routed),
   };
 }
 
@@ -550,6 +673,26 @@ export class AstroLendClient {
     return this.config.realms.ttlDemo ?? this.config.realms.ttlDemoV2 ?? this.config.realms.ttlDemoV1;
   }
 
+  private get storageVaultRealm(): string | undefined {
+    return this.config.realms.storageVaultV1;
+  }
+
+  private get adpStgnotRealm(): string | undefined {
+    return this.config.realms.adpStgnotV1;
+  }
+
+  private get storageGrantsRealm(): string | undefined {
+    return this.config.realms.storageGrantsV1;
+  }
+
+  private get storageRegistryRealm(): string | undefined {
+    return this.config.realms.storageRegistry;
+  }
+
+  private get ttlShowcaseRealm(): string | undefined {
+    return this.config.realms.ttlShowcaseV1;
+  }
+
   async getAstroLockBalance(owner: string): Promise<bigint> {
     if (!this.config.realms.adpAstroLock) return 0n;
     const addr = assertAddress(owner, "owner");
@@ -585,6 +728,71 @@ export class AstroLendClient {
     const demo = this.ttlDemoRealm;
     if (!demo) return null;
     return decodeTTLBoard(await this.qevalJSON<JsonObj>(`${demo}.ExportBoardJSON()`));
+  }
+
+  async getStorageVault(): Promise<StoragePoolOverview | null> {
+    const sv = this.storageVaultRealm;
+    if (!sv) return null;
+    return decodeStoragePool(await this.qevalJSON<JsonObj>(`${sv}.ExportStoragePoolJSON()`));
+  }
+
+  async getStorageVaultLender(user: string): Promise<StorageLenderView | null> {
+    const sv = this.storageVaultRealm;
+    if (!sv) return null;
+    const addr = assertAddress(user, "user");
+    return decodeStorageLender(await this.qevalJSON<JsonObj>(`${sv}.ExportLenderJSON(${quoteGno(addr)})`));
+  }
+
+  async getStorageVaultInvariant(): Promise<InvariantResult | null> {
+    const sv = this.storageVaultRealm;
+    if (!sv) return null;
+    const raw = await this.qevalRaw(`${sv}.CheckInvariants()`);
+    const err = qevalError(raw);
+    return { ok: err === null, error: err ?? "" };
+  }
+
+  async getStGnotAdapter(): Promise<StGnotAdapterOverview | null> {
+    const adp = this.adpStgnotRealm;
+    if (!adp) return null;
+    return decodeStGnotAdapter(await this.qevalJSON<JsonObj>(`${adp}.ExportStGnotAdapterJSON()`));
+  }
+
+  async getStGnotBalance(owner: string): Promise<bigint> {
+    const sv = this.storageVaultRealm;
+    if (!sv) return 0n;
+    const addr = assertAddress(owner, "owner");
+    const raw = await this.qevalRaw(`${sv}.BalanceOfShares(${quoteGno(addr)})`);
+    const v = raw.match(/\((-?\d+)\s+uint64\)/)?.[1];
+    const bal = v ? BigInt(v) : 0n;
+    if (bal < 0n) throw new Error("negative stGNOT balance returned");
+    return bal;
+  }
+
+  async getStGnotPendingYield(user: string): Promise<bigint> {
+    const adp = this.adpStgnotRealm;
+    if (!adp) return 0n;
+    const addr = assertAddress(user, "user");
+    const raw = await this.qevalRaw(`${adp}.PendingYieldAusd(${quoteGno(addr)})`);
+    const v = raw.match(/\((-?\d+)\s+uint64\)/)?.[1];
+    return v ? BigInt(v) : 0n;
+  }
+
+  async getStorageGrants(): Promise<StorageGrantsOverview | null> {
+    const gr = this.storageGrantsRealm;
+    if (!gr) return null;
+    return decodeStorageGrants(await this.qevalJSON<JsonObj>(`${gr}.ExportGrantsJSON()`));
+  }
+
+  async getStorageRegistry(): Promise<StorageRegistryOverview | null> {
+    const reg = this.storageRegistryRealm;
+    if (!reg) return null;
+    return decodeStorageRegistry(await this.qevalJSON<JsonObj>(`${reg}.ExportStorageRegistryJSON()`));
+  }
+
+  async getTTLShowcase(): Promise<TTLShowcaseOverview | null> {
+    const sc = this.ttlShowcaseRealm;
+    if (!sc) return null;
+    return decodeTTLShowcase(await this.qevalJSON<JsonObj>(`${sc}.ExportShowcaseJSON()`));
   }
 
   async getPoRSnapshot(): Promise<PoRSnapshot> {
@@ -669,6 +877,16 @@ export class AstroLendClient {
       // "allp" / "allp_v2" receipts live inside adp_astrolock_v2's internal ledger; TransferIn debits directly without lp_vault approval.
       if (tokenKey === "allp" || tokenKey === "allp_v2") {
         return { pre: [], send: "" };
+      }
+      if (tokenKey === "stgnot") {
+        const sv = this.storageVaultRealm;
+        const adpStgnot = this.adpStgnotRealm;
+        if (!sv || !adpStgnot) throw new Error("storageVaultV1 and adpStgnotV1 realms must be configured for stgnot");
+        const effectiveSpender = spenderRealm === this.config.realms.coreV1 ? adpStgnot : spenderRealm;
+        return {
+          pre: [this.call(caller, sv, "ApproveShares", [derivePkgAddress(effectiveSpender), amount.toString()])],
+          send: "",
+        };
       }
       const lpVault = this.config.realms.perpLpVault;
       if (!lpVault) throw new Error("perpLpVault realm is not configured for AssetCustomAdapter");
@@ -1312,7 +1530,372 @@ export class AstroLendClient {
     return this.manifest("Post Expiring Record (TTL)", msgs, GAS_PRESETS.postEphemeral);
   }
 
+  // ---------------- Modular 4-Layer Storage Suite Builders (storage_vault_v1, adp_stgnot_v1, storage_grants_v1, ttl_showcase_v1) ----------------
+
+  buildVaultDepositGnotTx(p: { caller: string; ugnotAmount: Amount }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const amt = toU64(p.ugnotAmount, "ugnotAmount");
+    if (amt === 0n) throw new RangeError("ugnotAmount must be > 0");
+    return this.manifest(
+      "Mint stGNOT Storage Shares",
+      [this.call(caller, sv, "DepositGnot", [], `${amt}ugnot`)],
+      GAS_PRESETS.storageDeposit
+    );
+  }
+
+  buildVaultWithdrawGnotTx(p: { caller: string; assets?: Amount; shares?: Amount }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const assets = toU64(p.assets ?? 0n, "assets");
+    const shares = toU64(p.shares ?? 0n, "shares");
+    if ((assets === 0n) === (shares === 0n)) throw new RangeError("specify exactly one of assets or shares > 0");
+    return this.manifest(
+      "Redeem stGNOT for GNOT",
+      [this.call(caller, sv, "WithdrawGnot", [assets.toString(), shares.toString()])],
+      GAS_PRESETS.storageWithdraw
+    );
+  }
+
+  buildVaultClaimYieldTx(p: { caller: string }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    return this.manifest(
+      "Claim Storage Vault Yield (aUSD)",
+      [this.call(caller, sv, "ClaimYield", [])],
+      GAS_PRESETS.storageClaimYield
+    );
+  }
+
+  buildVaultTransferSharesTx(p: { caller: string; to: string; shares: Amount }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const to = assertAddress(p.to, "to");
+    const shares = toU64(p.shares, "shares");
+    if (shares === 0n) throw new RangeError("shares must be > 0");
+    return this.manifest(
+      "Transfer stGNOT Shares",
+      [this.call(caller, sv, "TransferShares", [to, shares.toString()])],
+      GAS_PRESETS.storageWithdraw
+    );
+  }
+
+  buildVaultOpenLeaseTx(p: {
+    caller: string;
+    label: string;
+    targetRealmPath?: string;
+    sponsorAddr: string;
+    leasedUgnot: Amount;
+    ausdDeposit: Amount;
+    bountyPerItemAusd?: Amount;
+    maxBountySweepAusd?: Amount;
+    packedObs?: string;
+  }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const sponsor = assertAddress(p.sponsorAddr, "sponsorAddr");
+    const label = assertCleanText(p.label, "label", 64, false);
+    const targetRealmPath = assertPkgPath(p.targetRealmPath ?? "", "targetRealmPath", true);
+    const leasedUgnot = toU64(p.leasedUgnot, "leasedUgnot");
+    const ausdDeposit = toU64(p.ausdDeposit, "ausdDeposit");
+    if (leasedUgnot < 100_000n || ausdDeposit === 0n) {
+      throw new RangeError("leasedUgnot must be >= 100000 and ausdDeposit > 0");
+    }
+    const bountyItem = toU64(p.bountyPerItemAusd ?? 200_000n, "bountyPerItemAusd");
+    const maxBounty = toU64(p.maxBountySweepAusd ?? 3_000_000n, "maxBountySweepAusd");
+    return this.manifest(
+      `Open Storage Lease (${label})`,
+      [
+        this.approve(caller, this.config.realms.ausd, sv, ausdDeposit),
+        this.call(caller, sv, "OpenLease", [
+          label,
+          targetRealmPath,
+          sponsor,
+          leasedUgnot.toString(),
+          ausdDeposit.toString(),
+          bountyItem.toString(),
+          maxBounty.toString(),
+          assertPackedObs(p.packedObs),
+        ]),
+      ],
+      GAS_PRESETS.storageOpenLease
+    );
+  }
+
+  buildVaultTopUpRentTx(p: { caller: string; leaseId: Amount; ausdAmount: Amount }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    const amt = toU64(p.ausdAmount, "ausdAmount");
+    if (amt === 0n) throw new RangeError("ausdAmount must be > 0");
+    return this.manifest(
+      `Top-Up Vault Lease #${leaseId}`,
+      [
+        this.approve(caller, this.config.realms.ausd, sv, amt),
+        this.call(caller, sv, "TopUpRentAusd", [leaseId.toString(), amt.toString()]),
+      ],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
+  buildVaultRepayGnotTx(p: { caller: string; leaseId: Amount; ugnotAmount: Amount }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    const amt = toU64(p.ugnotAmount, "ugnotAmount");
+    if (amt === 0n) throw new RangeError("ugnotAmount must be > 0");
+    return this.manifest(
+      `Repay Storage GNOT #${leaseId}`,
+      [this.call(caller, sv, "RepayStorageGnot", [leaseId.toString()], `${amt}ugnot`)],
+      GAS_PRESETS.storageRepay
+    );
+  }
+
+  buildVaultCloseLeaseTx(p: { caller: string; leaseId: Amount }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    return this.manifest(
+      `Close Storage Lease #${leaseId}`,
+      [this.call(caller, sv, "CloseLease", [leaseId.toString()])],
+      GAS_PRESETS.storageWithdraw
+    );
+  }
+
+  buildVaultSweepLeaseTx(p: {
+    caller: string;
+    leaseId: Amount;
+    maxItems?: number;
+    minBountyAusd?: Amount;
+    packedObs?: string;
+  }): TxManifest {
+    const sv = this.storageVaultRealm;
+    if (!sv) throw new Error("storageVaultV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    const maxItems = Math.max(1, Math.min(100, Math.trunc(p.maxItems ?? 25)));
+    const minBounty = toU64(p.minBountyAusd ?? 0n, "minBountyAusd");
+    return this.manifest(
+      `Dutch-Auction Sweep #${leaseId}`,
+      [this.call(caller, sv, "SweepLease", [leaseId.toString(), String(maxItems), minBounty.toString(), assertPackedObs(p.packedObs)])],
+      GAS_PRESETS.storageSweep
+    );
+  }
+
+  buildStGnotHarvestRepayTx(p: { caller: string; marketId: string; borrower?: string }): TxManifest {
+    const adp = this.adpStgnotRealm;
+    if (!adp) throw new Error("adpStgnotV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const borrower = assertAddress(p.borrower ?? caller, "borrower");
+    const mId = assertSafeId(p.marketId, "marketId");
+    return this.manifest(
+      "Harvest stGNOT Yield & Repay Debt",
+      [this.call(caller, adp, "HarvestAndRepay", [mId, borrower])],
+      GAS_PRESETS.harvestRepay
+    );
+  }
+
+  buildStGnotClaimYieldTx(p: { caller: string; marketId?: string }): TxManifest {
+    const adp = this.adpStgnotRealm;
+    if (!adp) throw new Error("adpStgnotV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const mId = p.marketId ? assertSafeId(p.marketId, "marketId") : "";
+    return this.manifest(
+      "Claim Collateral Yield (aUSD)",
+      [this.call(caller, adp, "ClaimCollateralYield", [mId])],
+      GAS_PRESETS.storageClaimYield
+    );
+  }
+
+  buildCreateGrantProgramTx(p: {
+    caller: string;
+    name: string;
+    maxLeaseUgnot: Amount;
+    maxDepositAusd: Amount;
+  }): TxManifest {
+    const gr = this.storageGrantsRealm;
+    if (!gr) throw new Error("storageGrantsV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const name = assertCleanText(p.name, "name", 64, false);
+    const maxLease = toU64(p.maxLeaseUgnot, "maxLeaseUgnot");
+    const maxDep = toU64(p.maxDepositAusd, "maxDepositAusd");
+    return this.manifest(
+      `Create Grant Program (${name})`,
+      [this.call(caller, gr, "CreateGrantProgram", [name, maxLease.toString(), maxDep.toString()])],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
+  buildFundGrantProgramTx(p: { caller: string; programId: Amount; amountAusd: Amount }): TxManifest {
+    const gr = this.storageGrantsRealm;
+    if (!gr) throw new Error("storageGrantsV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const pid = toU64(p.programId, "programId");
+    const amt = toU64(p.amountAusd, "amountAusd");
+    if (amt === 0n) throw new RangeError("amountAusd must be > 0");
+    return this.manifest(
+      `Fund Grant Program #${pid}`,
+      [
+        this.approve(caller, this.config.realms.ausd, gr, amt),
+        this.call(caller, gr, "FundGrantProgram", [pid.toString(), amt.toString()]),
+      ],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
+  buildWithdrawGrantTx(p: { caller: string; programId: Amount; amountAusd: Amount; to?: string }): TxManifest {
+    const gr = this.storageGrantsRealm;
+    if (!gr) throw new Error("storageGrantsV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const pid = toU64(p.programId, "programId");
+    const amt = toU64(p.amountAusd, "amountAusd");
+    const to = assertAddress(p.to ?? caller, "to");
+    return this.manifest(
+      `Withdraw Grant Budget #${pid}`,
+      [this.call(caller, gr, "WithdrawUnallocatedGrant", [pid.toString(), amt.toString(), to])],
+      GAS_PRESETS.storageWithdraw
+    );
+  }
+
+  buildSponsorRealmLeaseTx(p: {
+    caller: string;
+    programId: Amount;
+    label: string;
+    targetRealmPath?: string;
+    tenant: string;
+    sponsorAddr?: string;
+    leasedUgnot: Amount;
+    initialDepositAusd: Amount;
+    baseBountyAusd?: Amount;
+    maxBountyAusd?: Amount;
+    maxSweepAusd?: Amount;
+    packedObs?: string;
+  }): TxManifest {
+    const gr = this.storageGrantsRealm;
+    if (!gr) throw new Error("storageGrantsV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const pid = toU64(p.programId, "programId");
+    const label = assertCleanText(p.label, "label", 64, false);
+    const targetRealmPath = assertPkgPath(p.targetRealmPath ?? "", "targetRealmPath", true);
+    const tenant = assertAddress(p.tenant, "tenant");
+    const sponsor = assertAddress(p.sponsorAddr ?? caller, "sponsorAddr");
+    const leasedUgnot = toU64(p.leasedUgnot, "leasedUgnot");
+    const initDep = toU64(p.initialDepositAusd, "initialDepositAusd");
+    const baseBounty = toU64(p.baseBountyAusd ?? 200_000n, "baseBountyAusd");
+    const maxBounty = toU64(p.maxBountyAusd ?? 1_000_000n, "maxBountyAusd");
+    const maxSweep = toU64(p.maxSweepAusd ?? 3_000_000n, "maxSweepAusd");
+    return this.manifest(
+      `Sponsor Zero-Upfront Lease (${label})`,
+      [
+        this.call(caller, gr, "SponsorRealmLease", [
+          pid.toString(),
+          label,
+          targetRealmPath,
+          tenant,
+          sponsor,
+          leasedUgnot.toString(),
+          initDep.toString(),
+          baseBounty.toString(),
+          maxBounty.toString(),
+          maxSweep.toString(),
+          assertPackedObs(p.packedObs),
+        ]),
+      ],
+      GAS_PRESETS.storageOpenLease
+    );
+  }
+
+  buildRouteProtocolRevenueTx(p: { caller: string; leaseId: Amount; amountAusd: Amount }): TxManifest {
+    const gr = this.storageGrantsRealm;
+    if (!gr) throw new Error("storageGrantsV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    const amt = toU64(p.amountAusd, "amountAusd");
+    if (amt === 0n) throw new RangeError("amountAusd must be > 0");
+    return this.manifest(
+      `Route Protocol Revenue #${leaseId}`,
+      [
+        this.approve(caller, this.config.realms.ausd, gr, amt),
+        this.call(caller, gr, "RouteProtocolRevenue", [leaseId.toString(), amt.toString()]),
+      ],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
+  buildCloseSponsoredLeaseTx(p: { caller: string; leaseId: Amount }): TxManifest {
+    const gr = this.storageGrantsRealm;
+    if (!gr) throw new Error("storageGrantsV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    return this.manifest(
+      `Close Sponsored Lease #${leaseId}`,
+      [this.call(caller, gr, "CloseSponsoredLease", [leaseId.toString()])],
+      GAS_PRESETS.storageWithdraw
+    );
+  }
+
+  private buildShowcaseWriteTx(
+    fn: "PlaceTempOrder" | "OpenGameSession" | "CacheOracleSnapshot",
+    title: string,
+    p: { caller: string; itemId: string; payload: string; ttlSec: number; feeAusd?: Amount }
+  ): TxManifest {
+    const sc = this.ttlShowcaseRealm;
+    if (!sc) throw new Error("ttlShowcaseV1 realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const itemId = assertCleanText(p.itemId, "itemId", 64, false);
+    const payload = assertCleanText(p.payload, "payload", 2048, false);
+    const ttlSec = Math.max(30, Math.trunc(p.ttlSec));
+    const fee = toU64(p.feeAusd ?? 0n, "feeAusd");
+    const msgs: AdenaMessage[] = [];
+    if (fee > 0n) {
+      msgs.push(this.approve(caller, this.config.realms.ausd, sc, fee));
+    }
+    msgs.push(this.call(caller, sc, fn, [itemId, payload, String(ttlSec)]));
+    return this.manifest(title, msgs, GAS_PRESETS.postEphemeral);
+  }
+
+  buildShowcasePlaceOrderTx(p: { caller: string; orderId: string; payload: string; ttlSec: number; feeAusd?: Amount }): TxManifest {
+    return this.buildShowcaseWriteTx("PlaceTempOrder", "Post Ephemeral Orderbook Item", {
+      caller: p.caller,
+      itemId: p.orderId,
+      payload: p.payload,
+      ttlSec: p.ttlSec,
+      feeAusd: p.feeAusd,
+    });
+  }
+
+  buildShowcaseGameSessionTx(p: { caller: string; sessionId: string; payload: string; ttlSec: number; feeAusd?: Amount }): TxManifest {
+    return this.buildShowcaseWriteTx("OpenGameSession", "Open Ephemeral Game Session", {
+      caller: p.caller,
+      itemId: p.sessionId,
+      payload: p.payload,
+      ttlSec: p.ttlSec,
+      feeAusd: p.feeAusd,
+    });
+  }
+
+  buildShowcaseCacheOracleTx(p: { caller: string; cacheKey: string; payload: string; ttlSec: number; feeAusd?: Amount }): TxManifest {
+    return this.buildShowcaseWriteTx("CacheOracleSnapshot", "Cache Ephemeral Oracle Snapshot", {
+      caller: p.caller,
+      itemId: p.cacheKey,
+      payload: p.payload,
+      ttlSec: p.ttlSec,
+      feeAusd: p.feeAusd,
+    });
+  }
+
   private resolveOracleFeedId(feedId: string): string {
+    if (feedId === "STGNOT/USD") {
+      return "GNOT/USD";
+    }
     if (feedId === "AUSD/USD" || feedId === "SALP/USD" || feedId === "ALP/USD") {
       return "USDC/USD";
     }

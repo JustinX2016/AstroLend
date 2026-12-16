@@ -51,6 +51,16 @@ func TestIndexerPollAndHTTP(t *testing.T) {
 				val = wrapQeval(`{"chain_id":"onyx-1","block_height":777,"block_time":1760000000,"reserves":[]}`)
 			case strings.Contains(expr, "ExportPositionJSON"):
 				val = wrapQeval(`{"market_id":"mkt_gnot_ausd","user":"g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x","supply_shares":100,"borrow_shares":0,"collateral":0}`)
+			case strings.Contains(expr, "ExportStGnotAdapterJSON"):
+				val = wrapQeval(`{"adapter_id":"stgnot","oracle_id":"stgnot_nav_v1","discounted_nav_usd8":194000000,"escrow_shares":500000000000,"total_repaid_ausd":1500000}`)
+			case strings.Contains(expr, "ExportStoragePoolJSON"):
+				val = wrapQeval(`{"address":"g1sv1","bounty_policy_id":"dutch_linear_v1","total_gnot_assets":500000000,"total_leased_gnot":100000000,"leases":[]}`)
+			case strings.Contains(expr, "ExportGrantsJSON"):
+				val = wrapQeval(`{"address":"g1grants","platform_fee_bps":500,"total_funded_ausd":100000000,"programs":[],"sponsored_leases":[]}`)
+			case strings.Contains(expr, "ExportStorageRegistryJSON"):
+				val = wrapQeval(`{"version":2,"active_vault":"gno.land/r/astrolend/storage_vault_v1","active_grants":"gno.land/r/astrolend/storage_grants_v1"}`)
+			case strings.Contains(expr, "ExportShowcaseJSON"):
+				val = wrapQeval(`{"address":"g1show","bound_lease_id":1,"total_entries":3,"expired_count":1}`)
 			}
 			b64 := base64.StdEncoding.EncodeToString([]byte(val))
 			_, _ = w.Write([]byte(`{"result":{"response":{"ResponseBase":{"Data":"` + b64 + `"}}}}`))
@@ -73,9 +83,14 @@ func TestIndexerPollAndHTTP(t *testing.T) {
 		Store:              st,
 		CoreRealm:          "gno.land/r/astrolend/core_v1",
 		VaultRealm:         "gno.land/r/astrolend/vault_v1",
-		RegistryRealm:      "gno.land/r/astrolend/registry",
-		OracleAdapterRealm: "gno.land/r/astrolend/oracle_adapter",
-		PoRRealm:           "gno.land/r/astrooracle/por_v2",
+		RegistryRealm:        "gno.land/r/astrolend/registry",
+		OracleAdapterRealm:   "gno.land/r/astrolend/oracle_adapter",
+		StorageVaultRealm:    "gno.land/r/astrolend/storage_vault_v1",
+		AdpStgnotRealm:       "gno.land/r/astrolend/adp_stgnot_v1",
+		StorageGrantsRealm:   "gno.land/r/astrolend/storage_grants_v1",
+		StorageRegistryRealm: "gno.land/r/astrolend/storage_registry",
+		TTLShowcaseRealm:     "gno.land/r/astrolend/ttl_showcase_v1",
+		PoRRealm:             "gno.land/r/astrooracle/por_v2",
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -93,5 +108,11 @@ func TestIndexerPollAndHTTP(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/position?market=mkt_gnot_ausd&user=g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"supply_shares":100`) {
 		t.Fatalf("GET /v1/position = %d %s", rec.Code, rec.Body.String())
+	}
+
+	recS := httptest.NewRecorder()
+	h.ServeHTTP(recS, httptest.NewRequest(http.MethodGet, "/v1/storage", nil))
+	if recS.Code != http.StatusOK || !strings.Contains(recS.Body.String(), `"dutch_linear_v1"`) || !strings.Contains(recS.Body.String(), `"platform_fee_bps":500`) {
+		t.Fatalf("GET /v1/storage = %d %s", recS.Code, recS.Body.String())
 	}
 }

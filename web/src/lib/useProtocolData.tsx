@@ -6,8 +6,12 @@ import {
   decodeMarket,
   decodeOracleAdapter,
   decodeRegistry,
+  decodeStGnotAdapter,
+  decodeStorageGrants,
   decodeStoragePool,
+  decodeStorageRegistry,
   decodeTTLBoard,
+  decodeTTLShowcase,
   decodeVault,
   executeManifest,
   getNetworkPreset,
@@ -23,10 +27,14 @@ import {
   type PoRSnapshot,
   type PositionView,
   type RegistryOverview,
+  type StGnotAdapterOverview,
+  type StorageGrantsOverview,
   type StorageLenderView,
   type StoragePoolOverview,
+  type StorageRegistryOverview,
   type SwapDeskOverview,
   type TTLBoardOverview,
+  type TTLShowcaseOverview,
   type TxManifest,
   type VaultOverview,
 } from "@astrolend/sdk";
@@ -62,6 +70,7 @@ export interface ProtocolBalances {
   salp: bigint;
   alp: bigint;
   allp: bigint;
+  stgnot: bigint;
 }
 
 export interface SolvencySnapshot {
@@ -74,6 +83,9 @@ export interface SolvencySnapshot {
   swap_desk_invariant?: InvariantResult;
   astro_lock_invariant?: InvariantResult;
   storage_pool_invariant?: InvariantResult;
+  storage_vault_invariant?: InvariantResult;
+  stgnot_invariant?: InvariantResult;
+  storage_grants_invariant?: InvariantResult;
 }
 
 export interface AppContextValue {
@@ -96,14 +108,24 @@ export interface AppContextValue {
     swapDesk?: InvariantResult;
     astroLock?: InvariantResult;
     storagePool?: InvariantResult;
+    storageVault?: InvariantResult;
+    stGnot?: InvariantResult;
+    storageGrants?: InvariantResult;
   };
   solvency: SolvencySnapshot | null;
   degradedSubsystems: string[];
   swapDesk: SwapDeskOverview | null;
   astroLockAdapter: AstroLockAdapterOverview | null;
   storagePool: StoragePoolOverview | null;
+  storageVault: StoragePoolOverview | null;
+  stGnotAdapter: StGnotAdapterOverview | null;
+  storageGrants: StorageGrantsOverview | null;
+  storageRegistry: StorageRegistryOverview | null;
+  ttlShowcase: TTLShowcaseOverview | null;
   ttlBoard: TTLBoardOverview | null;
   storageLender: StorageLenderView | null;
+  storageVaultLender: StorageLenderView | null;
+  stGnotPendingYield: bigint;
   routerActive: boolean;
   pricesUsd8: Record<string, bigint>;
   positions: Record<string, PositionView>;
@@ -317,6 +339,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     swapDesk?: InvariantResult;
     astroLock?: InvariantResult;
     storagePool?: InvariantResult;
+    storageVault?: InvariantResult;
+    stGnot?: InvariantResult;
+    storageGrants?: InvariantResult;
   }>({
     core: { ok: true, error: "" },
     vault: { ok: true, error: "" },
@@ -327,13 +352,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [swapDesk, setSwapDesk] = useState<SwapDeskOverview | null>(null);
   const [astroLockAdapter, setAstroLockAdapter] = useState<AstroLockAdapterOverview | null>(null);
   const [storagePool, setStoragePool] = useState<StoragePoolOverview | null>(null);
+  const [storageVault, setStorageVault] = useState<StoragePoolOverview | null>(null);
+  const [stGnotAdapter, setStGnotAdapter] = useState<StGnotAdapterOverview | null>(null);
+  const [storageGrants, setStorageGrants] = useState<StorageGrantsOverview | null>(null);
+  const [storageRegistry, setStorageRegistry] = useState<StorageRegistryOverview | null>(null);
+  const [ttlShowcase, setTtlShowcase] = useState<TTLShowcaseOverview | null>(null);
   const [ttlBoard, setTtlBoard] = useState<TTLBoardOverview | null>(null);
   const [storageLender, setStorageLender] = useState<StorageLenderView | null>(null);
+  const [storageVaultLender, setStorageVaultLender] = useState<StorageLenderView | null>(null);
+  const [stGnotPendingYield, setStGnotPendingYield] = useState(0n);
   const [routerActive, setRouterActive] = useState(false);
   const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
     "AUSD/USD": 100_000_000n,
     "ETH/USD": 320_000_000_000n,
     "GNOT/USD": 180_000_000n,
+    "STGNOT/USD": 174_600_000n,
     "USDC/USD": 100_000_000n,
   });
   const [positions, setPositions] = useState<Record<string, PositionView>>({});
@@ -345,6 +378,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     salp: 0n,
     alp: 0n,
     allp: 0n,
+    stgnot: 0n,
   });
   const [watchAddr, setWatchAddrState] = useState<string | null>(null);
   const [txHistory, setTxHistory] = useState<TxHistoryItem[]>([]);
@@ -400,7 +434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const m = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
         return m ? BigInt(m) : 0n;
       };
-      const [ug, au, we, al, sa, ja, llp, ...posArr] = await Promise.all([
+      const [ug, au, we, al, sa, ja, llp, stg, ...posArr] = await Promise.all([
         client.getUgnotBalance(address).catch(() => 0n),
         client.getTokenBalance(net.realms.ausd, address).catch(() => 0n),
         net.realms.mockWeth
@@ -412,6 +446,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ? client.getTokenBalance(net.realms.perpLpVault, address).catch(() => 0n)
           : Promise.resolve(0n),
         client.getAstroLockBalance(address).catch(() => 0n),
+        client.getStGnotBalance(address).catch(() => 0n),
         ...marketList.map((m) => client.getPosition(m.marketId, address).catch(() => null)),
       ]);
       const posMap: Record<string, PositionView> = {};
@@ -419,7 +454,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (p) posMap[p.marketId] = p;
       }
       return {
-        balances: { ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja, allp: llp },
+        balances: { ugnot: ug, ausd: au, weth: we, alAusd: al, salp: sa, alp: ja, allp: llp, stgnot: stg },
         positions: posMap,
       };
     },
@@ -441,20 +476,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (explicitTarget?: string | null) => {
       const targetAccount = explicitTarget !== undefined ? explicitTarget : (watchAddr || adena.address);
       if (!targetAccount) {
-        setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n });
+        setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n, stgnot: 0n });
         setPositions({});
         setStorageLender(null);
+        setStorageVaultLender(null);
+        setStGnotPendingYield(0n);
         return;
       }
       try {
         const mkts = marketsRef.current;
-        const [acc, spLender] = await Promise.all([
+        const [acc, spLender, svLender, stgPending] = await Promise.all([
           queryAccountSnapshot(targetAccount, mkts),
           client.getStorageLender(targetAccount).catch(() => null),
+          client.getStorageVaultLender(targetAccount).catch(() => null),
+          client.getStGnotPendingYield(targetAccount).catch(() => 0n),
         ]);
         setBalances(acc.balances);
         setPositions(acc.positions);
         setStorageLender(spLender);
+        setStorageVaultLender(svLender);
+        setStGnotPendingYield(stgPending);
       } catch {
         // preserve last-known-good account state
       }
@@ -528,6 +569,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (idx.storage_pool && typeof idx.storage_pool === "object") {
               setStoragePool(decodeStoragePool(idx.storage_pool as Record<string, unknown>));
             }
+            if (idx.storage_vault && typeof idx.storage_vault === "object") {
+              setStorageVault(decodeStoragePool(idx.storage_vault as Record<string, unknown>));
+            }
+            if (idx.stgnot_adapter && typeof idx.stgnot_adapter === "object") {
+              const stgSnap = decodeStGnotAdapter(idx.stgnot_adapter as Record<string, unknown>);
+              setStGnotAdapter(stgSnap);
+              if (stgSnap.discountedNavUsd8 > 0n) {
+                setPricesUsd8((prev) => ({ ...prev, "STGNOT/USD": stgSnap.discountedNavUsd8 }));
+              }
+            }
+            if (idx.storage_grants && typeof idx.storage_grants === "object") {
+              setStorageGrants(decodeStorageGrants(idx.storage_grants as Record<string, unknown>));
+            }
+            if (idx.storage_registry && typeof idx.storage_registry === "object") {
+              setStorageRegistry(decodeStorageRegistry(idx.storage_registry as Record<string, unknown>));
+            }
+            if (idx.ttl_showcase && typeof idx.ttl_showcase === "object") {
+              setTtlShowcase(decodeTTLShowcase(idx.ttl_showcase as Record<string, unknown>));
+            }
             if (idx.ttl_board && typeof idx.ttl_board === "object") {
               setTtlBoard(decodeTTLBoard(idx.ttl_board as Record<string, unknown>));
             }
@@ -560,6 +620,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const cInv = idx.core_invariant as InvariantResult | undefined;
             const vInv = idx.vault_invariant as InvariantResult | undefined;
             const spInv = idx.storage_pool_invariant as InvariantResult | undefined;
+            const svInv = idx.storage_vault_invariant as InvariantResult | undefined;
+            const stgInv = idx.stgnot_invariant as InvariantResult | undefined;
+            const grInv = idx.storage_grants_invariant as InvariantResult | undefined;
             const sdInv = solvSnap?.swap_desk_invariant;
             const alInv = solvSnap?.astro_lock_invariant;
             setInvariants((prev) => ({
@@ -574,6 +637,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 : prev.storagePool
                 ? { storagePool: prev.storagePool }
                 : {}),
+              ...(svInv ? { storageVault: svInv } : solvSnap?.storage_vault_invariant ? { storageVault: solvSnap.storage_vault_invariant } : prev.storageVault ? { storageVault: prev.storageVault } : {}),
+              ...(stgInv ? { stGnot: stgInv } : solvSnap?.stgnot_invariant ? { stGnot: solvSnap.stgnot_invariant } : prev.stGnot ? { stGnot: prev.stGnot } : {}),
+              ...(grInv ? { storageGrants: grInv } : solvSnap?.storage_grants_invariant ? { storageGrants: solvSnap.storage_grants_invariant } : prev.storageGrants ? { storageGrants: prev.storageGrants } : {}),
             }));
           }
         }
@@ -636,6 +702,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         swapDesk?: InvariantResult;
         astroLock?: InvariantResult;
         storagePool?: InvariantResult;
+        storageVault?: InvariantResult;
+        stGnot?: InvariantResult;
+        storageGrants?: InvariantResult;
       } = inv;
       if (net.realms.swapDeskV1) {
         try {
@@ -674,6 +743,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (spInv) nextInv = { ...nextInv, storagePool: spInv };
         } catch {
           // preserve previous pool state
+        }
+      }
+      if (net.realms.storageVaultV1) {
+        try {
+          const [svSnap, svInv, stgSnap, grSnap, sRegSnap, showSnap] = await Promise.all([
+            client.getStorageVault(),
+            client.getStorageVaultInvariant(),
+            client.getStGnotAdapter().catch(() => null),
+            client.getStorageGrants().catch(() => null),
+            client.getStorageRegistry().catch(() => null),
+            client.getTTLShowcase().catch(() => null),
+          ]);
+          if (svSnap) setStorageVault(svSnap);
+          if (svInv) nextInv = { ...nextInv, storageVault: svInv };
+          if (stgSnap) {
+            setStGnotAdapter(stgSnap);
+            if (stgSnap.discountedNavUsd8 > 0n) {
+              setPricesUsd8((prev) => ({ ...prev, "STGNOT/USD": stgSnap.discountedNavUsd8 }));
+            }
+          }
+          if (grSnap) setStorageGrants(grSnap);
+          if (sRegSnap) setStorageRegistry(sRegSnap);
+          if (showSnap) setTtlShowcase(showSnap);
+          if (net.realms.adpStgnotV1) {
+            const stgInv = await client.qevalJSON<InvariantResult>(`${net.realms.adpStgnotV1}.CheckInvariantsJSON()`).catch(() => null);
+            if (stgInv) nextInv = { ...nextInv, stGnot: stgInv };
+          }
+          if (net.realms.storageGrantsV1) {
+            const grInv = await client.qevalJSON<InvariantResult>(`${net.realms.storageGrantsV1}.CheckInvariantsJSON()`).catch(() => null);
+            if (grInv) nextInv = { ...nextInv, storageGrants: grInv };
+          }
+        } catch {
+          // preserve previous storage suite state
         }
       }
       setInvariants(nextInv);
@@ -722,7 +824,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setInitialSyncDone(true);
       setLoading(false);
     }
-  }, [client, net.realms.adpPerpLp, net.realms.adpAstroLock, storagePoolRealm, routerRealm, net.realms.swapDeskV1, refreshAccount]);
+  }, [
+    client,
+    net.realms.adpPerpLp,
+    net.realms.adpAstroLock,
+    storagePoolRealm,
+    net.realms.storageVaultV1,
+    net.realms.adpStgnotV1,
+    net.realms.storageGrantsV1,
+    routerRealm,
+    net.realms.swapDeskV1,
+    refreshAccount,
+  ]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
@@ -805,8 +918,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         swapDesk,
         astroLockAdapter,
         storagePool,
+        storageVault,
+        stGnotAdapter,
+        storageGrants,
+        storageRegistry,
+        ttlShowcase,
         ttlBoard,
         storageLender,
+        storageVaultLender,
+        stGnotPendingYield,
         routerActive,
         pricesUsd8,
         positions,

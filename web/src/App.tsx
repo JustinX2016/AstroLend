@@ -76,7 +76,7 @@ function AppShell() {
         {tab === "portfolio" && (
           <PortfolioPage onOpenMarket={openMarket} onOpenEarn={() => setTab("earn")} />
         )}
-        {tab === "storage" && <StoragePoolPage />}
+        {tab === "storage" && <StoragePoolPage onOpenMarket={openMarket} />}
         {tab === "risk" && <RiskMonitorPage />}
         {tab === "docs" && <DocsPage />}
       </main>

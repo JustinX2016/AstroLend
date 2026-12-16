@@ -21,6 +21,7 @@ export function TxModal() {
   const buildWithFreshObs = async (callerAddr: string) => {
     const resolvePullFeed = (fid?: string) => {
       if (!fid) return "";
+      if (fid === "STGNOT/USD") return "GNOT/USD";
       if (fid === "ALLP/USD") return "ETH/USD";
       return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
     };
@@ -91,6 +92,20 @@ export function TxModal() {
       RepayStorageGnot: t.txModal.stepStorageRepay,
       SweepLease: t.txModal.stepStorageSweep,
       PostEphemeral: t.txModal.stepPostEphemeral,
+      ApproveShares: t.txModal.stepApproveShares,
+      TransferShares: t.txModal.stepTransferShares,
+      HarvestAndRepay: t.txModal.stepHarvestStgnot,
+      ClaimCollateralYield: t.txModal.stepStorageClaimYield,
+      CloseLease: t.txModal.stepCloseLease,
+      CreateGrantProgram: t.txModal.stepCreateGrant,
+      FundGrantProgram: t.txModal.stepFundGrant,
+      WithdrawUnallocatedGrant: t.txModal.stepWithdrawGrant,
+      SponsorRealmLease: t.txModal.stepSponsorLease,
+      RouteProtocolRevenue: t.txModal.stepRouteRevenue,
+      CloseSponsoredLease: t.txModal.stepCloseLease,
+      PlaceTempOrder: t.txModal.stepShowcaseWrite,
+      OpenGameSession: t.txModal.stepShowcaseWrite,
+      CacheOracleSnapshot: t.txModal.stepShowcaseWrite,
     };
     return map[funcName] ?? funcName;
   };

@@ -32,21 +32,26 @@ var (
 )
 
 type Config struct {
-	GnoClient          *gno.Client
-	OracleClient       *oracle.Client
-	Store              *store.Store
-	CoreRealm          string
-	VaultRealm         string
-	RegistryRealm      string
-	OracleAdapterRealm string
-	AdpPerpLpRealm     string
-	AdpAstroLockRealm  string
-	StoragePoolRealm   string
-	TTLDemoRealm       string
-	PoRRealm           string
-	PollInterval       time.Duration
-	CORSOrigin         string
-	Logger             *log.Logger
+	GnoClient            *gno.Client
+	OracleClient         *oracle.Client
+	Store                *store.Store
+	CoreRealm            string
+	VaultRealm           string
+	RegistryRealm        string
+	OracleAdapterRealm   string
+	AdpPerpLpRealm       string
+	AdpAstroLockRealm    string
+	StoragePoolRealm     string
+	StorageVaultRealm    string
+	AdpStgnotRealm       string
+	StorageGrantsRealm   string
+	StorageRegistryRealm string
+	TTLShowcaseRealm     string
+	TTLDemoRealm         string
+	PoRRealm             string
+	PollInterval         time.Duration
+	CORSOrigin           string
+	Logger               *log.Logger
 }
 
 type cachedPos struct {
@@ -209,6 +214,26 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 			}
 		}
 	}
+	stgnotSnap := prev.StGnotAdapter
+	stgnotInv := prev.StGnotInvariant
+	if s.cfg.AdpStgnotRealm != "" {
+		var tmp store.StGnotAdapterSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpStgnotRealm+".ExportStGnotAdapterJSON()", &tmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn adp_stgnot export: %v", err)
+			degraded = append(degraded, "adp_stgnot")
+		} else {
+			stgnotSnap = &tmp
+			if tmp.DiscountedNavUSD8 > 0 {
+				adapterPrice["STGNOT/USD"] = tmp.DiscountedNavUSD8
+			}
+		}
+		var tmpInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpStgnotRealm+".CheckInvariantsJSON()", &tmpInv); err == nil {
+			stgnotInv = &tmpInv
+		} else {
+			degraded = append(degraded, "adp_stgnot_invariant")
+		}
+	}
 	resolvePriceUSD8 := func(feedID string) uint64 {
 		k := strings.ToUpper(strings.TrimSpace(feedID))
 		if f, ok := adapterPrice[k]; ok && f > 0 {
@@ -263,6 +288,64 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		}
 	}
 
+	storageVaultSnap := prev.StorageVault
+	storageVaultInv := prev.StorageVaultInvariant
+	if s.cfg.StorageVaultRealm != "" {
+		var svTmp store.StoragePoolSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageVaultRealm+".ExportStoragePoolJSON()", &svTmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn storage_vault export: %v", err)
+			degraded = append(degraded, "storage_vault")
+		} else {
+			storageVaultSnap = &svTmp
+		}
+		var svInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageVaultRealm+".CheckInvariantsJSON()", &svInv); err == nil {
+			storageVaultInv = &svInv
+		} else {
+			degraded = append(degraded, "storage_vault_invariant")
+		}
+	}
+
+	storageGrantsSnap := prev.StorageGrants
+	storageGrantsInv := prev.StorageGrantsInvariant
+	if s.cfg.StorageGrantsRealm != "" {
+		var grTmp store.StorageGrantsSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageGrantsRealm+".ExportGrantsJSON()", &grTmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn storage_grants export: %v", err)
+			degraded = append(degraded, "storage_grants")
+		} else {
+			storageGrantsSnap = &grTmp
+		}
+		var grInv store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageGrantsRealm+".CheckInvariantsJSON()", &grInv); err == nil {
+			storageGrantsInv = &grInv
+		} else {
+			degraded = append(degraded, "storage_grants_invariant")
+		}
+	}
+
+	storageRegSnap := prev.StorageRegistry
+	if s.cfg.StorageRegistryRealm != "" {
+		var srTmp store.StorageRegistrySnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageRegistryRealm+".ExportStorageRegistryJSON()", &srTmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn storage_registry export: %v", err)
+			degraded = append(degraded, "storage_registry")
+		} else {
+			storageRegSnap = &srTmp
+		}
+	}
+
+	ttlShowcaseSnap := prev.TTLShowcase
+	if s.cfg.TTLShowcaseRealm != "" {
+		var scTmp store.TTLShowcaseSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLShowcaseRealm+".ExportShowcaseJSON()", &scTmp); err != nil {
+			s.cfg.Logger.Printf("indexer: warn ttl_showcase export: %v", err)
+			degraded = append(degraded, "ttl_showcase")
+		} else {
+			ttlShowcaseSnap = &scTmp
+		}
+	}
+
 	ttlBoardSnap := prev.TTLBoard
 	if s.cfg.TTLDemoRealm != "" {
 		var bdTmp store.TTLBoardSnapshot
@@ -275,25 +358,33 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 	}
 
 	snap := store.ProtocolSnapshot{
-		ChainID:              st.ChainID,
-		BlockHeight:          st.BlockHeight,
-		BlockTime:            st.BlockTime,
-		IndexedAt:            time.Now().UTC(),
-		TotalTVLUSD8:         totalTVL,
-		TotalBorrowUSD8:      totalBorrow,
-		Markets:              mktsResp.Markets,
-		Vault:                vaultSnap,
-		Registry:             regSnap,
-		OracleAdapter:        oraSnap,
-		AstroLock:            lockSnap,
-		StoragePool:          storagePoolSnap,
-		TTLBoard:             ttlBoardSnap,
-		PoR:                  porSnap,
-		Prices:               prices,
-		CoreInvariant:        coreInv,
-		VaultInvariant:       vaultInv,
-		StoragePoolInvariant: storagePoolInv,
-		DegradedSubsystems:   degraded,
+		ChainID:                st.ChainID,
+		BlockHeight:            st.BlockHeight,
+		BlockTime:              st.BlockTime,
+		IndexedAt:              time.Now().UTC(),
+		TotalTVLUSD8:           totalTVL,
+		TotalBorrowUSD8:        totalBorrow,
+		Markets:                mktsResp.Markets,
+		Vault:                  vaultSnap,
+		Registry:               regSnap,
+		OracleAdapter:          oraSnap,
+		AstroLock:              lockSnap,
+		StoragePool:            storagePoolSnap,
+		StorageVault:           storageVaultSnap,
+		StGnotAdapter:          stgnotSnap,
+		StorageGrants:          storageGrantsSnap,
+		StorageRegistry:        storageRegSnap,
+		TTLShowcase:            ttlShowcaseSnap,
+		TTLBoard:               ttlBoardSnap,
+		PoR:                    porSnap,
+		Prices:                 prices,
+		CoreInvariant:          coreInv,
+		VaultInvariant:         vaultInv,
+		StoragePoolInvariant:   storagePoolInv,
+		StorageVaultInvariant:  storageVaultInv,
+		StGnotInvariant:        stgnotInv,
+		StorageGrantsInvariant: storageGrantsInv,
+		DegradedSubsystems:     degraded,
 	}
 
 	if err := s.cfg.Store.Save(snap); err != nil {
@@ -396,6 +487,24 @@ func (s *Service) Handler() http.Handler {
 			"storage_pool":           snap.StoragePool,
 			"ttl_board":              snap.TTLBoard,
 			"storage_pool_invariant": snap.StoragePoolInvariant,
+		})
+	})
+	mux.HandleFunc("/v1/storage", func(w http.ResponseWriter, r *http.Request) {
+		snap := s.cfg.Store.Snapshot()
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"chain_id":                 snap.ChainID,
+			"block_height":             snap.BlockHeight,
+			"storage_pool":             snap.StoragePool,
+			"storage_vault":            snap.StorageVault,
+			"stgnot_adapter":           snap.StGnotAdapter,
+			"storage_grants":           snap.StorageGrants,
+			"storage_registry":         snap.StorageRegistry,
+			"ttl_showcase":             snap.TTLShowcase,
+			"ttl_board":                snap.TTLBoard,
+			"storage_pool_invariant":   snap.StoragePoolInvariant,
+			"storage_vault_invariant":  snap.StorageVaultInvariant,
+			"stgnot_invariant":         snap.StGnotInvariant,
+			"storage_grants_invariant": snap.StorageGrantsInvariant,
 		})
 	})
 	mux.HandleFunc("/v1/position", func(w http.ResponseWriter, r *http.Request) {

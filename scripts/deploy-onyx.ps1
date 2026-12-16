@@ -165,9 +165,10 @@ $AstroLendDag = @(
     @{ Level = 1; Kind = "p"; Rel = "interfaces" },
     @{ Level = 1; Kind = "p"; Rel = "math" },
     @{ Level = 1; Kind = "p"; Rel = "ttl_v2" },
+    @{ Level = 1; Kind = "p"; Rel = "storage_if" },
     # Level 2: Immutable Core
     @{ Level = 2; Kind = "r"; Rel = "core_v1" },
-    # Level 3: Pluggable Adapters, Swap Desk, Storage Pool & Registry
+    # Level 3: Pluggable Adapters, Swap Desk, Storage Pool, Policies & Storage Vault
     @{ Level = 3; Kind = "r"; Rel = "irm_adaptive" },
     @{ Level = 3; Kind = "r"; Rel = "oracle_adapter" },
     @{ Level = 3; Kind = "r"; Rel = "adp_perp_lp" },
@@ -175,10 +176,17 @@ $AstroLendDag = @(
     @{ Level = 3; Kind = "r"; Rel = "adp_astrolock_v2" },
     @{ Level = 3; Kind = "r"; Rel = "storage_pool_v2" },
     @{ Level = 3; Kind = "r"; Rel = "registry" },
-    # Level 4: Curated Vault, 1-Click Leverage Router & TTL Showcase
+    @{ Level = 3; Kind = "r"; Rel = "bounty_dutch_v1" },
+    @{ Level = 3; Kind = "r"; Rel = "storage_vault_v1" },
+    # Level 4: Curated Vault, 1-Click Leverage Router, TTL Showcase, stGNOT Adapter & Grants
     @{ Level = 4; Kind = "r"; Rel = "vault_v2" },
     @{ Level = 4; Kind = "r"; Rel = "router_v3" },
-    @{ Level = 4; Kind = "r"; Rel = "ttl_demo_v2" }
+    @{ Level = 4; Kind = "r"; Rel = "ttl_demo_v2" },
+    @{ Level = 4; Kind = "r"; Rel = "adp_stgnot_v1" },
+    @{ Level = 4; Kind = "r"; Rel = "storage_grants_v1" },
+    # Level 5: Storage Module Discovery Registry & Multi-Vertical Showcase
+    @{ Level = 5; Kind = "r"; Rel = "storage_registry" },
+    @{ Level = 5; Kind = "r"; Rel = "ttl_showcase_v1" }
 )
 
 $missingPkgs = @()
@@ -222,7 +230,10 @@ if (-not $SkipTests) {
             "./r/astrolend/vault_v2",
             "./r/astrolend/adp_perp_lp", "./r/astrolend/adp_astrolock_v2",
             "./r/astrolend/swap_desk_v2", "./r/astrolend/storage_pool_v2",
-            "./r/astrolend/router_v3", "./r/astrolend/ttl_demo_v2"
+            "./r/astrolend/router_v3", "./r/astrolend/ttl_demo_v2",
+            "./r/astrolend/bounty_dutch_v1", "./r/astrolend/storage_vault_v1",
+            "./r/astrolend/adp_stgnot_v1", "./r/astrolend/storage_grants_v1",
+            "./r/astrolend/storage_registry", "./r/astrolend/ttl_showcase_v1"
         )
     } finally {
         Pop-Location
@@ -641,6 +652,12 @@ $RegistryPath        = "gno.land/r/$Namespace/$Prefix/registry"
 $VaultPath           = "gno.land/r/$Namespace/$Prefix/vault_v2"
 $RouterPath          = "gno.land/r/$Namespace/$Prefix/router_v3"
 $TTLDemoPath         = "gno.land/r/$Namespace/$Prefix/ttl_demo_v2"
+$BountyDutchPath     = "gno.land/r/$Namespace/$Prefix/bounty_dutch_v1"
+$StorageVaultPath    = "gno.land/r/$Namespace/$Prefix/storage_vault_v1"
+$AdpStgnotPath       = "gno.land/r/$Namespace/$Prefix/adp_stgnot_v1"
+$StorageGrantsPath   = "gno.land/r/$Namespace/$Prefix/storage_grants_v1"
+$StorageRegistryPath = "gno.land/r/$Namespace/$Prefix/storage_registry"
+$TTLShowcasePath     = "gno.land/r/$Namespace/$Prefix/ttl_showcase_v1"
 
 $CoreAddr            = Derive-GnoPkgAddress $CorePath
 $IrmAddr             = Derive-GnoPkgAddress $IrmPath
@@ -653,6 +670,12 @@ $RegistryAddr        = Derive-GnoPkgAddress $RegistryPath
 $VaultAddr           = Derive-GnoPkgAddress $VaultPath
 $RouterAddr          = Derive-GnoPkgAddress $RouterPath
 $TTLDemoAddr         = Derive-GnoPkgAddress $TTLDemoPath
+$BountyDutchAddr     = Derive-GnoPkgAddress $BountyDutchPath
+$StorageVaultAddr    = Derive-GnoPkgAddress $StorageVaultPath
+$AdpStgnotAddr       = Derive-GnoPkgAddress $AdpStgnotPath
+$StorageGrantsAddr   = Derive-GnoPkgAddress $StorageGrantsPath
+$StorageRegistryAddr = Derive-GnoPkgAddress $StorageRegistryPath
+$TTLShowcaseAddr     = Derive-GnoPkgAddress $TTLShowcasePath
 
 $AusdRegKey = Extract-QuotedString (Query-RealmEval "$AusdPath.GetRegistryKey()")
 $WethRegKey = Extract-QuotedString (Query-RealmEval "$MockWethPath.GetRegistryKey()")
@@ -677,6 +700,12 @@ ASTROLEND_ADP_PERP_LP_REALM=$AdpPerpLpPath
 ASTROLEND_ADP_ASTROLOCK_REALM=$AdpLockPath
 ASTROLEND_STORAGE_POOL_REALM=$StoragePoolPath
 ASTROLEND_TTL_DEMO_REALM=$TTLDemoPath
+ASTROLEND_BOUNTY_DUTCH_REALM=$BountyDutchPath
+ASTROLEND_STORAGE_VAULT_REALM=$StorageVaultPath
+ASTROLEND_ADP_STGNOT_REALM=$AdpStgnotPath
+ASTROLEND_STORAGE_GRANTS_REALM=$StorageGrantsPath
+ASTROLEND_STORAGE_REGISTRY_REALM=$StorageRegistryPath
+ASTROLEND_TTL_SHOWCASE_REALM=$TTLShowcasePath
 ASTROLEND_SWAP_DESK_REALM=$DeskPath
 ASTROLEND_REGISTRY_REALM=$RegistryPath
 ASTROLEND_VAULT_REALM=$VaultPath
@@ -693,6 +722,9 @@ ASTROLEND_DESK_ADDR=$DeskAddr
 ASTROLEND_ROUTER_ADDR=$RouterAddr
 ASTROLEND_ADP_ASTROLOCK_ADDR=$AdpLockAddr
 ASTROLEND_STORAGE_POOL_ADDR=$StoragePoolAddr
+ASTROLEND_STORAGE_VAULT_ADDR=$StorageVaultAddr
+ASTROLEND_ADP_STGNOT_ADDR=$AdpStgnotAddr
+ASTROLEND_STORAGE_GRANTS_ADDR=$StorageGrantsAddr
 "@
 Write-Utf8NoBom -Path $EnvPath -Content $EnvContent
 Write-Host "Wrote $EnvPath" -ForegroundColor Green
@@ -730,6 +762,12 @@ $DeployManifest = [ordered]@{
         routerV3         = $RouterPath
         ttlDemo          = $TTLDemoPath
         ttlDemoV2        = $TTLDemoPath
+        bountyDutchV1    = $BountyDutchPath
+        storageVaultV1   = $StorageVaultPath
+        adpStgnotV1      = $AdpStgnotPath
+        storageGrantsV1  = $StorageGrantsPath
+        storageRegistry  = $StorageRegistryPath
+        ttlShowcaseV1    = $TTLShowcasePath
         oracleV2         = $OraclePath
         porV2            = $PorPath
         ausd             = $AusdPath
@@ -758,6 +796,12 @@ $DeployManifest = [ordered]@{
         routerV3         = $RouterAddr
         ttlDemo          = $TTLDemoAddr
         ttlDemoV2        = $TTLDemoAddr
+        bountyDutchV1    = $BountyDutchAddr
+        storageVaultV1   = $StorageVaultAddr
+        adpStgnotV1      = $AdpStgnotAddr
+        storageGrantsV1  = $StorageGrantsAddr
+        storageRegistry  = $StorageRegistryAddr
+        ttlShowcaseV1    = $TTLShowcaseAddr
     }
     registryKeys     = [ordered]@{
         ausd    = $AusdRegKey
@@ -791,8 +835,8 @@ if ($Bootstrap) {
         $null = Invoke-GnoKeyTx -TxArgs $callCmd
     }
 
-    # 1. Authorize IRM, Oracle Adapter, Perp LP Adapter, AstroLock Adapter & Router modules in core_v1
-    foreach ($modAddr in @($IrmAddr, $AdapterAddr, $AdpPerpLpAddr, $AdpLockAddr, $RouterAddr)) {
+    # 1. Authorize IRM, Oracle Adapter, Perp LP Adapter, AstroLock Adapter, stGNOT Adapter & Router modules in core_v1
+    foreach ($modAddr in @($IrmAddr, $AdapterAddr, $AdpPerpLpAddr, $AdpLockAddr, $AdpStgnotAddr, $RouterAddr)) {
         $isMod = Query-RealmEval "$CorePath.IsModuleAuthorized(`"$modAddr`")"
         if ($isMod -notmatch '\(true\s+bool\)') {
             Invoke-RealmCall -PkgPath $CorePath -Func "AuthorizeModule" -CallArgs @($modAddr, "true")
@@ -828,6 +872,9 @@ if ($Bootstrap) {
     if ((Query-RealmEval "$CorePath.HasOracle(`"astrolock_nav_v2`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $AdpLockPath -Func "RegisterInCore" -CallArgs @()
     }
+    if ((Query-RealmEval "$CorePath.HasOracle(`"stgnot_nav_v1`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $AdpStgnotPath -Func "RegisterInCore" -CallArgs @()
+    }
 
     # 3b. Wire swap_desk_v2 assets + risk params + authorize router_v3 & adp_astrolock_v2 + configure adp_astrolock_v2 pool + whitelist ttl_demo_v2 & sponsor
     foreach ($deskCaller in @($RouterAddr, $AdpLockAddr)) {
@@ -841,6 +888,28 @@ if ($Bootstrap) {
     }
     if ((Query-RealmEval "$StoragePoolPath.IsSponsorApproved(`"$Namespace`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $StoragePoolPath -Func "ApproveSponsor" -CallArgs @($Namespace, "true")
+    }
+    # 3c. Wire modular Storage Suite (storage_vault_v1, storage_grants_v1, adp_stgnot_v1, ttl_showcase_v1, storage_registry)
+    Invoke-RealmCall -PkgPath $StorageVaultPath -Func "UseDefaultDutchBounty" -CallArgs @()
+    if ((Query-RealmEval "$StorageVaultPath.IsPaymasterAuthorized(`"$StorageGrantsAddr`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $StorageVaultPath -Func "AuthorizePaymaster" -CallArgs @($StorageGrantsAddr, "true")
+    }
+    if ((Query-RealmEval "$StorageVaultPath.IsShareOperatorAuthorized(`"$AdpStgnotAddr`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $StorageVaultPath -Func "AuthorizeShareOperator" -CallArgs @($AdpStgnotAddr, "true")
+    }
+    foreach ($prPath in @($TTLShowcasePath, $TTLDemoPath)) {
+        if ((Query-RealmEval "$StorageVaultPath.IsPrunableApproved(`"$prPath`")") -notmatch '\(true\s+bool\)') {
+            Invoke-RealmCall -PkgPath $StorageVaultPath -Func "ApprovePrunableRealm" -CallArgs @($prPath, "true")
+        }
+    }
+    if ((Query-RealmEval "$StorageVaultPath.IsSponsorApproved(`"$Namespace`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $StorageVaultPath -Func "ApproveSponsor" -CallArgs @($Namespace, "true")
+    }
+    $sRegJson = Extract-QuotedString (Query-RealmEval "$StorageRegistryPath.ExportStorageRegistryJSON()")
+    if ($sRegJson -notmatch [regex]::Escape($StorageVaultPath) -or $sRegJson -notmatch [regex]::Escape($StorageGrantsPath)) {
+        Invoke-RealmCall -PkgPath $StorageRegistryPath -Func "SetModules" -CallArgs @(
+            $StorageVaultPath, $BountyDutchPath, $AdpStgnotPath, $StorageGrantsPath, "", $TTLShowcasePath, $StoragePoolPath
+        )
     }
     $deskJSON = Extract-QuotedString (Query-RealmEval "$DeskPath.ExportSwapDeskJSON()")
     if ($deskJSON -notmatch '"asset_id":"ugnot"') {
@@ -919,6 +988,14 @@ if ($Bootstrap) {
             "4000", "100000000000", "80000000000", "1000"
         )
     }
+    if ($mktsJSON -notmatch '"coll_asset":"stgnot"') {
+        Invoke-RealmCall -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @(
+            "1", "ausd", $AusdRegKey, "6",
+            "2", "stgnot", "stgnot", "9",
+            "stgnot_nav_v1", "STGNOT/USD", "AUSD/USD", "", "", "adaptive_v1",
+            "6000", "200000000000", "150000000000", "1000"
+        )
+    }
 
     # 5. Parse live MarketIDs, register in Registry & set zero-supply Prime Vault caps
     $mktsParsed = (Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()") | ConvertFrom-Json).markets
@@ -928,6 +1005,10 @@ if ($Bootstrap) {
         if ($boundOut -ne $allpMkt.market_id) {
             Invoke-RealmCall -PkgPath $AdpLockPath -Func "SetBoundMarket" -CallArgs @($allpMkt.market_id)
         }
+    }
+    $stgnotMkt = $mktsParsed | Where-Object { $_.coll_asset -eq "stgnot" } | Select-Object -First 1
+    if ($stgnotMkt) {
+        Invoke-RealmCall -PkgPath $AdpStgnotPath -Func "TrackMarket" -CallArgs @($stgnotMkt.market_id)
     }
     $regParsed = (Extract-QuotedString (Query-RealmEval "$RegistryPath.ExportRegistryJSON()") | ConvertFrom-Json)
     $regById = @{}
@@ -971,8 +1052,8 @@ if ($Bootstrap) {
         }
     }
 
-    # 6. Verify CheckInvariants() on core_v1, vault_v2, swap_desk_v2, adp_astrolock_v2, and storage_pool_v2
-    foreach ($invRealm in @($CorePath, $VaultPath, $DeskPath, $AdpLockPath, $StoragePoolPath)) {
+    # 6. Verify CheckInvariants() on core_v1, vault_v2, swap_desk_v2, adp_astrolock_v2, storage_pool_v2, storage_vault_v1, adp_stgnot_v1 & storage_grants_v1
+    foreach ($invRealm in @($CorePath, $VaultPath, $DeskPath, $AdpLockPath, $StoragePoolPath, $StorageVaultPath, $AdpStgnotPath, $StorageGrantsPath)) {
         $invOut = Query-RealmEval "$invRealm.CheckInvariants()"
         if ($invOut -notmatch '(\(nil|\(undefined\))') {
             throw "CheckInvariants() failed on ${invRealm}: $invOut"
