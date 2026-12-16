@@ -34,6 +34,7 @@ func main() {
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"), "por_v2 realm path")
 	reservesCSV := flag.String("reserves", envOr("ASTROLEND_POR_RESERVES", "WETH_BRIDGE,IBCUSDC_BRIDGE"), "comma-separated required PoR reserve IDs")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_SOLVENCY_LISTEN", "127.0.0.1:8196"), "HTTP listen address")
+	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "https://lend.astroteam.site"), "CORS Access-Control-Allow-Origin")
 	pollSec := flag.Int("poll-sec", 30, "solvency check interval seconds")
 	flag.Parse()
 
@@ -62,6 +63,7 @@ func main() {
 		PoRRealm:           *porRealm,
 		RequiredReserves:   reserves,
 		PollInterval:       time.Duration(*pollSec) * time.Second,
+		CORSOrigin:         *corsOrigin,
 		Logger:             logger,
 	})
 	if err != nil {
@@ -77,6 +79,9 @@ func main() {
 		Addr:              *listenAddr,
 		Handler:           svc.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		<-ctx.Done()

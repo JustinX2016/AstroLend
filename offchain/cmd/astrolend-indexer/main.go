@@ -40,7 +40,7 @@ func main() {
 	storePath := flag.String("store", envOr("ASTROLEND_INDEXER_STORE", "/var/lib/astrolend/indexer.json"), "atomic JSON snapshot path")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_INDEXER_LISTEN", "127.0.0.1:8195"), "HTTP listen address")
 	pollSec := flag.Int("poll-sec", 15, "poll interval in seconds")
-	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "*"), "CORS Access-Control-Allow-Origin")
+	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "https://lend.astroteam.site"), "CORS Access-Control-Allow-Origin")
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "[astrolend-indexer] ", log.LstdFlags)
@@ -91,6 +91,9 @@ func main() {
 		Addr:              *listenAddr,
 		Handler:           svc.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		<-ctx.Done()

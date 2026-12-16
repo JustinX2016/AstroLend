@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, ExternalLink, Info } from "lucide-react";
+import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Info, RefreshCw } from "lucide-react";
 import { Header, type PageTab } from "./components/Header";
 import { TxModal } from "./components/TxModal";
 import { I18nProvider, useI18n } from "./lib/i18n";
@@ -90,13 +90,54 @@ function AppShell() {
   );
 }
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; message: string }> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Unexpected rendering error" };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("AstroLend UI ErrorBoundary:", error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[#F4F8FF] p-6">
+          <div className="card max-w-md p-6 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+              <AlertTriangle size={24} />
+            </div>
+            <h1 className="mt-4 text-lg font-extrabold text-slate-900">Unable to render view</h1>
+            <p className="mt-2 break-words text-xs text-slate-600">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-primary mt-5 w-full"
+            >
+              <RefreshCw size={14} /> Reload AstroLend
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   return (
-    <I18nProvider>
-      <AppProvider>
-        <AppShell />
-      </AppProvider>
-    </I18nProvider>
+    <AppErrorBoundary>
+      <I18nProvider>
+        <AppProvider>
+          <AppShell />
+        </AppProvider>
+      </I18nProvider>
+    </AppErrorBoundary>
   );
 }
 export default App;

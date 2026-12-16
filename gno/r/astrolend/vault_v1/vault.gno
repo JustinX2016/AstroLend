@@ -54,6 +54,7 @@ var (
 	lastFeeTime            int64
 	idleAssets             uint64
 	reentrancyDepth        int
+	bootstrapSealed        bool
 
 	pendingTimelock types.PendingUint64
 	pendingMgmtFee  types.PendingUint64
@@ -216,7 +217,7 @@ func SetRoles(cur realm, newCurator, newAllocator, newGuardian, newFeeRec, newPl
 
 func RegisterCore(cur realm, coreID string, core interfaces.LendingCore) {
 	assertOwner(cur)
-	if coreID == "" || core == nil {
+	if coreID == "" || core == nil || cores.Has(coreID) {
 		panic(types.ErrInvalidConfig)
 	}
 	cores.Set(coreID, core)
@@ -467,7 +468,7 @@ func splitCSVKeys(csv string) []string {
 // Once any vault shares are minted, this entry point is permanently locked.
 func BootstrapMarketCap(cur realm, coreID, marketID string, capAssets uint64) {
 	assertCurator(cur)
-	if Token.TotalSupply() != 0 {
+	if bootstrapSealed || Token.TotalSupply() != 0 {
 		panic(types.ErrTimelockNotElapsed)
 	}
 	core := getCore(coreID)
@@ -503,7 +504,7 @@ func BootstrapMarketCap(cur realm, coreID, marketID string, capAssets uint64) {
 // strictly while Token.TotalSupply() == 0. Permanently locked after first deposit.
 func BootstrapFees(cur realm, newMgmtBps, newPerfBps uint64) {
 	assertOwner(cur)
-	if Token.TotalSupply() != 0 {
+	if bootstrapSealed || Token.TotalSupply() != 0 {
 		panic(types.ErrTimelockNotElapsed)
 	}
 	if newMgmtBps > types.MaxVaultMgmtBps || newPerfBps > types.MaxVaultPerfBps {
@@ -724,6 +725,7 @@ func Deposit(cur realm, assets, minShares uint64, receiver address) uint64 {
 
 	idleAssets += assets
 	lastTotalAssets += assets
+	bootstrapSealed = true
 	checkErr(ledger.Mint(receiver, mustInt64(shares)))
 
 	supplyIdleToQueue(cur)
@@ -753,7 +755,11 @@ func Withdraw(cur realm, assets, shares uint64, ownerAddr, receiver address) (ui
 		}
 	} else {
 		var ok bool
-		assets, ok = math.ToAssetsDown(shares, totNow, totSh)
+		if shares == totSh {
+			assets, ok = totNow, totNow > 0
+		} else {
+			assets, ok = math.ToAssetsDown(shares, totNow, totSh)
+		}
 		if !ok || assets == 0 {
 			panic(types.ErrZeroAssets)
 		}

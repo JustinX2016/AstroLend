@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -48,11 +49,19 @@ type Config struct {
 	Logger             *log.Logger
 }
 
+type cachedPos struct {
+	data store.UserPositionSnapshot
+	at   time.Time
+}
+
 type Service struct {
 	cfg       Config
 	lastErr   atomic.Value // string
 	pollsOK   atomic.Uint64
 	pollsFail atomic.Uint64
+	posMu     sync.Mutex
+	posCache  map[string]cachedPos
+	posSem    chan struct{}
 }
 
 func New(cfg Config) (*Service, error) {
@@ -69,17 +78,22 @@ func New(cfg Config) (*Service, error) {
 		cfg.PollInterval = 15 * time.Second
 	}
 	if cfg.CORSOrigin == "" {
-		cfg.CORSOrigin = "*"
+		cfg.CORSOrigin = "https://lend.astroteam.site"
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
 	}
-	s := &Service{cfg: cfg}
+	s := &Service{
+		cfg:      cfg,
+		posCache: make(map[string]cachedPos),
+		posSem:   make(chan struct{}, 8),
+	}
 	s.lastErr.Store("")
 	return s, nil
 }
 
 func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) {
+	prev := s.cfg.Store.Snapshot()
 	st, err := s.cfg.GnoClient.Status(ctx)
 	if err != nil {
 		s.pollsFail.Add(1)
@@ -95,15 +109,23 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 	}
 
 	var coreInv store.InvariantResult
-	_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".CheckInvariantsJSON()", &coreInv)
+	if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".CheckInvariantsJSON()", &coreInv); err != nil {
+		coreInv = prev.CoreInvariant
+	}
 
-	var vaultSnap store.VaultSnapshot
-	var vaultInv store.InvariantResult
+	vaultSnap := prev.Vault
+	vaultInv := prev.VaultInvariant
 	if s.cfg.VaultRealm != "" {
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".ExportVaultJSON()", &vaultSnap); err != nil {
+		var tmpV store.VaultSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".ExportVaultJSON()", &tmpV); err != nil {
 			s.cfg.Logger.Printf("indexer: warn vault export: %v", err)
+		} else {
+			vaultSnap = tmpV
 		}
-		_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".CheckInvariantsJSON()", &vaultInv)
+		var tmpVI store.InvariantResult
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".CheckInvariantsJSON()", &tmpVI); err == nil {
+			vaultInv = tmpVI
+		}
 	}
 
 	var regSnap store.RegistrySnapshot
@@ -208,8 +230,8 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 
 	vaultSnap.ProjectedApyBps = computeVaultApyBps(vaultSnap, supplyApyByMkt)
 
-	var storagePoolSnap *store.StoragePoolSnapshot
-	var storagePoolInv *store.InvariantResult
+	storagePoolSnap := prev.StoragePool
+	storagePoolInv := prev.StoragePoolInvariant
 	if s.cfg.StoragePoolRealm != "" {
 		var spTmp store.StoragePoolSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spTmp); err != nil {
@@ -223,7 +245,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		}
 	}
 
-	var ttlBoardSnap *store.TTLBoardSnapshot
+	ttlBoardSnap := prev.TTLBoard
 	if s.cfg.TTLDemoRealm != "" {
 		var bdTmp store.TTLBoardSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLDemoRealm+".ExportBoardJSON()", &bdTmp); err != nil {
@@ -286,8 +308,16 @@ func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		snap := s.cfg.Store.Snapshot()
-		s.writeJSON(w, http.StatusOK, map[string]any{
-			"status":       "ok",
+		stale := !snap.IndexedAt.IsZero() && time.Since(snap.IndexedAt) > max(6*s.cfg.PollInterval, 3*time.Minute)
+		healthy := !(s.pollsOK.Load() == 0 && s.pollsFail.Load() > 0) && !stale
+		statusStr := "ok"
+		code := http.StatusOK
+		if !healthy {
+			statusStr = "degraded"
+			code = http.StatusServiceUnavailable
+		}
+		s.writeJSON(w, code, map[string]any{
+			"status":       statusStr,
 			"chain_id":     snap.ChainID,
 			"block_height": snap.BlockHeight,
 			"indexed_at":   snap.IndexedAt,
@@ -355,12 +385,35 @@ func (s *Service) Handler() http.Handler {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid market or user parameter"})
 			return
 		}
+		cacheKey := mkt + "|" + usr
+		s.posMu.Lock()
+		if entry, ok := s.posCache[cacheKey]; ok && time.Since(entry.at) < 5*time.Second {
+			s.posMu.Unlock()
+			s.writeJSON(w, http.StatusOK, entry.data)
+			return
+		}
+		s.posMu.Unlock()
+
+		select {
+		case s.posSem <- struct{}{}:
+			defer func() { <-s.posSem }()
+		default:
+			s.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "position query busy, retry"})
+			return
+		}
+
 		var pos store.UserPositionSnapshot
 		expr := fmt.Sprintf(`%s.ExportPositionJSON(%q, %q)`, s.cfg.CoreRealm, mkt, usr)
 		if err := s.cfg.GnoClient.QEvalJSON(r.Context(), expr, &pos); err != nil {
 			s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
+		s.posMu.Lock()
+		if len(s.posCache) > 512 {
+			clear(s.posCache)
+		}
+		s.posCache[cacheKey] = cachedPos{data: pos, at: time.Now()}
+		s.posMu.Unlock()
 		s.writeJSON(w, http.StatusOK, pos)
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
@@ -412,6 +465,9 @@ func computeAprBps(ratePerSecWad uint64) uint64 {
 }
 
 func computeSupplyAprBps(borrowAprBps, utilBps, feeBps uint64) uint64 {
+	if feeBps >= bpsScale {
+		return 0
+	}
 	num := new(big.Int).SetUint64(borrowAprBps)
 	num.Mul(num, new(big.Int).SetUint64(utilBps))
 	num.Mul(num, new(big.Int).SetUint64(bpsScale-feeBps))
@@ -423,12 +479,9 @@ func assetsToUSD8(assets uint64, dec uint8, priceUSD8 uint64) uint64 {
 	if assets == 0 || priceUSD8 == 0 {
 		return 0
 	}
-	pow := uint64(1)
-	for i := uint8(0); i < dec; i++ {
-		pow *= 10
-	}
+	pow := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(dec)), nil)
 	n := new(big.Int).Mul(new(big.Int).SetUint64(assets), new(big.Int).SetUint64(priceUSD8))
-	q := n.Div(n, new(big.Int).SetUint64(pow))
+	q := n.Div(n, pow)
 	if !q.IsUint64() {
 		return ^uint64(0)
 	}

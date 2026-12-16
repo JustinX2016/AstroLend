@@ -1,4 +1,5 @@
-import { CheckCircle2, Clock, Database, Radio, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { Check, CheckCircle2, Clock, Copy, Database, Radio, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatUsd8 } from "@astrolend/sdk";
 import { Badge, Card } from "../components/ui";
 import { useI18n } from "../lib/i18n";
@@ -6,7 +7,18 @@ import { useApp } from "../lib/useProtocolData";
 
 export function RiskMonitorPage() {
   const { t } = useI18n();
-  const { invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor, astroLockAdapter, storagePool } = useApp();
+  const { liveOnChain, invariants, por, oracleAdapter, vault, solvency, pricesUsd8, bridgeHealthFor, astroLockAdapter, storagePool } = useApp();
+  const [copiedDigest, setCopiedDigest] = useState(false);
+
+  const handleCopyDigest = async (digest: string) => {
+    try {
+      await navigator.clipboard.writeText(digest);
+      setCopiedDigest(true);
+      setTimeout(() => setCopiedDigest(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  };
 
   const reserveList = por?.reserves?.length
     ? por.reserves
@@ -60,9 +72,23 @@ export function RiskMonitorPage() {
             <h2 className="text-lg font-bold text-slate-900">{t.risk.invTitle}</h2>
           </div>
           {solvency?.attestation_hex && (
-            <span className="num rounded-lg bg-[#F4F8FF] px-3 py-1 text-xs text-[#1D4ED8]">
-              {t.risk.digestLabel}: {solvency.attestation_hex.slice(0, 16)}…
-            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyDigest(solvency.attestation_hex!)}
+              title={solvency.attestation_hex}
+              className="num inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#F4F8FF] px-3 py-1 text-xs font-medium text-[#1D4ED8] transition hover:bg-[#EFF6FF]"
+            >
+              <span className="truncate">
+                {t.risk.digestLabel}: {solvency.attestation_hex.slice(0, 16)}…{solvency.attestation_hex.slice(-8)}
+              </span>
+              {copiedDigest ? (
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                  <Check size={12} /> {t.common.copied}
+                </span>
+              ) : (
+                <Copy size={12} className="shrink-0" />
+              )}
+            </button>
           )}
         </div>
 
@@ -75,10 +101,14 @@ export function RiskMonitorPage() {
                 <div className="text-xs text-slate-500">Escrow & per-market debt parity</div>
               </div>
             </div>
-            <Badge tone={invariants.core.ok ? "ok" : "danger"}>
-              {invariants.core.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
-              {invariants.core.ok ? t.risk.passed : t.risk.failed}
-            </Badge>
+            {!liveOnChain ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.core.ok ? "ok" : "danger"}>
+                {invariants.core.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.core.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
@@ -89,10 +119,14 @@ export function RiskMonitorPage() {
                 <div className="text-xs text-slate-500">Queue bounds & idle buffer custody</div>
               </div>
             </div>
-            <Badge tone={invariants.vault.ok ? "ok" : "danger"}>
-              {invariants.vault.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
-              {invariants.vault.ok ? t.risk.passed : t.risk.failed}
-            </Badge>
+            {!liveOnChain ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.vault.ok ? "ok" : "danger"}>
+                {invariants.vault.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.vault.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
@@ -105,10 +139,14 @@ export function RiskMonitorPage() {
                 </div>
               </div>
             </div>
-            <Badge tone={(invariants.astroLock?.ok ?? true) ? "ok" : "danger"}>
-              {(invariants.astroLock?.ok ?? true) ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
-              {(invariants.astroLock?.ok ?? true) ? t.risk.passed : t.risk.failed}
-            </Badge>
+            {!liveOnChain || !invariants.astroLock ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.astroLock.ok ? "ok" : "danger"}>
+                {invariants.astroLock.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.astroLock.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
@@ -117,14 +155,18 @@ export function RiskMonitorPage() {
               <div>
                 <div className="font-bold text-slate-900">{t.risk.storagePoolLedger}</div>
                 <div className="text-xs text-slate-500">
-                  Leases: {storagePool?.activeLeaseCount ?? 0} · Pruned: {(storagePool?.totalPrunedItems ?? 0n).toString()}
+                  {t.storagePool.prunedTotal}: {(storagePool?.totalPrunedItems ?? 0n).toString()} · #{storagePool?.activeLeaseCount ?? 0}
                 </div>
               </div>
             </div>
-            <Badge tone={(invariants.storagePool?.ok ?? true) ? "ok" : "danger"}>
-              {(invariants.storagePool?.ok ?? true) ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
-              {(invariants.storagePool?.ok ?? true) ? t.risk.passed : t.risk.failed}
-            </Badge>
+            {!liveOnChain || !invariants.storagePool ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.storagePool.ok ? "ok" : "danger"}>
+                {invariants.storagePool.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.storagePool.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
           </div>
         </div>
       </Card>
@@ -136,7 +178,7 @@ export function RiskMonitorPage() {
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           {reserveList.map((r) => {
-            const h = por ? bridgeHealthFor(r.reserveId) : { healthy: true, reason: "ok" };
+            const h = por ? bridgeHealthFor(r.reserveId) : null;
             return (
               <div key={r.reserveId} className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
                 <div className="flex items-center justify-between">
@@ -146,9 +188,13 @@ export function RiskMonitorPage() {
                       {r.assetSymbol} · {r.custodian}
                     </div>
                   </div>
-                  <Badge tone={h.healthy ? "ok" : "danger"}>
-                    {h.healthy ? t.common.healthy : h.reason}
-                  </Badge>
+                  {!h ? (
+                    <Badge tone="muted">{t.common.syncing}</Badge>
+                  ) : (
+                    <Badge tone={h.healthy ? "ok" : "danger"}>
+                      {h.healthy ? t.common.healthy : h.reason}
+                    </Badge>
+                  )}
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
                   <div>

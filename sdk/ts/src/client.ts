@@ -10,6 +10,7 @@ import {
   toBool,
   toNum,
   toStr,
+  utf8Encode,
 } from "./encoding.js";
 import { getNetworkPreset } from "./networks.js";
 import { AstroOracleFetcher, packObsPair, parsePoRExportJSON, type FetchLike } from "./oracle.js";
@@ -42,6 +43,9 @@ type JsonObj = Record<string, unknown>;
 
 const SAFE_ARG_RE = /^[0-9A-Za-z,;|:._\/+=\-]*$/;
 const SAFE_ID_RE = /^[A-Za-z0-9_\-./]{1,64}$/;
+const SAFE_PKG_RE = /^gno\.land\/[pr](\/[A-Za-z0-9_.\-]+)+$/;
+const SAFE_FUNC_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BIDI_CTRL_RE = /[\x00-\x1f\x7f-\x9f\u200e-\u200f\u202a-\u202e\u2066-\u2069]/;
 
 /** Onyx-calibrated gas presets (Ed25519 signature verification ~65M-100M gas on onyx-1). */
 export const GAS_PRESETS = {
@@ -92,12 +96,19 @@ function assertSafeId(value: string, name: string): string {
   return v;
 }
 
-function assertCleanText(value: string, name: string, maxLen: number, allowEmpty = false): string {
-  const v = value.trim();
+function assertCleanText(value: string, name: string, maxBytes: number, allowEmpty = false): string {
+  const v = value.replace(/[\u200e-\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim();
   if (!allowEmpty && v.length === 0) throw new Error(`${name} is required`);
-  if (v.length > maxLen) throw new Error(`${name} exceeds ${maxLen} characters`);
-  if (/[\x00-\x1f\x7f]/.test(v)) throw new Error(`invalid control characters in ${name}`);
+  if (utf8Encode(v).length > maxBytes) throw new Error(`${name} exceeds ${maxBytes} UTF-8 bytes`);
+  if (BIDI_CTRL_RE.test(v)) throw new Error(`invalid control characters in ${name}`);
   return v;
+}
+
+function assertPkgPath(pkgPath: string, name = "pkgPath", allowEmpty = false): string {
+  const p = pkgPath.trim();
+  if (allowEmpty && p === "") return "";
+  if (!SAFE_PKG_RE.test(p)) throw new Error(`invalid ${name}: "${pkgPath}"`);
+  return p;
 }
 
 function assertPackedObs(value: string | undefined, name = "packedObs"): string {
@@ -328,6 +339,7 @@ export function decodeStoragePool(o: JsonObj): StoragePoolOverview {
     protocolFeeBps: toNum(o.protocol_fee_bps),
     totalTenantAusd: toBig(o.total_tenant_ausd),
     totalUnclaimedYieldAusd: toBig(o.total_unclaimed_yield_ausd),
+    yieldStreamRemainingAusd: toBig(o.yield_stream_remaining_ausd),
     treasuryFeeAusd: toBig(o.treasury_fee_ausd),
     totalRentCollectedAusd: toBig(o.total_rent_collected_ausd),
     totalBountiesPaidAusd: toBig(o.total_bounties_paid_ausd),
@@ -376,9 +388,12 @@ export function decodeTTLBoard(o: JsonObj): TTLBoardOverview {
   return {
     address: toStr(o.address),
     boundLeaseId: toBig(o.bound_lease_id),
+    postFeeAusd: toBig(o.post_fee_ausd),
+    totalFeesAusd: toBig(o.total_fees_ausd),
     totalEntries: toBig(o.total_entries),
     activeEntries: toBig(o.active_entries),
     expiredEntries: toBig(o.expired_entries),
+    expiredCapped: toBool(o.expired_capped),
     storedBytes: toBig(o.stored_bytes),
     totalPruned: toBig(o.total_pruned),
     totalFreedBytes: toBig(o.total_freed_bytes),
@@ -517,41 +532,53 @@ export class AstroLendClient {
     );
   }
 
+  private get storagePoolRealm(): string | undefined {
+    return this.config.realms.storagePool ?? this.config.realms.storagePoolV2 ?? this.config.realms.storagePoolV1;
+  }
+
+  private get routerRealm(): string | undefined {
+    return this.config.realms.router ?? this.config.realms.routerV2 ?? this.config.realms.routerV1;
+  }
+
+  private get ttlDemoRealm(): string | undefined {
+    return this.config.realms.ttlDemo ?? this.config.realms.ttlDemoV2 ?? this.config.realms.ttlDemoV1;
+  }
+
   async getAstroLockBalance(owner: string): Promise<bigint> {
     if (!this.config.realms.adpAstroLock) return 0n;
     const addr = assertAddress(owner, "owner");
     const raw = await this.qevalRaw(`${this.config.realms.adpAstroLock}.BalanceOf(${quoteGno(addr)})`);
     const v = raw.match(/\((-?\d+)\s+uint64\)/)?.[1];
-    return v ? BigInt(v) : 0n;
+    const bal = v ? BigInt(v) : 0n;
+    if (bal < 0n) throw new Error("negative balance returned");
+    return bal;
   }
 
   async getStoragePool(): Promise<StoragePoolOverview | null> {
-    if (!this.config.realms.storagePoolV1) return null;
-    return decodeStoragePool(
-      await this.qevalJSON<JsonObj>(`${this.config.realms.storagePoolV1}.ExportStoragePoolJSON()`)
-    );
+    const pool = this.storagePoolRealm;
+    if (!pool) return null;
+    return decodeStoragePool(await this.qevalJSON<JsonObj>(`${pool}.ExportStoragePoolJSON()`));
   }
 
   async getStorageLender(user: string): Promise<StorageLenderView | null> {
-    if (!this.config.realms.storagePoolV1) return null;
+    const pool = this.storagePoolRealm;
+    if (!pool) return null;
     const addr = assertAddress(user, "user");
-    return decodeStorageLender(
-      await this.qevalJSON<JsonObj>(`${this.config.realms.storagePoolV1}.ExportLenderJSON(${quoteGno(addr)})`)
-    );
+    return decodeStorageLender(await this.qevalJSON<JsonObj>(`${pool}.ExportLenderJSON(${quoteGno(addr)})`));
   }
 
   async getStoragePoolInvariant(): Promise<InvariantResult | null> {
-    if (!this.config.realms.storagePoolV1) return null;
-    const raw = await this.qevalRaw(`${this.config.realms.storagePoolV1}.CheckInvariants()`);
+    const pool = this.storagePoolRealm;
+    if (!pool) return null;
+    const raw = await this.qevalRaw(`${pool}.CheckInvariants()`);
     const err = qevalError(raw);
     return { ok: err === null, error: err ?? "" };
   }
 
   async getTTLBoard(): Promise<TTLBoardOverview | null> {
-    if (!this.config.realms.ttlDemoV1) return null;
-    return decodeTTLBoard(
-      await this.qevalJSON<JsonObj>(`${this.config.realms.ttlDemoV1}.ExportBoardJSON()`)
-    );
+    const demo = this.ttlDemoRealm;
+    if (!demo) return null;
+    return decodeTTLBoard(await this.qevalJSON<JsonObj>(`${demo}.ExportBoardJSON()`));
   }
 
   async getPoRSnapshot(): Promise<PoRSnapshot> {
@@ -576,7 +603,9 @@ export class AstroLendClient {
     const addr = assertAddress(owner, "owner");
     const raw = await this.qevalRaw(`${tokenRealm}.BalanceOf(${quoteGno(addr)})`);
     const v = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
-    return v ? BigInt(v) : 0n;
+    const bal = v ? BigInt(v) : 0n;
+    if (bal < 0n) throw new Error("negative balance returned");
+    return bal;
   }
 
   async getUgnotBalance(owner: string): Promise<bigint> {
@@ -892,8 +921,8 @@ export class AstroLendClient {
     maxBorrowShares?: Amount;
     packedObs: string;
   }): TxManifest {
-    const router = this.config.realms.routerV1;
-    if (!router) throw new Error("routerV1 realm is not configured");
+    const router = this.routerRealm;
+    if (!router) throw new Error("router realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const userColl = toU64(p.userCollAmt, "userCollAmt");
     const flashAusd = toU64(p.flashAusdAmt, "flashAusdAmt");
@@ -935,8 +964,8 @@ export class AstroLendClient {
     minAusdOut?: Amount;
     packedObs: string;
   }): TxManifest {
-    const router = this.config.realms.routerV1;
-    if (!router) throw new Error("routerV1 realm is not configured");
+    const router = this.routerRealm;
+    if (!router) throw new Error("router realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const collToSwap = toU64(p.collToSwap, "collToSwap");
     const repayShares = toU64(p.repayShares, "repayShares");
@@ -1020,8 +1049,8 @@ export class AstroLendClient {
   // ---------------- Gno Storage Pool & TTL Showcase Builders ----------------
 
   buildStorageDepositGnotTx(p: { caller: string; ugnotAmount: Amount }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const amt = toU64(p.ugnotAmount, "ugnotAmount");
     if (amt === 0n) throw new RangeError("ugnotAmount must be > 0");
@@ -1033,8 +1062,8 @@ export class AstroLendClient {
   }
 
   buildStorageWithdrawGnotTx(p: { caller: string; assets?: Amount; shares?: Amount }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const assets = toU64(p.assets ?? 0n, "assets");
     const shares = toU64(p.shares ?? 0n, "shares");
@@ -1049,8 +1078,8 @@ export class AstroLendClient {
   }
 
   buildStorageClaimYieldTx(p: { caller: string }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     return this.manifest(
       "Claim Storage Rent Yield (aUSD)",
@@ -1070,12 +1099,12 @@ export class AstroLendClient {
     maxBountySweepAusd?: Amount;
     packedObs?: string;
   }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const sponsor = assertAddress(p.sponsorAddr, "sponsorAddr");
     const label = assertCleanText(p.label, "label", 64, false);
-    const targetRealmPath = assertCleanText(p.targetRealmPath ?? "", "targetRealmPath", 128, true);
+    const targetRealmPath = assertPkgPath(p.targetRealmPath ?? "", "targetRealmPath", true);
     const leasedUgnot = toU64(p.leasedUgnot, "leasedUgnot");
     const ausdDeposit = toU64(p.ausdDeposit, "ausdDeposit");
     if (leasedUgnot < 100_000n || ausdDeposit === 0n) {
@@ -1104,8 +1133,8 @@ export class AstroLendClient {
   }
 
   buildStorageTopUpRentTx(p: { caller: string; leaseId: Amount; ausdAmount: Amount }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const leaseId = toU64(p.leaseId, "leaseId");
     const amt = toU64(p.ausdAmount, "ausdAmount");
@@ -1120,9 +1149,59 @@ export class AstroLendClient {
     );
   }
 
+  buildStorageWithdrawExcessAusdTx(p: {
+    caller: string;
+    leaseId: Amount;
+    ausdAmount: Amount;
+    packedObs: string;
+  }): TxManifest {
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    const amt = toU64(p.ausdAmount, "ausdAmount");
+    if (amt === 0n) throw new RangeError("ausdAmount must be > 0");
+    return this.manifest(
+      `Withdraw Excess Rent #${leaseId}`,
+      [this.call(caller, pool, "WithdrawExcessAusd", [leaseId.toString(), amt.toString(), assertPackedObs(p.packedObs)])],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
+  buildStorageSetLeaseBountyTx(p: {
+    caller: string;
+    leaseId: Amount;
+    bountyPerItemAusd: Amount;
+    maxBountySweepAusd: Amount;
+  }): TxManifest {
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    const perItem = toU64(p.bountyPerItemAusd, "bountyPerItemAusd");
+    const maxSweep = toU64(p.maxBountySweepAusd, "maxBountySweepAusd");
+    return this.manifest(
+      `Update Lease #${leaseId} Bounty`,
+      [this.call(caller, pool, "SetLeaseBounty", [leaseId.toString(), perItem.toString(), maxSweep.toString()])],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
+  buildStorageUnbindPrunableTx(p: { caller: string; leaseId: Amount }): TxManifest {
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
+    const caller = assertAddress(p.caller, "caller");
+    const leaseId = toU64(p.leaseId, "leaseId");
+    return this.manifest(
+      `Unbind Prunable #${leaseId}`,
+      [this.call(caller, pool, "UnbindPrunable", [leaseId.toString()])],
+      GAS_PRESETS.storageTopUp
+    );
+  }
+
   buildStorageRepayTx(p: { caller: string; leaseId: Amount; ugnotAmount: Amount }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const leaseId = toU64(p.leaseId, "leaseId");
     const amt = toU64(p.ugnotAmount, "ugnotAmount");
@@ -1134,17 +1213,26 @@ export class AstroLendClient {
     );
   }
 
-  buildStorageSweepTx(p: { caller: string; leaseId: Amount; maxItems?: number; returnUgnot?: Amount }): TxManifest {
-    const pool = this.config.realms.storagePoolV1;
-    if (!pool) throw new Error("storagePoolV1 realm is not configured");
+  buildStorageSweepTx(p: {
+    caller: string;
+    leaseId: Amount;
+    maxItems?: number;
+    returnUgnot?: Amount;
+    packedObs?: string;
+  }): TxManifest {
+    const pool = this.storagePoolRealm;
+    if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const leaseId = toU64(p.leaseId, "leaseId");
     const maxItems = Math.max(1, Math.min(100, Math.trunc(p.maxItems ?? 25)));
     const ret = toU64(p.returnUgnot ?? 0n, "returnUgnot");
     const send = ret > 0n ? `${ret}ugnot` : "";
+    const args = pool.endsWith("_v1")
+      ? [leaseId.toString(), String(maxItems)]
+      : [leaseId.toString(), String(maxItems), assertPackedObs(p.packedObs)];
     return this.manifest(
       `Sweep Expired State #${leaseId}`,
-      [this.call(caller, pool, "SweepLease", [leaseId.toString(), String(maxItems)], send)],
+      [this.call(caller, pool, "SweepLease", args, send)],
       GAS_PRESETS.storageSweep
     );
   }
@@ -1155,19 +1243,23 @@ export class AstroLendClient {
     title: string;
     payload: string;
     ttlSec: number;
+    postFeeAusd?: Amount;
   }): TxManifest {
-    const demo = this.config.realms.ttlDemoV1;
-    if (!demo) throw new Error("ttlDemoV1 realm is not configured");
+    const demo = this.ttlDemoRealm;
+    if (!demo) throw new Error("ttlDemo realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const cat = assertCleanText(p.category, "category", 32, false);
     const title = assertCleanText(p.title, "title", 80, false);
     const payload = assertCleanText(p.payload, "payload", 2048, true);
     const ttlSec = Math.max(60, Math.trunc(p.ttlSec));
-    return this.manifest(
-      "Post Expiring Record (TTL)",
-      [this.call(caller, demo, "PostEphemeral", [cat, title, payload, String(ttlSec)])],
-      GAS_PRESETS.postEphemeral
-    );
+    const defaultFee = demo.endsWith("_v1") ? 0n : 200_000n;
+    const fee = toU64(p.postFeeAusd ?? defaultFee, "postFeeAusd");
+    const msgs: AdenaMessage[] = [];
+    if (fee > 0n) {
+      msgs.push(this.approve(caller, this.config.realms.ausd, demo, fee));
+    }
+    msgs.push(this.call(caller, demo, "PostEphemeral", [cat, title, payload, String(ttlSec)]));
+    return this.manifest("Post Expiring Record (TTL)", msgs, GAS_PRESETS.postEphemeral);
   }
 
   private resolveOracleFeedId(feedId: string): string {
@@ -1209,6 +1301,12 @@ export async function executeManifest(
   manifest: TxManifest,
   opts: ExecuteOptions = {}
 ): Promise<{ hash?: string; height?: string }> {
+  if (!Array.isArray(manifest.messages) || manifest.messages.length === 0) {
+    throw new Error("manifest contains no messages");
+  }
+  if (!Number.isSafeInteger(manifest.gasWanted) || manifest.gasWanted <= 0 || manifest.gasWanted > 1_000_000_000) {
+    throw new Error(`invalid gasWanted in manifest: ${manifest.gasWanted}`);
+  }
   if (opts.expectedChainId || opts.expectedCaller) {
     const acc = await adena.GetAccount();
     if (!acc.data?.address) throw new Error(acc.message || "unable to read active Adena account");
@@ -1220,6 +1318,12 @@ export async function executeManifest(
     }
   }
   for (const m of manifest.messages) {
+    if (!SAFE_PKG_RE.test(m.value.pkg_path) || !SAFE_FUNC_RE.test(m.value.func)) {
+      throw new Error(`unsafe manifest call target: ${m.value.pkg_path}.${m.value.func}`);
+    }
+    if (!isGnoAddress(m.value.caller)) {
+      throw new Error("invalid manifest caller address");
+    }
     if (opts.expectedCaller && m.value.caller !== opts.expectedCaller) {
       throw new Error("manifest caller does not match connected account");
     }
@@ -1248,8 +1352,8 @@ export function buildGnokeyCli(manifest: TxManifest, chainId: string, remote: st
       const send = m.value.send ? ` -send=${posixQuote(m.value.send)}` : "";
       return (
         `gnokey maketx call -pkgpath=${posixQuote(m.value.pkg_path)} -func=${posixQuote(m.value.func)}${args}${send}` +
-        ` -gas-fee=${manifest.gasFee}ugnot -gas-wanted=${manifest.gasWanted} -chainid=${posixQuote(chainId)}` +
-        ` -remote=${posixQuote(remote)} -broadcast -- ${key}`
+        ` -gas-fee=${manifest.gasFee}ugnot -gas-wanted=${manifest.gasWanted} -max-deposit=10000000ugnot` +
+        ` -chainid=${posixQuote(chainId)} -remote=${posixQuote(remote)} -broadcast -- ${key}`
       );
     })
     .join("\n");

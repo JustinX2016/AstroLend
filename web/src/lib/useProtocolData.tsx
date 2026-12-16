@@ -1,9 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AstroLendClient,
   applyDeploymentManifest,
+  decodeAstroLockAdapter,
+  decodeMarket,
+  decodeOracleAdapter,
+  decodeRegistry,
+  decodeStoragePool,
+  decodeTTLBoard,
+  decodeVault,
   executeManifest,
   getNetworkPreset,
+  parseJSONLossless,
+  parsePoRExportJSON,
   porHealthFor,
   type AstroLendNetworkConfig,
   type AstroLockAdapterOverview,
@@ -326,6 +335,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingTxRequest | null>(null);
   const [lastTxHash, setLastTxHash] = useState<string | null>(null);
 
+  const inFlightRef = useRef(false);
+  const hasSyncedLiveRef = useRef(false);
+  const marketsRef = useRef<MarketOverview[]>(PREVIEW_MARKETS);
+  useEffect(() => {
+    marketsRef.current = markets;
+  }, [markets]);
+
   const historyStorageKey = adena.address
     ? `astrolend_tx_history_${net.chainId}_${adena.address}`
     : `astrolend_tx_history_${net.chainId}_anon`;
@@ -402,48 +418,168 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [liveOnChain, markets, client, queryAccountSnapshot]
   );
 
-  const setWatchAddr = useCallback(
-    async (addr: string | null) => {
-      const clean = addr ? addr.trim() : null;
-      setWatchAddrState(clean);
-      const target = clean || adena.address;
-      if (!target) {
+  const storagePoolRealm = net.realms.storagePool ?? net.realms.storagePoolV2 ?? net.realms.storagePoolV1;
+  const routerRealm = net.realms.router ?? net.realms.routerV2 ?? net.realms.routerV1;
+
+  const refreshAccount = useCallback(
+    async (explicitTarget?: string | null) => {
+      const targetAccount = explicitTarget !== undefined ? explicitTarget : (watchAddr || adena.address);
+      if (!targetAccount) {
         setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n });
         setPositions({});
         setStorageLender(null);
         return;
       }
-      const [snap, lenderView] = await Promise.all([
-        fetchAccountSnapshot(target),
-        client.getStorageLender(target).catch(() => null),
-      ]);
-      setBalances(snap.balances);
-      setPositions(snap.positions);
-      setStorageLender(lenderView);
+      try {
+        const mkts = marketsRef.current;
+        const [acc, spLender] = await Promise.all([
+          queryAccountSnapshot(targetAccount, mkts),
+          client.getStorageLender(targetAccount).catch(() => null),
+        ]);
+        setBalances(acc.balances);
+        setPositions(acc.positions);
+        setStorageLender(spLender);
+      } catch {
+        // preserve last-known-good account state
+      }
     },
-    [adena.address, client, fetchAccountSnapshot]
+    [watchAddr, adena.address, client, queryAccountSnapshot]
+  );
+
+  const setWatchAddr = useCallback(
+    async (addr: string | null) => {
+      const clean = addr ? addr.trim() : null;
+      setWatchAddrState(clean);
+      await refreshAccount(clean || adena.address || null);
+    },
+    [adena.address, refreshAccount]
   );
 
   const refresh = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     try {
-      // Fetch live AstroOracle pull prices (independent of whether astrolend_v1 is live yet)
+      let syncedViaIndexer = false;
+      let nextMarkets: MarketOverview[] = marketsRef.current;
+
+      // Primary path: single HTTP overview call to Go indexer + solvency monitor
+      try {
+        const [idxRes, solvRes] = await Promise.all([
+          fetch("/api/indexer/v1/overview", { signal: AbortSignal.timeout(6000) }),
+          fetch("/api/solvency/solvency", { signal: AbortSignal.timeout(6000) }).catch(() => null),
+        ]);
+        if (solvRes?.ok) {
+          const solvRaw = await solvRes.text();
+          setSolvency(parseJSONLossless<SolvencySnapshot>(solvRaw));
+        }
+        if (idxRes.ok) {
+          const rawText = await idxRes.text();
+          const idx = parseJSONLossless<Record<string, unknown>>(rawText);
+          const rawMarkets = Array.isArray(idx.markets) ? idx.markets : [];
+          if (rawMarkets.length > 0) {
+            nextMarkets = rawMarkets.map((m) => decodeMarket(m as Record<string, unknown>));
+            setMarkets(nextMarkets);
+            setLiveOnChain(true);
+            hasSyncedLiveRef.current = true;
+            syncedViaIndexer = true;
+
+            if (idx.vault && typeof idx.vault === "object") {
+              setVault(decodeVault(idx.vault as Record<string, unknown>));
+            }
+            if (idx.registry && typeof idx.registry === "object") {
+              setRegistry(decodeRegistry(idx.registry as Record<string, unknown>));
+            }
+            if (idx.oracle_adapter && typeof idx.oracle_adapter === "object") {
+              setOracleAdapter(decodeOracleAdapter(idx.oracle_adapter as Record<string, unknown>));
+            }
+            if (idx.astro_lock && typeof idx.astro_lock === "object") {
+              const lockSnap = decodeAstroLockAdapter(idx.astro_lock as Record<string, unknown>);
+              setAstroLockAdapter(lockSnap);
+              if (lockSnap.allpValid && lockSnap.allpNavUsd8 > 0n) {
+                setPricesUsd8((prev) => ({ ...prev, "ALLP/USD": lockSnap.allpNavUsd8 }));
+              }
+            }
+            if (idx.storage_pool && typeof idx.storage_pool === "object") {
+              setStoragePool(decodeStoragePool(idx.storage_pool as Record<string, unknown>));
+            }
+            if (idx.ttl_board && typeof idx.ttl_board === "object") {
+              setTtlBoard(decodeTTLBoard(idx.ttl_board as Record<string, unknown>));
+            }
+            if (idx.por && typeof idx.por === "object") {
+              try {
+                setPor(parsePoRExportJSON(JSON.stringify(idx.por)));
+              } catch {
+                // optional
+              }
+            }
+
+            // Hydrate price map from indexer prices + indexed market marks
+            const priceUpdates: Record<string, bigint> = { "AUSD/USD": 100_000_000n };
+            if (idx.prices && typeof idx.prices === "object") {
+              for (const [k, v] of Object.entries(idx.prices as Record<string, Record<string, unknown>>)) {
+                const px = BigInt(String(v?.median_price ?? "0"));
+                if (px > 0n) priceUpdates[k.toUpperCase()] = px;
+              }
+            }
+            for (const rm of rawMarkets as Array<Record<string, unknown>>) {
+              const cf = String(rm.coll_feed_id ?? "").toUpperCase();
+              const lf = String(rm.loan_feed_id ?? "").toUpperCase();
+              const cp = BigInt(String(rm.coll_price_usd8 ?? "0"));
+              const lp = BigInt(String(rm.loan_price_usd8 ?? "0"));
+              if (cf && cp > 0n) priceUpdates[cf] = cp;
+              if (lf && lp > 0n) priceUpdates[lf] = lp;
+            }
+            setPricesUsd8((prev) => ({ ...prev, ...priceUpdates }));
+
+            const cInv = idx.core_invariant as InvariantResult | undefined;
+            const vInv = idx.vault_invariant as InvariantResult | undefined;
+            const spInv = idx.storage_pool_invariant as InvariantResult | undefined;
+            setInvariants((prev) => ({
+              core: cInv ?? prev.core,
+              vault: vInv ?? prev.vault,
+              ...(prev.astroLock ? { astroLock: prev.astroLock } : {}),
+              ...(spInv ? { storagePool: spInv } : prev.storagePool ? { storagePool: prev.storagePool } : {}),
+            }));
+          }
+        }
+      } catch {
+        // Fall through to direct RPC if indexer unavailable
+      }
+
+      if (syncedViaIndexer) {
+        if (routerRealm) {
+          client
+            .qevalJSON(`${routerRealm}.ExportRouterJSON()`)
+            .then(() => setRouterActive(true))
+            .catch(() => {});
+        }
+        if (net.realms.swapDeskV1) {
+          client
+            .getSwapDesk()
+            .then((deskSnap) => {
+              if (deskSnap) setSwapDesk(deskSnap);
+            })
+            .catch(() => {});
+        }
+        await refreshAccount();
+        return;
+      }
+
+      // Secondary fallback: direct RPC queries (e.g. local gnodev)
       try {
         const pullPrices = await client.oracle.fetchPricesUsd8({ maxAgeSec: 300 });
         setPricesUsd8((prev) => ({ ...prev, "AUSD/USD": 100_000_000n, ...pullPrices }));
       } catch {
-        // retain fallback / previous pull prices
+        // retain previous pull prices
       }
-
-      // Fetch PoR snapshot from live astrooracle/por_v2
       try {
         const porSnap = await client.getPoRSnapshot();
         setPor(porSnap);
       } catch {
-        // ignore if RPC unreachable
+        // preserve previous PoR
       }
 
-      // Query AstroLend realms
       const [mkts, vSnap, regSnap, oraSnap, inv] = await Promise.all([
         client.getMarkets(),
         client.getVault(),
@@ -452,11 +588,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         client.checkInvariants(),
       ]);
 
+      hasSyncedLiveRef.current = true;
       setLiveOnChain(true);
-      setMarkets(mkts.length > 0 ? mkts : PREVIEW_MARKETS);
+      nextMarkets = mkts.length > 0 ? mkts : PREVIEW_MARKETS;
+      setMarkets(nextMarkets);
       setVault(vSnap);
       setRegistry(regSnap);
       setOracleAdapter(oraSnap);
+
       let nextInv: {
         core: InvariantResult;
         vault: InvariantResult;
@@ -475,35 +614,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           nextInv = { ...nextInv, astroLock: lockInv };
         } catch {
-          setAstroLockAdapter(null);
+          // preserve previous lock state
         }
       }
-      if (net.realms.storagePoolV1) {
+      if (storagePoolRealm) {
         try {
           const [spSnap, spInv, bdSnap] = await Promise.all([
             client.getStoragePool(),
             client.getStoragePoolInvariant(),
             client.getTTLBoard().catch(() => null),
           ]);
-          setStoragePool(spSnap);
-          setTtlBoard(bdSnap);
-          if (spInv) {
-            nextInv = { ...nextInv, storagePool: spInv };
-          }
+          if (spSnap) setStoragePool(spSnap);
+          if (bdSnap) setTtlBoard(bdSnap);
+          if (spInv) nextInv = { ...nextInv, storagePool: spInv };
         } catch {
-          setStoragePool(null);
-          setTtlBoard(null);
+          // preserve previous pool state
         }
       }
       setInvariants(nextInv);
 
-      // Optional Wave 3 probes: Perp NAV adapter + 1-Click Router availability
       if (net.realms.adpPerpLp) {
         try {
-          const perpRaw = await client.qevalJSON<{
-            salp_nav_usd8?: unknown;
-            alp_nav_usd8?: unknown;
-          }>(`${net.realms.adpPerpLp}.ExportPerpAdapterJSON()`);
+          const perpRaw = await client.qevalJSON<{ salp_nav_usd8?: unknown; alp_nav_usd8?: unknown }>(
+            `${net.realms.adpPerpLp}.ExportPerpAdapterJSON()`
+          );
           const sNav = BigInt(String(perpRaw.salp_nav_usd8 ?? "0"));
           const aNav = BigInt(String(perpRaw.alp_nav_usd8 ?? "0"));
           setPricesUsd8((prev) => ({
@@ -512,12 +646,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ...(aNav > 0n ? { "ALP/USD": aNav } : {}),
           }));
         } catch {
-          // astrolend_v1 live without adp_perp_lp
+          // ignore
         }
       }
-      if (net.realms.routerV1) {
+      if (routerRealm) {
         try {
-          await client.qevalJSON(`${net.realms.routerV1}.ExportRouterJSON()`);
+          await client.qevalJSON(`${routerRealm}.ExportRouterJSON()`);
           setRouterActive(true);
         } catch {
           setRouterActive(false);
@@ -525,55 +659,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       if (net.realms.swapDeskV1) {
         const deskSnap = await client.getSwapDesk().catch(() => null);
-        setSwapDesk(deskSnap);
+        if (deskSnap) setSwapDesk(deskSnap);
       }
 
-      const targetAccount = watchAddr || adena.address;
-      if (targetAccount) {
-        const [acc, spLender] = await Promise.all([
-          queryAccountSnapshot(targetAccount, mkts),
-          client.getStorageLender(targetAccount).catch(() => null),
-        ]);
-        setBalances(acc.balances);
-        setPositions(acc.positions);
-        setStorageLender(spLender);
-      } else {
-        setStorageLender(null);
-      }
+      await refreshAccount();
     } catch {
-      // Realm not yet deployed on Onyx-1 -> clean preview mode
-      setLiveOnChain(false);
-      setRouterActive(false);
-      setSwapDesk(null);
-      const targetAccount = watchAddr || adena.address;
-      if (targetAccount) {
-        const [ug, au, we] = await Promise.all([
-          client.getUgnotBalance(targetAccount).catch(() => 0n),
-          client.getTokenBalance(net.realms.ausd, targetAccount).catch(() => 0n),
-          net.realms.mockWeth ? client.getTokenBalance(net.realms.mockWeth, targetAccount).catch(() => 0n) : Promise.resolve(0n),
-        ]);
-        setBalances({ ugnot: ug, ausd: au, weth: we, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n });
+      // Only fall back to preview mode if initial sync has NEVER succeeded
+      if (!hasSyncedLiveRef.current) {
+        setLiveOnChain(false);
+        setRouterActive(false);
       }
     } finally {
-      try {
-        const sRes = await fetch("/api/solvency/solvency");
-        if (sRes.ok) {
-          setSolvency((await sRes.json()) as SolvencySnapshot);
-        }
-      } catch {
-        // optional off-chain solvency service
-      }
+      inFlightRef.current = false;
       setLastSync(Date.now());
       setLoading(false);
     }
-  }, [client, adena.address, watchAddr, net.realms.ausd, net.realms.mockWeth, net.realms.adpPerpLp, net.realms.adpAstroLock, net.realms.storagePoolV1, net.realms.routerV1, net.realms.swapDeskV1, queryAccountSnapshot]);
+  }, [client, net.realms.adpPerpLp, net.realms.adpAstroLock, storagePoolRealm, routerRealm, net.realms.swapDeskV1, refreshAccount]);
 
   useEffect(() => {
     if (!manifestLoaded) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), 20_000);
+    const timer = setInterval(() => void refresh(), 25_000);
     return () => clearInterval(timer);
   }, [manifestLoaded, refresh]);
+
+  useEffect(() => {
+    if (!manifestLoaded) return;
+    void refreshAccount();
+  }, [manifestLoaded, adena.address, watchAddr, refreshAccount]);
 
   const confirmTx = useCallback(
     async (manifest: TxManifest) => {

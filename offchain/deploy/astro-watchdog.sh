@@ -3,11 +3,17 @@ set -uo pipefail
 
 LOG_FILE="/var/log/astro-watchdog.log"
 STATE_DIR="/run/astro-watchdog"
+LOCK_FILE="$STATE_DIR/watchdog.lock"
 COOLDOWN_SEC=90
 WEBHOOK_ENV="/etc/astrolend/watchdog.env"
 
 mkdir -p "$STATE_DIR"
 touch "$LOG_FILE"
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  exit 0
+fi
 
 if [ -f "$WEBHOOK_ENV" ]; then
   # shellcheck disable=SC1090
@@ -21,11 +27,21 @@ log_msg() {
   echo "$line" >> "$LOG_FILE"
 }
 
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/ }"
+  s="${s//$'\r'/ }"
+  printf '%s' "$s"
+}
+
 notify_webhook() {
-  local text="$1"
+  local text
+  text="$(json_escape "[AstroWatchdog] $1")"
   if [ -n "${ASTRO_WATCHDOG_WEBHOOK_URL:-}" ]; then
     curl -fsS -m 5 -H "Content-Type: application/json" \
-      -d "{\"content\":\"[AstroWatchdog] $text\",\"text\":\"[AstroWatchdog] $text\"}" \
+      -d "{\"content\":\"$text\",\"text\":\"$text\"}" \
       "$ASTRO_WATCHDOG_WEBHOOK_URL" >/dev/null 2>&1 || true
   fi
 }
@@ -48,7 +64,7 @@ restart_with_cooldown() {
 
   echo "$now" > "$ts_file"
   log_msg "[RECOVER] Restarting $unit (reason=$reason)"
-  if systemctl restart "$unit"; then
+  if timeout 30 systemctl restart "$unit"; then
     log_msg "[OK] Restarted $unit successfully"
     notify_webhook "Auto-restarted $unit ($reason)"
   else
@@ -86,7 +102,6 @@ check_systemd_unit() {
   fi
 }
 
-# HTTP-probed core services across AstroOracle, aUSD, and AstroLend
 check_http_service "astrooracle-api.service"   "http://127.0.0.1:8791/api/pull/v1/prices" '"quorum_met":true'
 check_http_service "ausd-keeper.service"       "http://127.0.0.1:8191/health" '"status":"ok"'
 check_http_service "ausd-indexer.service"      "http://127.0.0.1:8192/health" '"status":"ok"'
@@ -95,14 +110,13 @@ check_http_service "astrolend-keeper.service"  "http://127.0.0.1:8194/health" '"
 check_http_service "astrolend-indexer.service" "http://127.0.0.1:8195/health" '"status":"ok"'
 check_http_service "astrolend-solvency.service" "http://127.0.0.1:8196/health" '"status":"ok"'
 
-# Background daemons & timers
 check_systemd_unit "astrooracle-keeper.service"
 check_systemd_unit "astrooracle-relayer.timer"
 check_systemd_unit "astroperp-indexer.service"
 check_systemd_unit "astroperp-keeper.service"
 check_systemd_unit "astroperp-rfq-quoter.service"
 
-# Keep watchdog log bounded cleanly (last 2000 lines)
-if [ "$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 2500 ]; then
+# Keep watchdog log bounded by bytes (>2MB -> keep last 1000 lines)
+if [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 2097152 ] || [ "$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 2500 ]; then
   tail -n 1000 "$LOG_FILE" > "${LOG_FILE}.tmp" && mv "${LOG_FILE}.tmp" "$LOG_FILE"
 fi

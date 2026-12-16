@@ -156,7 +156,7 @@ export function PortfolioPage({
           ? Infinity
           : collPx > 0n && loanPx > 0n
           ? Number(hfObj.hfWad) / 1e18
-          : 0;
+          : NaN;
       const liqPxUsd8 =
         pos.borrowShares > 0n && loanPx > 0n
           ? liquidationPriceUsd8(pos.collateral, debtAssets, loanPx, m.collDecimals, m.loanDecimals, m.lltvBps)
@@ -213,7 +213,7 @@ export function PortfolioPage({
   const netPortfolioApyBps =
     equityBaseUsd8 > 0n ? Number(weightedYieldBpsUsd8 / equityBaseUsd8) : 0;
 
-  const openDebts = borrowRows.filter((b) => b.pos.borrowShares > 0n);
+  const openDebts = borrowRows.filter((b) => b.pos.borrowShares > 0n && Number.isFinite(b.hfNum));
   const lowestHf =
     openDebts.length === 0 ? Infinity : Math.min(...openDebts.map((b) => b.hfNum));
 
@@ -364,8 +364,10 @@ export function PortfolioPage({
             {borrowRows.map((row) => {
               const m = row.market;
               const hfTone =
-                !Number.isFinite(row.hfNum) || row.hfNum >= 1.35
+                row.pos.borrowShares === 0n || row.hfNum >= 1.35
                   ? "ok"
+                  : !Number.isFinite(row.hfNum)
+                  ? "muted"
                   : row.hfNum >= 1.05
                   ? "warn"
                   : "danger";
@@ -390,7 +392,11 @@ export function PortfolioPage({
                       <span className="text-xs font-medium text-slate-500">{t.markets.healthFactor}:</span>
                       <Badge tone={hfTone}>
                         <span className="num font-bold">
-                          {Number.isFinite(row.hfNum) ? row.hfNum.toFixed(2) : "∞"}
+                          {row.pos.borrowShares === 0n
+                            ? "∞"
+                            : Number.isFinite(row.hfNum)
+                            ? row.hfNum.toFixed(2)
+                            : "—"}
                         </span>
                       </Badge>
                     </div>

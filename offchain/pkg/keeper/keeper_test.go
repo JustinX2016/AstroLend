@@ -171,7 +171,7 @@ func TestKeeperStoragePoolTTLSweeper(t *testing.T) {
 		case strings.Contains(expr, "ExportOracleAdapterJSON"):
 			out = wrapStr(`{"feeds":[]}`)
 		case strings.Contains(expr, "ExportStoragePoolJSON"):
-			out = wrapStr(`{"paused":false,"leases":[{"lease_id":1,"active":true,"has_prunable":true,"expired_count":3},{"lease_id":2,"active":true,"has_prunable":true,"expired_count":0}]}`)
+			out = wrapStr(`{"paused":false,"leases":[{"lease_id":1,"active":true,"leased_ugnot":5000000,"bounty_per_item_ausd":200000,"max_bounty_sweep_ausd":2000000,"has_prunable":true,"expired_count":3},{"lease_id":2,"active":true,"leased_ugnot":5000000,"bounty_per_item_ausd":200000,"max_bounty_sweep_ausd":2000000,"has_prunable":true,"expired_count":0},{"lease_id":3,"active":true,"leased_ugnot":0,"bounty_per_item_ausd":200000,"max_bounty_sweep_ausd":2000000,"has_prunable":true,"expired_count":4},{"lease_id":4,"active":true,"leased_ugnot":5000000,"bounty_per_item_ausd":10000,"max_bounty_sweep_ausd":50000,"has_prunable":true,"expired_count":2}]}`)
 		}
 		b64 := base64.StdEncoding.EncodeToString([]byte(out))
 		_, _ = w.Write([]byte(`{"result":{"response":{"ResponseBase":{"Data":"` + b64 + `"}}}}`))

@@ -44,15 +44,17 @@ func main() {
 	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter"), "oracle_adapter realm path")
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock realm path")
-	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v1 realm path")
+	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v2 realm path")
+	ttlDemoRealm := flag.String("ttl-demo", envOr("ASTROLEND_TTL_DEMO_REALM", ""), "ttl_demo_v2 realm path")
 	keyName := flag.String("key", envOr("ASTROLEND_KEEPER_KEY", ""), "gnokey account name")
-	keyPass := flag.String("password", envOr("ASTROLEND_KEEPER_PASSWORD", ""), "gnokey password (env recommended)")
 	homeDir := flag.String("home", envOr("ASTROLEND_GNOKEY_HOME", ""), "gnokey home dir")
 	receiver := flag.String("receiver", envOr("ASTROLEND_KEEPER_RECEIVER", "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x"), "seized collateral receiver address")
 	dryRun := flag.Bool("dry-run", envBool("ASTROLEND_KEEPER_DRY_RUN", true), "log actions without broadcasting")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_KEEPER_LISTEN", "127.0.0.1:8194"), "HTTP listen address")
 	tickSec := flag.Int("tick-sec", 12, "keeper loop interval seconds")
 	flag.Parse()
+
+	keyPass := strings.TrimSpace(os.Getenv("ASTROLEND_KEEPER_PASSWORD"))
 
 	logger := log.New(os.Stdout, "[astrolend-keeper] ", log.LstdFlags)
 
@@ -70,7 +72,7 @@ func main() {
 	}
 	bc, err := gno.NewBroadcaster(gno.BroadcasterConfig{
 		KeyName:  *keyName,
-		Password: *keyPass,
+		Password: keyPass,
 		HomeDir:  *homeDir,
 		ChainID:  *chainID,
 		Remotes:  remotes,
@@ -91,6 +93,7 @@ func main() {
 		AdpPerpLpRealm:     *adpPerpLpRealm,
 		AdpAstroLockRealm:  *adpAstroLockRealm,
 		StoragePoolRealm:   *storagePoolRealm,
+		TTLDemoRealm:       *ttlDemoRealm,
 		ReceiverAddress:    *receiver,
 		TickInterval:       time.Duration(*tickSec) * time.Second,
 		DryRun:             *dryRun,
@@ -109,6 +112,9 @@ func main() {
 		Addr:              *listenAddr,
 		Handler:           svc.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		<-ctx.Done()

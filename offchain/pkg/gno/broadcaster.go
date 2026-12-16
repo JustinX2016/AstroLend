@@ -147,8 +147,8 @@ func (b *Broadcaster) validateConfig() error {
 			return err
 		}
 	}
-	if !c.DryRun && c.KeyName != "" && c.ChainID == "" {
-		return fmt.Errorf("%w: chain id required for live broadcasting", ErrUnsafeArgument)
+	if !c.DryRun && (c.KeyName == "" || c.ChainID == "" || len(b.remotes) == 0) {
+		return fmt.Errorf("%w: key name, chain id, and remote required for live broadcasting", ErrUnsafeArgument)
 	}
 	return nil
 }

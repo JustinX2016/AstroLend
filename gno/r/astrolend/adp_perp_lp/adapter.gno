@@ -36,6 +36,7 @@ const (
 	MaxHaircutBps        = uint64(2_000)    // 20.00% ceiling
 	DefaultDepegFeedID   = "USDC/USD"
 	DefaultMinGuardUSD8  = uint64(98_500_000) // $0.985 floor
+	maxInt64             = uint64(1<<63 - 1)
 )
 
 var (
@@ -226,6 +227,13 @@ func (a *perpLPAdapter) ValidateTransferable(owner address, amount uint64) error
 	return nil
 }
 
+func mustInt64(v uint64) int64 {
+	if v > maxInt64 {
+		panic(types.ErrInvalidAmount)
+	}
+	return int64(v)
+}
+
 func (a *perpLPAdapter) TransferIn(cur realm, from address, amount uint64, _ string) error {
 	if cur.Previous().Address() != coreAddr {
 		return types.ErrUnauthorized
@@ -233,10 +241,11 @@ func (a *perpLPAdapter) TransferIn(cur realm, from address, amount uint64, _ str
 	if err := a.ValidateTransferable(from, amount); err != nil {
 		return err
 	}
+	amt64 := mustInt64(amount)
 	if a.senior {
-		lp_vault.SeniorTransferFrom(cross(cur), from, selfAddr, int64(amount))
+		lp_vault.SeniorTransferFrom(cross(cur), from, selfAddr, amt64)
 	} else {
-		lp_vault.TransferFrom(cross(cur), from, selfAddr, int64(amount))
+		lp_vault.TransferFrom(cross(cur), from, selfAddr, amt64)
 	}
 	return nil
 }
@@ -251,10 +260,11 @@ func (a *perpLPAdapter) TransferOut(cur realm, to address, amount uint64, _ stri
 	if amount == 0 || !to.IsValid() {
 		return types.ErrInvalidAmount
 	}
+	amt64 := mustInt64(amount)
 	if a.senior {
-		lp_vault.SeniorTransfer(cross(cur), to, int64(amount))
+		lp_vault.SeniorTransfer(cross(cur), to, amt64)
 	} else {
-		lp_vault.Transfer(cross(cur), to, int64(amount))
+		lp_vault.Transfer(cross(cur), to, amt64)
 	}
 	return nil
 }

@@ -26,9 +26,15 @@ export function buildRealmsForNamespace(
     vaultV1: `${ast}/vault_v1`,
     adpPerpLp: `${ast}/adp_perp_lp`,
     adpAstroLock: `${ast}/adp_astrolock_v1`,
+    storagePool: `${ast}/storage_pool_v2`,
+    storagePoolV2: `${ast}/storage_pool_v2`,
     storagePoolV1: `${ast}/storage_pool_v1`,
     swapDeskV1: `${ast}/swap_desk_v1`,
+    router: `${ast}/router_v2`,
+    routerV2: `${ast}/router_v2`,
     routerV1: `${ast}/router_v1`,
+    ttlDemo: `${ast}/ttl_demo_v2`,
+    ttlDemoV2: `${ast}/ttl_demo_v2`,
     ttlDemoV1: `${ast}/ttl_demo_v1`,
     oracleV2: `${oraBase}/oracle_v2`,
     porV2: `${oraBase}/por_v2`,
@@ -132,9 +138,15 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       vaultV1: "gno.land/r/astrolend/vault_v1",
       adpPerpLp: "gno.land/r/astrolend/adp_perp_lp",
       adpAstroLock: "gno.land/r/astrolend/adp_astrolock_v1",
+      storagePool: "gno.land/r/astrolend/storage_pool_v2",
+      storagePoolV2: "gno.land/r/astrolend/storage_pool_v2",
       storagePoolV1: "gno.land/r/astrolend/storage_pool_v1",
       swapDeskV1: "gno.land/r/astrolend/swap_desk_v1",
+      router: "gno.land/r/astrolend/router_v2",
+      routerV2: "gno.land/r/astrolend/router_v2",
       routerV1: "gno.land/r/astrolend/router_v1",
+      ttlDemo: "gno.land/r/astrolend/ttl_demo_v2",
+      ttlDemoV2: "gno.land/r/astrolend/ttl_demo_v2",
       ttlDemoV1: "gno.land/r/astrolend/ttl_demo_v1",
       oracleV2: "gno.land/r/astrooracle/oracle_v2",
       porV2: "gno.land/r/astrooracle/por_v2",
@@ -179,6 +191,18 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
   };
 }
 
+function sanitizeHttpUrl(raw: string | undefined, fallback: string): string {
+  const s = (raw ?? "").trim();
+  if (!s) return fallback;
+  try {
+    const u = new URL(s);
+    if (u.protocol === "https:" || u.protocol === "http:") return u.toString().replace(/\/+$/, "");
+  } catch {
+    // ignore invalid manifest URL
+  }
+  throw new Error(`unsafe or invalid URL in manifest: "${s}"`);
+}
+
 export function applyDeploymentManifest(
   base: AstroLendNetworkConfig,
   manifest: DeploymentManifest
@@ -195,8 +219,8 @@ export function applyDeploymentManifest(
   return {
     ...base,
     chainId: manifest.chainId || base.chainId,
-    rpcUrl: manifest.rpcUrl || base.rpcUrl,
-    gnowebUrl: manifest.gnowebUrl || base.gnowebUrl,
+    rpcUrl: sanitizeHttpUrl(manifest.rpcUrl, base.rpcUrl),
+    gnowebUrl: sanitizeHttpUrl(manifest.gnowebUrl, base.gnowebUrl),
     namespace: ns,
     prefix,
     ausdPrefix,

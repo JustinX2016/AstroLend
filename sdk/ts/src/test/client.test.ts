@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AstroLendClient, GAS_PRESETS, buildGnokeyCli, decodeStoragePool, decodeTTLBoard, derivePkgAddress, executeManifest } from "../index.js";
+import {
+  AstroLendClient,
+  GAS_PRESETS,
+  buildGnokeyCli,
+  decodeStoragePool,
+  decodeTTLBoard,
+  derivePkgAddress,
+  executeManifest,
+  packObsPair,
+  parseJSONLossless,
+} from "../index.js";
 
 const ALICE = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x";
 
@@ -153,6 +163,35 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   assert.equal(openLeaseTx.messages[0]!.value.func, "Approve");
   assert.equal(openLeaseTx.messages[1]!.value.func, "OpenLease");
 
-  const sweepTx = cl.buildStorageSweepTx({ caller: ALICE, leaseId: 1n, maxItems: 25 });
+  const sweepTx = cl.buildStorageSweepTx({ caller: ALICE, leaseId: 1n, maxItems: 25, packedObs: "obs_gnot" });
   assert.equal(sweepTx.messages[0]!.value.func, "SweepLease");
+  assert.deepEqual(sweepTx.messages[0]!.value.args, ["1", "25", "obs_gnot"]);
+  assert.ok(cl.config.realms.storagePool?.endsWith("/storage_pool_v2"));
+  assert.ok(cl.config.realms.ttlDemo?.endsWith("/ttl_demo_v2"));
+  assert.ok(cl.config.realms.router?.endsWith("/router_v2"));
+
+  // PostEphemeral on ttl_demo_v2 bundles 1-popup Approve(0.20 aUSD) + PostEphemeral
+  const postTx = cl.buildPostEphemeralTx({
+    caller: ALICE,
+    category: "LIMIT_ORDER",
+    title: "Order #99",
+    payload: "amount=12345678901234567890",
+    ttlSec: 60,
+  });
+  assert.equal(postTx.messages.length, 2);
+  assert.equal(postTx.messages[0]!.value.func, "Approve");
+  assert.equal(postTx.messages[0]!.value.args[1], "200000");
+  assert.equal(postTx.messages[1]!.value.func, "PostEphemeral");
+  assert.ok(buildGnokeyCli(sweepTx, "onyx-1", "https://rpc.onyx.testnets.gno.land:443").includes("-max-deposit=10000000ugnot"));
+
+  // [P0-3] parseJSONLossless never corrupts 16+ digit numbers inside JSON strings
+  const parsed = parseJSONLossless<{ bigIntField: string; payload: string }>(
+    `{"bigIntField":12345678901234567890,"payload":"order:12345678901234567890,foo:[12345678901234567]"}`
+  );
+  assert.equal(parsed.bigIntField, "12345678901234567890");
+  assert.equal(parsed.payload, "order:12345678901234567890,foo:[12345678901234567]");
+
+  // packObsPair deduplicates identical feeds
+  assert.equal(packObsPair("obsA", "obsA"), "obsA");
+  assert.equal(packObsPair("obsA", "obsB"), "obsA||obsB");
 });

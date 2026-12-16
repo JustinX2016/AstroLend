@@ -43,11 +43,15 @@ type Config struct {
 	AdpPerpLpRealm     string
 	AdpAstroLockRealm  string
 	StoragePoolRealm   string
+	TTLDemoRealm       string
 	ReceiverAddress    string
 	TickInterval       time.Duration
 	AccrueInterval     time.Duration
 	VaultFeeInterval   time.Duration
 	HarvestInterval    time.Duration
+	SweepCooldown      time.Duration
+	MinSweepBountyAusd uint64
+	MaxTxPerTick       int
 	BaseBackoff        time.Duration
 	MaxBackoff         time.Duration
 	DryRun             bool
@@ -76,6 +80,8 @@ type Service struct {
 	mu           sync.Mutex
 	lastVaultFee time.Time
 	lastHarvest  time.Time
+	lastAccrual  map[string]time.Time
+	lastSweep    map[uint64]time.Time
 	backoff      map[string]failState
 	lastReport   TickReport
 
@@ -107,18 +113,29 @@ func New(cfg Config) (*Service, error) {
 	if cfg.HarvestInterval <= 0 {
 		cfg.HarvestInterval = 30 * time.Minute
 	}
+	if cfg.SweepCooldown <= 0 {
+		cfg.SweepCooldown = 90 * time.Second
+	}
+	if cfg.MinSweepBountyAusd == 0 {
+		cfg.MinSweepBountyAusd = 100_000 // $0.10 min sweep profitability floor
+	}
+	if cfg.MaxTxPerTick <= 0 {
+		cfg.MaxTxPerTick = 6
+	}
 	if cfg.BaseBackoff <= 0 {
 		cfg.BaseBackoff = 30 * time.Second
 	}
 	if cfg.MaxBackoff <= 0 {
-		cfg.MaxBackoff = 10 * time.Minute
+		cfg.MaxBackoff = 15 * time.Minute
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
 	}
 	return &Service{
-		cfg:     cfg,
-		backoff: make(map[string]failState),
+		cfg:         cfg,
+		lastAccrual: make(map[string]time.Time),
+		lastSweep:   make(map[uint64]time.Time),
+		backoff:     make(map[string]failState),
 	}, nil
 }
 
@@ -185,13 +202,21 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 
 	coreAddr := gno.DerivePkgAddress(s.cfg.CoreRealm)
 	boundDebtors := make(map[string]bool)
+	txSent := 0
 
-	// 1. Periodic interest accrual on borrowed markets
+	// 1. Periodic interest accrual on borrowed markets (with cooldown + backoff)
 	for _, m := range mktsResp.Markets {
-		if m.TotalBorrowAssets > 0 && now.Unix()-m.LastUpdate >= int64(s.cfg.AccrueInterval/time.Second) {
+		accKey := "accrue:" + m.MarketID
+		if m.TotalBorrowAssets > 0 && now.Unix()-m.LastUpdate >= int64(s.cfg.AccrueInterval/time.Second) &&
+			s.shouldAccrueMarket(m.MarketID, now) && s.shouldAttempt(accKey, now) && txSent < s.cfg.MaxTxPerTick {
+			txSent++
 			if err := s.execCall(ctx, s.cfg.CoreRealm, "AccrueInterest", []string{m.MarketID}, "", GasAccrueInterest); err != nil {
+				s.recordFailure(accKey, now)
+				s.markMarketAccrued(m.MarketID, now)
 				s.cfg.Logger.Printf("keeper: AccrueInterest(%s) error: %v", m.MarketID, err)
 			} else {
+				s.clearFailure(accKey)
+				s.markMarketAccrued(m.MarketID, now)
 				rep.AccrualsSent++
 				s.accrualsOK.Add(1)
 			}
@@ -287,8 +312,14 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	}
 
 	// 3. Periodic Vault fee accrual
-	if s.cfg.VaultRealm != "" && s.shouldAccrueVaultFee(now) {
-		if err := s.execCall(ctx, s.cfg.VaultRealm, "AccrueFees", nil, "", GasAccrueInterest); err == nil {
+	if s.cfg.VaultRealm != "" && s.shouldAccrueVaultFee(now) && s.shouldAttempt("vault:fees", now) && txSent < s.cfg.MaxTxPerTick {
+		txSent++
+		if err := s.execCall(ctx, s.cfg.VaultRealm, "AccrueFees", nil, "", GasAccrueInterest); err != nil {
+			s.recordFailure("vault:fees", now)
+			s.markVaultFee(now)
+			s.cfg.Logger.Printf("keeper: AccrueFees error: %v", err)
+		} else {
+			s.clearFailure("vault:fees")
 			s.markVaultFee(now)
 			rep.AccrualsSent++
 			s.accrualsOK.Add(1)
@@ -301,14 +332,24 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		_, usdcObs, _ := resolveFeed("USDC/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 		harvestObs := buildPackedObs(ethObs, usdcObs)
 		for _, lk := range lockSnap.Locks {
+			if txSent >= s.cfg.MaxTxPerTick {
+				break
+			}
 			if !boundDebtors[lk.Depositor] {
 				continue
 			}
+			hKey := fmt.Sprintf("harvest:%d", lk.LockID)
+			if !s.shouldAttempt(hKey, now) {
+				continue
+			}
+			txSent++
 			if err := s.execCall(ctx, s.cfg.AdpAstroLockRealm, "HarvestAndRepay", []string{
 				strconv.FormatUint(lk.LockID, 10), lockSnap.BoundMarketID, harvestObs,
 			}, "", GasHarvestRepay); err != nil {
+				s.recordFailure(hKey, now)
 				s.cfg.Logger.Printf("keeper: HarvestAndRepay(lock=%d) error: %v", lk.LockID, err)
 			} else {
+				s.clearFailure(hKey)
 				rep.HarvestsSent++
 				s.harvestsOK.Add(1)
 			}
@@ -320,17 +361,46 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	if s.cfg.StoragePoolRealm != "" {
 		var spSnap store.StoragePoolSnapshot
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".ExportStoragePoolJSON()", &spSnap); err == nil && !spSnap.Paused {
+			var boardSnap store.TTLBoardSnapshot
+			if s.cfg.TTLDemoRealm != "" {
+				_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.TTLDemoRealm+".ExportBoardJSON()", &boardSnap)
+			}
+			_, gnotObs, hasGnot := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+			isV2Pool := strings.Contains(s.cfg.StoragePoolRealm, "storage_pool_v2")
 			for _, lease := range spSnap.Leases {
-				if !lease.Active || !lease.HasPrunable || lease.ExpiredCount == 0 {
+				if txSent >= s.cfg.MaxTxPerTick {
+					break
+				}
+				expCount := lease.ExpiredCount
+				if expCount == 0 && boardSnap.BoundLeaseID == lease.LeaseID {
+					expCount = boardSnap.ExpiredEntries
+				}
+				if !lease.Active || !lease.HasPrunable || expCount == 0 || lease.LeasedUgnot == 0 {
+					continue
+				}
+				// Profitability guard: avoid negative-ROI dust sweeps
+				batch := min(expCount, 25)
+				estBounty := batch * lease.BountyPerItemAusd
+				if lease.MaxBountySweepAusd > 0 && estBounty > lease.MaxBountySweepAusd {
+					estBounty = lease.MaxBountySweepAusd
+				}
+				if lease.BountyPerItemAusd == 0 || lease.MaxBountySweepAusd == 0 || estBounty < s.cfg.MinSweepBountyAusd {
 					continue
 				}
 				key := fmt.Sprintf("sweep:%d", lease.LeaseID)
-				if !s.shouldAttempt(key, now) {
+				if !s.shouldSweepLease(lease.LeaseID, now) || !s.shouldAttempt(key, now) {
 					continue
 				}
-				if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "SweepLease", []string{
-					strconv.FormatUint(lease.LeaseID, 10), "25",
-				}, "", GasSweepTTL); err != nil {
+				sweepArgs := []string{strconv.FormatUint(lease.LeaseID, 10), "25"}
+				if isV2Pool {
+					if !hasGnot {
+						continue
+					}
+					sweepArgs = append(sweepArgs, gnotObs)
+				}
+				txSent++
+				s.markLeaseSwept(lease.LeaseID, now)
+				if err := s.execCall(ctx, s.cfg.StoragePoolRealm, "SweepLease", sweepArgs, "", GasSweepTTL); err != nil {
 					s.recordFailure(key, now)
 					s.cfg.Logger.Printf("keeper: SweepLease(%d) failed: %v", lease.LeaseID, err)
 				} else {
@@ -354,6 +424,32 @@ func (s *Service) execCall(ctx context.Context, pkg, fn string, args []string, s
 	}
 	_, err := s.cfg.Broadcaster.CallWithGas(ctx, pkg, fn, args, send, gas)
 	return err
+}
+
+func (s *Service) shouldAccrueMarket(marketID string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, ok := s.lastAccrual[marketID]
+	return !ok || now.Sub(last) >= s.cfg.AccrueInterval
+}
+
+func (s *Service) markMarketAccrued(marketID string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastAccrual[marketID] = now
+}
+
+func (s *Service) shouldSweepLease(leaseID uint64, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, ok := s.lastSweep[leaseID]
+	return !ok || now.Sub(last) >= s.cfg.SweepCooldown
+}
+
+func (s *Service) markLeaseSwept(leaseID uint64, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastSweep[leaseID] = now
 }
 
 func (s *Service) shouldAccrueVaultFee(now time.Time) bool {
@@ -439,13 +535,24 @@ func (s *Service) Handler() http.Handler {
 		s.mu.Lock()
 		rep := s.lastReport
 		s.mu.Unlock()
+		okTicks := s.ticksOK.Load()
+		failTicks := s.ticksFail.Load()
+		stale := !rep.Timestamp.IsZero() && time.Since(rep.Timestamp) > max(5*s.cfg.TickInterval, 2*time.Minute)
+		healthy := !(okTicks == 0 && failTicks > 0) && !stale
+		statusStr := "ok"
+		code := http.StatusOK
+		if !healthy {
+			statusStr = "degraded"
+			code = http.StatusServiceUnavailable
+		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":      "ok",
+			"status":      statusStr,
 			"dry_run":     s.cfg.DryRun,
 			"last_tick":   rep,
-			"ticks_ok":    s.ticksOK.Load(),
-			"ticks_fail":  s.ticksFail.Load(),
+			"ticks_ok":    okTicks,
+			"ticks_fail":  failTicks,
 			"accruals_ok": s.accrualsOK.Load(),
 			"harvests_ok": s.harvestsOK.Load(),
 			"sweeps_ok":   s.sweepsOK.Load(),

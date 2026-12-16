@@ -167,7 +167,7 @@ func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
 				if paused || oracle_v2.IsPaused() {
 					return 0, false
 				}
-				pd, err := oracle_v2.GetPriceStrict(pol.DepegGuardFeedID, guardPol.SafeModeStaleSec)
+				pd, err := oracle_v2.GetPriceStrict(pol.DepegGuardFeedID, guardPol.MaxAgeSec)
 				if err == nil && checkPriceFormat(pd) {
 					gp, gOk = pd.Price, true
 				}

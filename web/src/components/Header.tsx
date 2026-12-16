@@ -39,18 +39,18 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
                   {net.prefix === "astrolend_v2" ? "v2" : "v1"}
                 </span>
               </div>
-              <div className="text-[11px] font-medium text-slate-500">Modular Gno.land Lending</div>
+              <div className="hidden text-[11px] font-medium text-slate-500 xl:block">Modular Gno.land Lending</div>
             </div>
           </button>
 
-          <nav className="ml-4 hidden items-center gap-0.5 lg:flex">
+          <nav className="ml-2 hidden items-center gap-0.5 lg:flex">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
                 className={cx(
-                  "whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition",
+                  "whitespace-nowrap rounded-xl px-2.5 py-2 text-[13px] font-semibold transition xl:px-3 xl:text-sm",
                   tab === item.id
                     ? "bg-[#EFF6FF] text-[#0B63F6]"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -128,7 +128,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
       </div>
 
       {/* Mobile Nav */}
-      <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 lg:hidden">
+      <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 lg:hidden">
         {navItems.map((item) => (
           <button
             key={item.id}

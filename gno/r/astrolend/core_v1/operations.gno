@@ -728,6 +728,7 @@ func Liquidate(
 			badDebtAssets = rec.State.TotalBorrowAssets
 		} else {
 			badDebtAssets, _ = math.ToAssetsUp(remShares, rec.State.TotalBorrowAssets, rec.State.TotalBorrowShares)
+			badDebtAssets = fp.MinU64(badDebtAssets, rec.State.TotalBorrowAssets)
 		}
 		pos.BorrowShares = 0
 		rec.State.TotalBorrowShares -= remShares

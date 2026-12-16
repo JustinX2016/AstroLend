@@ -73,7 +73,7 @@ export function useAdena(targetChainId: string): AdenaState {
         throw new Error(acc.message || "Unable to read Adena account");
       }
       setAddress(acc.data.address);
-      setChainId(acc.data.chainId ?? targetChainId);
+      setChainId(acc.data.chainId ?? "");
     } catch (e) {
       const m = (e as Error).message;
       setError(m);

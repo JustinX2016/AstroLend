@@ -353,14 +353,14 @@ export function OverviewPage({
             <button
               type="button"
               onClick={() => onNavigate("portfolio")}
-              className="btn bg-white px-5 py-3 text-sm font-bold text-[#0B63F6] shadow-xs hover:bg-blue-50"
+              className="btn border border-white bg-white px-5 py-3 text-sm font-bold text-[#0B63F6] shadow-md hover:bg-blue-50"
             >
               <Wallet size={16} /> {vis.bottomCtaPortfolio}
             </button>
             <button
               type="button"
               onClick={() => onNavigate("docs")}
-              className="btn border border-blue-300/60 bg-white/10 px-5 py-3 text-sm font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+              className="btn border border-white/75 bg-blue-950/35 px-5 py-3 text-sm font-semibold text-white backdrop-blur-xs hover:bg-blue-950/55"
             >
               <BookOpen size={16} /> {vis.bottomCtaDocs}
             </button>

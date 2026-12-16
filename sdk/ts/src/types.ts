@@ -15,9 +15,15 @@ export interface AstroLendRealms {
   mockIbcUsdc?: string;
   adpPerpLp?: string;
   adpAstroLock?: string;
+  storagePool?: string;
+  storagePoolV2?: string;
   storagePoolV1?: string;
   swapDeskV1?: string;
+  router?: string;
+  routerV2?: string;
   routerV1?: string;
+  ttlDemo?: string;
+  ttlDemoV2?: string;
   ttlDemoV1?: string;
   perpLpVault?: string;
   perpEngine?: string;
@@ -287,6 +293,7 @@ export interface StoragePoolOverview {
   protocolFeeBps: number;
   totalTenantAusd: bigint;
   totalUnclaimedYieldAusd: bigint;
+  yieldStreamRemainingAusd?: bigint;
   treasuryFeeAusd: bigint;
   totalRentCollectedAusd: bigint;
   totalBountiesPaidAusd: bigint;
@@ -316,9 +323,12 @@ export interface TTLBoardEntryView {
 export interface TTLBoardOverview {
   address: string;
   boundLeaseId: bigint;
+  postFeeAusd?: bigint;
+  totalFeesAusd?: bigint;
   totalEntries: bigint;
   activeEntries: bigint;
   expiredEntries: bigint;
+  expiredCapped?: boolean;
   storedBytes: bigint;
   totalPruned: bigint;
   totalFreedBytes: bigint;

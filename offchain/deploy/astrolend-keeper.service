@@ -6,20 +6,22 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
+User=astrolend-keeper
+Group=astrolend-keeper
 WorkingDirectory=/opt/astrolend
-EnvironmentFile=/etc/astrolend/astrolend.env
+EnvironmentFile=/etc/astrolend/common.env
+EnvironmentFile=/etc/astrolend/keeper-secrets.env
 ExecStart=/opt/astrolend/astrolend-keeper
 Restart=always
 RestartSec=3
+TimeoutStartSec=45s
 MemoryMax=512M
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadOnlyPaths=/opt/astrolend
-ReadWritePaths=/opt/astrolend/data
+ReadWritePaths=/opt/astrolend/keeper-data
 
 [Install]
 WantedBy=multi-user.target

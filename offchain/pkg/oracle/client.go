@@ -250,6 +250,9 @@ func (c *Client) checkPrice(b PriceBundle) error {
 	}
 	if c.maxPriceAge > 0 {
 		age := c.now().Unix() - b.MedianTimestamp
+		if age < -30 {
+			return fmt.Errorf("%w: %s timestamp too far in future (skew=%ds)", ErrInvalidBundle, b.FeedID, -age)
+		}
 		if age > int64(c.maxPriceAge/time.Second) {
 			return fmt.Errorf("%w: %s age %ds > %s", ErrStaleBundle, b.FeedID, age, c.maxPriceAge)
 		}

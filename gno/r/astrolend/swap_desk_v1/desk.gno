@@ -285,7 +285,10 @@ func WithdrawAsset(cur realm, assetID string, to address, amount uint64) {
 	if amount == 0 || !to.IsValid() || to == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
-	cfg := mustGetEnabledAsset(assetID)
+	cfg := getAsset(assetID)
+	if cfg == nil {
+		panic(types.ErrUnlistedModule)
+	}
 	pushAssetTo(cur, cfg, to, amount)
 }
 

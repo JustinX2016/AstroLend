@@ -34,14 +34,15 @@ export function TxModal() {
         }
         const resolvePullFeed = (fid?: string) => {
           if (!fid) return "";
+          if (fid === "ALLP/USD") return "ETH/USD";
           return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
         };
         const fC = resolvePullFeed(pending.feedId);
         const fL = resolvePullFeed(pending.loanFeedId);
         let packed = "";
         if (fC || fL) {
-          const obsC = fC ? await client.oracle.fetchPackedObs(fC, { maxAgeSec: 300 }) : "";
-          const obsL = fL ? (fL === fC ? obsC : await client.oracle.fetchPackedObs(fL, { maxAgeSec: 300 })) : "";
+          const obsC = fC ? await client.oracle.fetchPackedObs(fC, { maxAgeSec: 45 }) : "";
+          const obsL = fL ? (fL === fC ? obsC : await client.oracle.fetchPackedObs(fL, { maxAgeSec: 45 })) : "";
           packed = packObsPair(obsC, obsL);
         }
         const m = pending.build(caller, packed);
@@ -78,6 +79,7 @@ export function TxModal() {
       ClaimYield: t.txModal.stepStorageClaimYield,
       OpenLease: t.txModal.stepStorageOpenLease,
       TopUpRentAusd: t.txModal.stepStorageTopUp,
+      WithdrawExcessAusd: t.txModal.stepWithdrawCollateral,
       RepayStorageGnot: t.txModal.stepStorageRepay,
       SweepLease: t.txModal.stepStorageSweep,
       PostEphemeral: t.txModal.stepPostEphemeral,

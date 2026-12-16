@@ -668,11 +668,13 @@ func sumPortfolioValueVerified(cur realm, packedObs string) (uint64, bool) {
 		if !okP {
 			return 0, false
 		}
-		obs0 := packedObs
+		obs0, obs1 := splitObsPair(packedObs)
+		if obs1 == "" {
+			obs1 = obs0
+		}
 		if cfg.Token0FeedID == AusdFeedID {
 			obs0 = ""
 		}
-		obs1 := packedObs
 		if cfg.Token1FeedID == AusdFeedID {
 			obs1 = ""
 		}
@@ -969,8 +971,10 @@ func releaseLockInternal(cur realm, lockID uint64) {
 				depFootprint = added
 			}
 		}
-		if depFootprint >= getUserPledged(rec.Depositor) {
+		if need, okN := fp.AddU64(depFootprint, rec.Shares); okN && need > getUserPledged(rec.Depositor) {
 			panic(ErrBorrowerSolvent)
+		} else if !okN {
+			panic(types.ErrInvalidAmount)
 		}
 	}
 

@@ -33,14 +33,15 @@ type Config struct {
 	RequiredReserves   []string
 	PollInterval       time.Duration
 	HighUtilAlertBps   uint64
+	CORSOrigin         string
 	Logger             *log.Logger
 }
 
 type Service struct {
-	cfg     Config
-	mu      sync.RWMutex
-	report  store.SolvencyReport
-	checksOK atomic.Uint64
+	cfg        Config
+	mu         sync.RWMutex
+	report     store.SolvencyReport
+	checksOK   atomic.Uint64
 	checksFail atomic.Uint64
 }
 
@@ -59,6 +60,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if len(cfg.RequiredReserves) == 0 {
 		cfg.RequiredReserves = []string{"WETH_BRIDGE", "IBCUSDC_BRIDGE"}
+	}
+	if cfg.CORSOrigin == "" {
+		cfg.CORSOrigin = "https://lend.astroteam.site"
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
@@ -81,11 +85,12 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 
 	vaultInv := store.InvariantResult{OK: true}
 	var vaultSnap store.VaultSnapshot
+	var vaultSnapErr error
 	if s.cfg.VaultRealm != "" {
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".CheckInvariantsJSON()", &vaultInv); err != nil {
 			vaultInv = store.InvariantResult{OK: false, Error: err.Error()}
 		}
-		_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".ExportVaultJSON()", &vaultSnap)
+		vaultSnapErr = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".ExportVaultJSON()", &vaultSnap)
 	}
 
 	var mktsResp store.MarketsResponse
@@ -95,8 +100,9 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 	}
 
 	var oraSnap store.OracleAdapterSnapshot
+	var oraErr error
 	if s.cfg.OracleAdapterRealm != "" {
-		_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap)
+		oraErr = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap)
 	}
 	safeFeed := make(map[string]bool, len(oraSnap.Feeds))
 	for _, f := range oraSnap.Feeds {
@@ -104,18 +110,31 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 	}
 
 	var porSnap oracle.PoRRealmState
+	var porErr error
 	if s.cfg.PoRRealm != "" {
-		if raw, err := s.cfg.GnoClient.QEval(ctx, s.cfg.PoRRealm+".ExportPoRJSON()"); err == nil {
-			if sJSON, uErr := gno.UnwrapGnoString(raw); uErr == nil {
-				if parsed, pErr := oracle.ParsePoRRealmJSON(sJSON); pErr == nil {
-					porSnap = parsed
-				}
-			}
+		raw, err := s.cfg.GnoClient.QEval(ctx, s.cfg.PoRRealm+".ExportPoRJSON()")
+		if err != nil {
+			porErr = err
+		} else if sJSON, uErr := gno.UnwrapGnoString(raw); uErr != nil {
+			porErr = uErr
+		} else if parsed, pErr := oracle.ParsePoRRealmJSON(sJSON); pErr != nil {
+			porErr = pErr
+		} else {
+			porSnap = parsed
 		}
 	}
 
 	var alerts []string
-	healthy := coreInv.OK && vaultInv.OK
+	healthy := coreInv.OK && vaultInv.OK && vaultSnapErr == nil && oraErr == nil && porErr == nil
+	if vaultSnapErr != nil {
+		alerts = append(alerts, "vault_export_error: "+vaultSnapErr.Error())
+	}
+	if oraErr != nil {
+		alerts = append(alerts, "oracle_adapter_export_error: "+oraErr.Error())
+	}
+	if porErr != nil {
+		alerts = append(alerts, "por_export_error: "+porErr.Error())
+	}
 	if !coreInv.OK {
 		alerts = append(alerts, "core_invariant_failed: "+coreInv.Error)
 	}
@@ -184,6 +203,7 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		bOK, reason := porSnap.AssertBridgeHealthy(rid)
 		bridges = append(bridges, store.BridgeHealthReport{ReserveID: rid, Healthy: bOK, Reason: reason})
 		if !bOK {
+			healthy = false
 			alerts = append(alerts, fmt.Sprintf("bridge_unhealthy(%s): %s", rid, reason))
 		}
 	}
@@ -301,19 +321,30 @@ func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		rep := s.Report()
+		stale := !rep.CheckedAt.IsZero() && time.Since(rep.CheckedAt) > max(6*s.cfg.PollInterval, 3*time.Minute)
+		statusOK := !(s.checksOK.Load() == 0 && s.checksFail.Load() > 0) && !stale
+		statusStr := "ok"
+		code := http.StatusOK
+		if !statusOK {
+			statusStr = "degraded"
+			code = http.StatusServiceUnavailable
+		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
+			"status":       statusStr,
 			"healthy":      rep.Healthy,
 			"block_height": rep.BlockHeight,
 			"checks_ok":    s.checksOK.Load(),
 			"checks_fail":  s.checksFail.Load(),
 		})
 	})
-	mux.HandleFunc("/solvency", func(w http.ResponseWriter, r *http.Request) {
+	solvFn := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.Report())
-	})
+	}
+	mux.HandleFunc("/solvency", solvFn)
+	mux.HandleFunc("/v1/status", solvFn)
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		rep := s.Report()
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
@@ -327,7 +358,13 @@ func (s *Service) Handler() http.Handler {
 		fmt.Fprintf(w, "astrolend_solvency_checks_ok %d\n", s.checksOK.Load())
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Origin", s.cfg.CORSOrigin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

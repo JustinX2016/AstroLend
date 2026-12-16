@@ -33,6 +33,9 @@ export interface Translations {
     txSubmitted: string;
     viewExplorer: string;
     testFaucet: string;
+    availLabel: string;
+    syncing: string;
+    copied: string;
   };
   overview: {
     badge: string;
@@ -282,6 +285,21 @@ export interface Translations {
     expiredBadge: string;
     bytesWeight: string;
     devSnippetTitle: string;
+    flowTitle: string;
+    flowSteps: Array<{ title: string; desc: string }>;
+    calcTitle: string;
+    calcRoleLender: string;
+    calcRoleDapp: string;
+    calcStorageBytes: string;
+    calcEstRentYear: string;
+    calcMinAusd: string;
+    calcLenderYieldYear: string;
+    postFeeNotice: string;
+    refundExplainTitle: string;
+    refundExplainBody: string;
+    repaidStatus: string;
+    invalidInput: string;
+    bountyCapHint: string;
   };
   portfolio: {
     title: string;

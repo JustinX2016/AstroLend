@@ -659,16 +659,16 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
             </pre>
           </Card>
 
-          <Card>
+          <Card className="min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Code2 size={16} className="text-[#0B63F6]" />
-                <h3 className="font-bold text-slate-900">Gno Storage Pool & Expiring State (/p/astrolend/ttl)</h3>
+                <h3 className="font-bold text-slate-900">Gno Storage Pool & Expiring State (/p/astrolend/ttl_v2)</h3>
               </div>
               <Badge tone="info">100 ugnot / byte</Badge>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600">
-              dApps embed <code className="font-mono font-semibold text-[#1D4ED8]">gno.land/p/{net.namespace}/{net.prefix}/ttl</code> to index ephemeral state in dual AVL trees and bind <code className="font-mono font-semibold text-[#1D4ED8]">ttl.Prunable</code> to <code className="font-mono font-semibold text-[#1D4ED8]">storage_pool_v1.SweepLease()</code> for permissionless GNOT reclamation + aUSD sweeper bounties.
+            <p className="mt-2 break-words text-xs leading-relaxed text-slate-600">
+              dApps embed <code className="break-all font-mono font-semibold text-[#1D4ED8]">gno.land/p/{net.namespace}/{net.prefix}/ttl_v2</code> to index ephemeral state in dual AVL trees and bind <code className="font-mono font-semibold text-[#1D4ED8]">ttl_v2.Prunable</code> to <code className="font-mono font-semibold text-[#1D4ED8]">storage_pool_v2.SweepLease()</code> for permissionless GNOT reclamation + aUSD sweeper bounties.
             </p>
           </Card>
 
@@ -678,11 +678,11 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
             </div>
             <div className="divide-y divide-slate-100 border-t border-slate-200">
               {doc.apiEndpoints.map((ep) => (
-                <div key={ep.path} className="flex flex-wrap items-center justify-between gap-4 px-6 py-4">
-                  <div>
-                    <div className="flex items-center gap-2">
+                <div key={ep.path} className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="info">{ep.method}</Badge>
-                      <code className="num text-xs font-bold text-slate-900">{ep.path}</code>
+                      <code className="num break-all text-xs font-bold text-slate-900">{ep.path}</code>
                     </div>
                     <p className="mt-1 text-xs text-slate-600">{ep.desc}</p>
                   </div>

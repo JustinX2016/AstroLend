@@ -238,23 +238,32 @@ export function unquoteGoString(lit: string): string {
       case '"': bytes.push(34); break;
       case "'": bytes.push(39); break;
       case "x": {
-        bytes.push(parseInt(body.slice(i + 1, i + 3), 16));
+        const hex = body.slice(i + 1, i + 3);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new Error(`invalid \\x escape at ${i}`);
+        bytes.push(parseInt(hex, 16));
         i += 2;
         break;
       }
       case "u": {
-        pushStr(String.fromCodePoint(parseInt(body.slice(i + 1, i + 5), 16)));
+        const hex = body.slice(i + 1, i + 5);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new Error(`invalid \\u escape at ${i}`);
+        pushStr(String.fromCodePoint(parseInt(hex, 16)));
         i += 4;
         break;
       }
       case "U": {
-        pushStr(String.fromCodePoint(parseInt(body.slice(i + 1, i + 9), 16)));
+        const hex = body.slice(i + 1, i + 9);
+        if (!/^[0-9a-fA-F]{8}$/.test(hex)) throw new Error(`invalid \\U escape at ${i}`);
+        const cp = parseInt(hex, 16);
+        if (cp > 0x10ffff) throw new Error(`invalid unicode codepoint ${cp}`);
+        pushStr(String.fromCodePoint(cp));
         i += 8;
         break;
       }
       default: {
-        if (n !== undefined && /[0-7]/.test(n)) {
-          bytes.push(parseInt(body.slice(i, i + 3), 8));
+        const oct = body.slice(i, i + 3);
+        if (n !== undefined && /^[0-7]{3}$/.test(oct)) {
+          bytes.push(parseInt(oct, 8));
           i += 2;
         } else {
           throw new Error(`invalid escape \\${n ?? ""}`);
@@ -302,8 +311,58 @@ export function qevalError(raw: string): string | null {
 }
 
 export function parseJSONLossless<T = unknown>(text: string): T {
-  const safe = text.replace(/([:\[,]\s*)(-?\d{16,})(?=\s*[,\]}])/g, '$1"$2"');
-  return JSON.parse(safe) as T;
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const ch = text[i]!;
+    if (ch === '"') {
+      const start = i;
+      i++;
+      while (i < n) {
+        const c = text[i]!;
+        if (c === "\\") {
+          i += 2;
+          continue;
+        }
+        if (c === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      out += text.slice(start, i);
+      continue;
+    }
+    if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      // Only inspect token if preceded by value boundary (start, :, [, , or whitespace after those)
+      let prevIdx = i - 1;
+      while (prevIdx >= 0 && /\s/.test(text[prevIdx]!)) prevIdx--;
+      const prevCh = prevIdx >= 0 ? text[prevIdx]! : "";
+      if (prevIdx < 0 || prevCh === ":" || prevCh === "[" || prevCh === ",") {
+        const start = i;
+        let j = i;
+        if (text[j] === "-") j++;
+        const digitsStart = j;
+        while (j < n && text[j]! >= "0" && text[j]! <= "9") j++;
+        const digitCount = j - digitsStart;
+        const nextCh = j < n ? text[j]! : "";
+        if (digitCount >= 16 && nextCh !== "." && nextCh !== "e" && nextCh !== "E") {
+          let afterIdx = j;
+          while (afterIdx < n && /\s/.test(text[afterIdx]!)) afterIdx++;
+          const afterCh = afterIdx < n ? text[afterIdx]! : "";
+          if (afterIdx >= n || afterCh === "," || afterCh === "]" || afterCh === "}") {
+            out += `"${text.slice(start, j)}"`;
+            i = j;
+            continue;
+          }
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return JSON.parse(out) as T;
 }
 
 export function toBig(v: unknown): bigint {

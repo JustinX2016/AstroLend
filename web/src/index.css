@@ -71,6 +71,15 @@
 @utility chip {
   @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide;
 }
+@utility input-field {
+  @apply w-full min-w-0 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-[#0B63F6] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0B63F6]/10;
+}
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
 
 @keyframes fade-up {
   from {

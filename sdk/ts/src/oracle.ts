@@ -60,7 +60,7 @@ export function validatePriceBundle(bundle: PriceBundle, opts: PullOptions = {},
 export function packObsPair(collObs: string, loanObs = ""): string {
   const c = collObs.trim();
   const l = loanObs.trim();
-  if (!l) return c;
+  if (!l || l === c) return c;
   return `${c}||${l}`;
 }
 

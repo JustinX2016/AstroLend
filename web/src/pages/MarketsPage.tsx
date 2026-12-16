@@ -622,7 +622,7 @@ export function MarketsPage({
                 <div className="mb-1.5 flex justify-between text-xs text-slate-500">
                   <span className="label">{t.earn.amountLabel}</span>
                   <span className="num">
-                    Avail: {formatUnits(walletMax, activeDec, 4)} {activeSym}
+                    {t.common.availLabel}: {formatUnits(walletMax, activeDec, 4)} {activeSym}
                   </span>
                 </div>
                 <div className="input-shell">
