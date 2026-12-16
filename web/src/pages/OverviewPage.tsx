@@ -41,7 +41,7 @@ export function OverviewPage({
   onOpenMarket?: (marketId: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { markets, vault, pricesUsd8 } = useApp();
+  const { markets, vault, pricesUsd8, initialSyncDone } = useApp();
   const vis = OVERVIEW_VISUALS[locale] ?? OVERVIEW_VISUALS.en;
 
   const priceOf = (feed: string) => pricesUsd8[feed] ?? 100_000_000n;
@@ -133,10 +133,10 @@ export function OverviewPage({
 
       {/* 2. Protocol KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label={t.overview.kpiTvl} value={formatUsd8(totalTvlUsd8)} sub="100% physically escrowed" />
-        <StatTile label={t.overview.kpiBorrowed} value={formatUsd8(totalBorrowUsd8)} sub="Overcollateralized debt" />
-        <StatTile label={t.overview.kpiVaultApy} value={formatBpsPct(vaultApy)} sub="Net of vault fees" />
-        <StatTile label={t.overview.kpiMarkets} value={String(markets.length)} sub="Isolated per-pair risk" />
+        <StatTile label={t.overview.kpiTvl} value={!initialSyncDone && markets.length === 0 ? "—" : formatUsd8(totalTvlUsd8)} sub="100% physically escrowed" />
+        <StatTile label={t.overview.kpiBorrowed} value={!initialSyncDone && markets.length === 0 ? "—" : formatUsd8(totalBorrowUsd8)} sub="Overcollateralized debt" />
+        <StatTile label={t.overview.kpiVaultApy} value={!initialSyncDone && markets.length === 0 ? "—" : formatBpsPct(vaultApy)} sub="Net of vault fees" />
+        <StatTile label={t.overview.kpiMarkets} value={!initialSyncDone && markets.length === 0 ? "—" : String(markets.length)} sub="Isolated per-pair risk" />
       </section>
 
       {/* 2b. Gno-Native Storage Pool Spotlight Banner */}

@@ -8,7 +8,7 @@ export type PageTab = "overview" | "earn" | "markets" | "storage" | "portfolio" 
 
 export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => void }) {
   const { t, locale, setLocale, locales } = useI18n();
-  const { adena, net, liveOnChain, loading, refresh } = useApp();
+  const { adena, net, liveOnChain, initialSyncDone, loading, refresh } = useApp();
 
   const navItems: Array<{ id: PageTab; label: string }> = [
     { id: "overview", label: t.nav.overview },
@@ -64,9 +64,9 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
 
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="hidden whitespace-nowrap md:flex">
-            <Badge tone={liveOnChain ? "ok" : "info"}>
+            <Badge tone={liveOnChain ? "ok" : initialSyncDone ? "info" : "muted"}>
               <ShieldCheck size={12} />
-              {liveOnChain ? t.common.liveOnOnyx : t.common.previewMode}
+              {liveOnChain ? t.common.liveOnOnyx : initialSyncDone ? t.common.previewMode : t.common.syncing}
             </Badge>
           </div>
 

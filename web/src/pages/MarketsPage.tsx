@@ -84,7 +84,9 @@ export function MarketsPage({
     [markets, selectedId]
   );
 
-  if (!selected) return null;
+  if (!selected) {
+    return <div className="py-12 text-center text-sm text-slate-500">{t.common.syncing}</div>;
+  }
 
   const pos = positions[selected.marketId] ?? {
     marketId: selected.marketId,
@@ -897,27 +899,38 @@ export function MarketsPage({
                 <span
                   className={cx(
                     "num text-base font-bold",
-                    simHf === Infinity || simHf >= 1.35
+                    simDebt > 0n && !pricesReady
+                      ? "text-slate-500"
+                      : simHf === Infinity || simHf >= 1.35
                       ? "text-emerald-600"
                       : simHf >= 1.05
                       ? "text-amber-600"
                       : "text-rose-600"
                   )}
                 >
-                  {Number.isFinite(simHf) ? simHf.toFixed(2) : "∞"}
+                  {simDebt > 0n && !pricesReady ? "—" : Number.isFinite(simHf) ? simHf.toFixed(2) : "∞"}
                 </span>
               </div>
               <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-white">
                 <div
                   className={cx(
                     "h-full transition-all",
-                    simHf === Infinity || simHf >= 1.35
+                    simDebt > 0n && !pricesReady
+                      ? "bg-slate-300"
+                      : simHf === Infinity || simHf >= 1.35
                       ? "bg-emerald-500"
                       : simHf >= 1.05
                       ? "bg-amber-500"
                       : "bg-rose-500"
                   )}
-                  style={{ width: Number.isFinite(simHf) ? `${Math.min(100, (1 / Math.max(simHf, 0.5)) * 65)}%` : "12%" }}
+                  style={{
+                    width:
+                      simDebt > 0n && !pricesReady
+                        ? "30%"
+                        : Number.isFinite(simHf)
+                        ? `${Math.min(100, (1 / Math.max(simHf, 0.5)) * 65)}%`
+                        : "12%",
+                  }}
                 />
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -936,7 +949,7 @@ export function MarketsPage({
               </div>
             </div>
 
-            {simHf < 1.0 && (
+            {pricesReady && simHf < 1.0 && (
               <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 <AlertTriangle size={14} /> Health Factor below 1.00 will reject on-chain.
               </div>
@@ -1016,7 +1029,7 @@ export function MarketsPage({
                   {formatUnits(curDebt, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
                 </div>
                 <div className="num mt-0.5 text-xs text-slate-500">
-                  HF: {pos.borrowShares === 0n ? "∞" : (Number(curHfObj.hfWad) / 1e18).toFixed(2)}
+                  HF: {pos.borrowShares === 0n ? "∞" : !pricesReady ? "—" : (Number(curHfObj.hfWad) / 1e18).toFixed(2)}
                 </div>
               </div>
             </div>

@@ -36,6 +36,7 @@ export interface Translations {
     availLabel: string;
     syncing: string;
     copied: string;
+    footerTagline: string;
   };
   overview: {
     badge: string;
@@ -164,6 +165,7 @@ export interface Translations {
     invTitle: string;
     coreLedger: string;
     vaultLedger: string;
+    swapDeskLedger: string;
     astroLockLedger: string;
     storagePoolLedger: string;
     passed: string;
@@ -300,6 +302,13 @@ export interface Translations {
     repaidStatus: string;
     invalidInput: string;
     bountyCapHint: string;
+    itemsUnit: string;
+    minCushionLabel: string;
+    paidLabel: string;
+    freedUnit: string;
+    bountyLabel: string;
+    authorLabel: string;
+    postFeeBadge: string;
   };
   portfolio: {
     title: string;

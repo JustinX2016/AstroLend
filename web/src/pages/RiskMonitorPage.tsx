@@ -92,7 +92,7 @@ export function RiskMonitorPage() {
           )}
         </div>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
             <div className="flex items-center gap-3">
               <Database size={18} className="text-[#0B63F6]" />
@@ -125,6 +125,24 @@ export function RiskMonitorPage() {
               <Badge tone={invariants.vault.ok ? "ok" : "danger"}>
                 {invariants.vault.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
                 {invariants.vault.ok ? t.risk.passed : t.risk.failed}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center gap-3">
+              <Database size={18} className="text-[#0B63F6]" />
+              <div>
+                <div className="font-bold text-slate-900">{t.risk.swapDeskLedger}</div>
+                <div className="text-xs text-slate-500">aUSD swap desk custody parity</div>
+              </div>
+            </div>
+            {!liveOnChain || !invariants.swapDesk ? (
+              <Badge tone="muted">{t.common.syncing}</Badge>
+            ) : (
+              <Badge tone={invariants.swapDesk.ok ? "ok" : "danger"}>
+                {invariants.swapDesk.ok ? <CheckCircle2 size={12} /> : <ShieldAlert size={12} />}
+                {invariants.swapDesk.ok ? t.risk.passed : t.risk.failed}
               </Badge>
             )}
           </div>

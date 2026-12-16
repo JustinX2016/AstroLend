@@ -429,7 +429,7 @@ export function StoragePoolPage() {
         />
         <StatTile
           label={t.storagePool.kpiReclaimed}
-          value={`${(pool?.totalPrunedItems ?? board?.totalPruned ?? 0n).toString()} items`}
+          value={`${(pool?.totalPrunedItems ?? board?.totalPruned ?? 0n).toString()} ${t.storagePool.itemsUnit}`}
           sub={`${(pool?.totalFreedBytes ?? board?.totalFreedBytes ?? 0n).toString()} ${t.storagePool.kpiReclaimedSub}`}
         />
       </section>
@@ -489,7 +489,7 @@ export function StoragePoolPage() {
         </div>
 
         <div className="mt-4 grid items-center gap-5 lg:grid-cols-12">
-          <div className="space-y-3 lg:col-span-5">
+          <div className="min-w-0 space-y-3 lg:col-span-5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-600">{t.storagePool.amountGnot}</span>
               <span className="num font-bold text-[#0B63F6]">{calcGnotStr || "0"} GNOT</span>
@@ -516,7 +516,7 @@ export function StoragePoolPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3 lg:col-span-7">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-3 lg:col-span-7">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
               <div className="label">{t.storagePool.calcStorageBytes}</div>
               <div className="num mt-1.5 text-lg font-extrabold text-slate-900">
@@ -546,7 +546,7 @@ export function StoragePoolPage() {
                 {formatUnits(calcStats.minCollAusd, 6, 2)} aUSD
               </div>
               <div className="text-[11px] text-slate-500">
-                {((Number(minCollRatioBps) || 13500) / 100).toFixed(0)}% Min LTV Cushion
+                {((Number(minCollRatioBps) || 13500) / 100).toFixed(0)}% {t.storagePool.minCushionLabel}
               </div>
             </div>
           </div>
@@ -593,7 +593,7 @@ export function StoragePoolPage() {
       {/* TAB 1: GNOT LENDER SUPPLY & YIELD */}
       {subTab === "supply" && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <Card className="space-y-5 lg:col-span-7">
+          <Card className="min-w-0 space-y-5 lg:col-span-7">
             <div>
               <h2 className="text-xl font-bold text-slate-900">{t.storagePool.supplyTitle}</h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600">{t.storagePool.supplyDesc}</p>
@@ -679,7 +679,7 @@ export function StoragePoolPage() {
             </div>
           </Card>
 
-          <Card className="flex flex-col justify-between space-y-5 lg:col-span-5">
+          <Card className="flex min-w-0 flex-col justify-between space-y-5 lg:col-span-5">
             <div>
               <div className="flex items-center justify-between">
                 <Badge tone="ok">
@@ -728,8 +728,8 @@ export function StoragePoolPage() {
       {/* TAB 2: DAPP STORAGE LEASES & KEEPER SWEEP */}
       {subTab === "leases" && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-7">
-            <Card className="overflow-hidden p-0">
+          <div className="min-w-0 space-y-4 lg:col-span-7">
+            <Card className="min-w-0 overflow-hidden p-0">
               <div className="border-b border-slate-200 p-5">
                 <h2 className="text-lg font-bold text-slate-900">{t.storagePool.leasesTitle}</h2>
                 <p className="mt-1 text-xs text-slate-600">{t.storagePool.leasesDesc}</p>
@@ -752,9 +752,9 @@ export function StoragePoolPage() {
                         : estBounty;
                     const targetUrl = buildExplorerRealmUrl(net.gnowebUrl, l.targetRealmPath);
                     return (
-                      <div key={l.leaseId.toString()} className="space-y-4 p-5">
+                      <div key={l.leaseId.toString()} className="min-w-0 space-y-4 p-5">
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
+                          <div className="min-w-0 max-w-full flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="num rounded-lg bg-[#EFF6FF] px-2 py-0.5 text-xs font-bold text-[#0B63F6]">
                                 #{l.leaseId.toString()}
@@ -766,7 +766,7 @@ export function StoragePoolPage() {
                                 {l.hasPrunable ? "ttl_v2.Prunable" : "Manual"}
                               </Badge>
                             </div>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <div className="mt-1.5 flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs text-slate-500">
                               <span className="num">Sponsor: {shortAddr(l.sponsor)}</span>
                               {l.targetRealmPath &&
                                 (targetUrl ? (
@@ -774,20 +774,20 @@ export function StoragePoolPage() {
                                     href={targetUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-[#1D4ED8] hover:border-[#BFDBFE]"
+                                    className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-[#1D4ED8] hover:border-[#BFDBFE]"
                                   >
-                                    <code className="truncate">{sanitizeDisplayText(l.targetRealmPath)}</code>
+                                    <code className="break-all">{sanitizeDisplayText(l.targetRealmPath)}</code>
                                     <ExternalLink size={10} className="shrink-0" />
                                   </a>
                                 ) : (
-                                  <code className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px]">
+                                  <code className="break-all rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px]">
                                     {sanitizeDisplayText(l.targetRealmPath)}
                                   </code>
                                 ))}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex shrink-0 items-center gap-2">
                             {effExpired > 0n && (
                               <Badge tone="warn">
                                 <Trash2 size={11} /> {effExpired.toString()} {t.storagePool.expiredCount}
@@ -800,36 +800,38 @@ export function StoragePoolPage() {
                         </div>
 
                         <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs sm:grid-cols-4">
-                          <div>
+                          <div className="min-w-0">
                             <div className="text-slate-500">{t.storagePool.leasedCreditCol}</div>
                             <div className="num font-bold text-slate-900">
                               {formatUnits(l.leasedUgnot, 6, 2)} GNOT
                             </div>
                             <div className="num text-[11px] text-slate-500">~{leasedKb} KB</div>
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <div className="text-slate-500">{t.storagePool.ausdBufferCol}</div>
                             <div className="num font-bold text-slate-900">
                               {formatUnits(l.ausdBalance, 6, 2)} aUSD
                             </div>
                             <div className="num text-[11px] text-slate-500">
-                              Paid: {formatUnits(l.totalRentPaidAusd, 6, 2)}
+                              {t.storagePool.paidLabel}: {formatUnits(l.totalRentPaidAusd, 6, 2)}
                             </div>
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <div className="text-slate-500">{t.storagePool.prunedTotal}</div>
-                            <div className="num font-bold text-emerald-700">{l.totalPruned.toString()} items</div>
+                            <div className="num font-bold text-emerald-700">
+                              {l.totalPruned.toString()} {t.storagePool.itemsUnit}
+                            </div>
                             <div className="num text-[11px] text-slate-500">
-                              {l.totalFreedBytes.toString()} B freed
+                              {l.totalFreedBytes.toString()} B {t.storagePool.freedUnit}
                             </div>
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <div className="text-slate-500">{t.storagePool.healthCol}</div>
                             <div className="num font-bold text-slate-900">
                               {l.leasedUgnot === 0n ? t.storagePool.repaidStatus : `${healthPct}%`}
                             </div>
                             <div className="num text-[11px] text-slate-500">
-                              Bounty: {formatUnits(l.bountyPerItemAusd, 6, 2)} aUSD
+                              {t.storagePool.bountyLabel}: {formatUnits(l.bountyPerItemAusd, 6, 2)} aUSD
                             </div>
                           </div>
                         </div>
@@ -889,7 +891,7 @@ export function StoragePoolPage() {
             </Card>
           </div>
 
-          <Card className="space-y-4 lg:col-span-5">
+          <Card className="min-w-0 space-y-4 lg:col-span-5">
             <div>
               <h3 className="text-lg font-bold text-slate-900">{t.storagePool.openLeaseTitle}</h3>
               <p className="mt-1 text-xs text-slate-500">
@@ -987,7 +989,7 @@ export function StoragePoolPage() {
         <div className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-12">
             {/* Live AstroBoard Records */}
-            <Card className="overflow-hidden p-0 lg:col-span-7">
+            <Card className="min-w-0 overflow-hidden p-0 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-5">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">{t.storagePool.labTitle}</h2>
@@ -1073,7 +1075,7 @@ export function StoragePoolPage() {
                         )}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                          <span className="num">Author: {shortAddr(entry.owner)}</span>
+                          <span className="num">{t.storagePool.authorLabel}: {shortAddr(entry.owner)}</span>
                           <span className="num">
                             {t.storagePool.bytesWeight}: {entry.estBytes.toString()} B (
                             {(entry.estBytes * storagePrice).toString()} ugnot)
@@ -1087,10 +1089,10 @@ export function StoragePoolPage() {
             </Card>
 
             {/* Post New Expiring Record Form */}
-            <Card className="space-y-4 lg:col-span-5">
+            <Card className="min-w-0 space-y-4 lg:col-span-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-slate-900">{t.storagePool.postTitle}</h3>
-                <Badge tone="info">0.20 aUSD Fee</Badge>
+                <Badge tone="info">{t.storagePool.postFeeBadge}</Badge>
               </div>
 
               <div className="rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-3 text-xs leading-relaxed text-[#1E3A8A]">

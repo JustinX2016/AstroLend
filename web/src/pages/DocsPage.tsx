@@ -582,15 +582,15 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
 
       {/* TAB 4: DEVELOPER & SDK */}
       {tab === "dev" && (
-        <div className="space-y-6">
-          <Card>
+        <div className="min-w-0 space-y-6">
+          <Card className="min-w-0 overflow-hidden">
             <h2 className="text-xl font-bold text-slate-900">{doc.devTitle}</h2>
             <p className="mt-1 text-sm text-slate-600">{doc.devSubtitle}</p>
 
             <h3 className="mt-6 text-sm font-bold text-slate-900">{doc.realmsTitle}</h3>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
               {Object.entries(net.realms).map(([key, path]) => (
-                <div key={key} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <div key={key} className="flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="label">{key}</div>
                     <div className="num mt-0.5 truncate text-xs font-medium text-[#1D4ED8]">{path}</div>
@@ -619,7 +619,7 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
             </div>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Terminal size={16} className="text-[#0B63F6]" />
@@ -634,12 +634,12 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
                 {copiedKey === "sdk_borrow" ? doc.copiedLabel : doc.copyLabel}
               </button>
             </div>
-            <pre className="num mt-3 overflow-x-auto rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4 text-xs leading-relaxed text-slate-800">
+            <pre className="num mt-3 max-w-full overflow-x-auto rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4 text-xs leading-relaxed text-slate-800">
               {sdkBorrowSnippet}
             </pre>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Terminal size={16} className="text-[#0B63F6]" />
@@ -654,12 +654,12 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
                 {copiedKey === "sdk_loop" ? doc.copiedLabel : doc.copyLabel}
               </button>
             </div>
-            <pre className="num mt-3 overflow-x-auto rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4 text-xs leading-relaxed text-slate-800">
+            <pre className="num mt-3 max-w-full overflow-x-auto rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4 text-xs leading-relaxed text-slate-800">
               {sdkLoopSnippet}
             </pre>
           </Card>
 
-          <Card className="min-w-0">
+          <Card className="min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Code2 size={16} className="text-[#0B63F6]" />
@@ -672,7 +672,7 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
             </p>
           </Card>
 
-          <Card className="overflow-hidden p-0">
+          <Card className="min-w-0 overflow-hidden p-0">
             <div className="p-6">
               <h3 className="text-lg font-bold text-slate-900">{doc.apiTitle}</h3>
             </div>
@@ -699,11 +699,11 @@ await executeManifest(window.adena, unwindTx, { expectedChainId: "onyx-1" });`;
             </div>
           </Card>
 
-          <Card className="overflow-hidden p-0">
+          <Card className="min-w-0 overflow-hidden p-0">
             <div className="p-6">
               <h3 className="text-lg font-bold text-slate-900">{doc.gasTitle}</h3>
             </div>
-            <div className="overflow-x-auto border-t border-slate-200">
+            <div className="w-full max-w-full overflow-x-auto border-t border-slate-200">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-[#F8FAFF] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>

@@ -14,7 +14,7 @@ import { DocsPage } from "./pages/DocsPage";
 
 function AppShell() {
   const { t } = useI18n();
-  const { liveOnChain, lastTxHash, net } = useApp();
+  const { liveOnChain, initialSyncDone, lastTxHash, net } = useApp();
   const [tab, setTab] = useState<PageTab>("overview");
   const [marketIntent, setMarketIntent] = useState<{ marketId?: string; tab?: ActionTab } | null>(null);
 
@@ -36,7 +36,7 @@ function AppShell() {
       <Header tab={tab} setTab={setTab} />
 
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
-        {!liveOnChain && (
+        {initialSyncDone && !liveOnChain && (
           <div className="mb-6 flex items-center gap-3 rounded-2xl border border-[#BFDBFE] bg-[#F4F8FF] px-4 py-3 text-xs font-medium text-[#1E3A8A]">
             <Info size={16} className="shrink-0 text-[#0B63F6]" />
             <span>{t.common.previewBanner}</span>
@@ -82,7 +82,7 @@ function AppShell() {
       </main>
 
       <footer className="border-t border-slate-100 bg-slate-50/50 py-6 text-center text-xs text-slate-500">
-        AstroLend · Modular Institutional Lending on Gno.land · Onyx-1 Ready
+        {t.common.footerTagline}
       </footer>
 
       <TxModal />

@@ -69,6 +69,11 @@ export interface SolvencySnapshot {
   healthy: boolean;
   attestation_hex?: string;
   alerts?: string[];
+  core_invariant?: InvariantResult;
+  vault_invariant?: InvariantResult;
+  swap_desk_invariant?: InvariantResult;
+  astro_lock_invariant?: InvariantResult;
+  storage_pool_invariant?: InvariantResult;
 }
 
 export interface AppContextValue {
@@ -77,6 +82,7 @@ export interface AppContextValue {
   client: AstroLendClient;
   adena: AdenaState;
   liveOnChain: boolean;
+  initialSyncDone: boolean;
   loading: boolean;
   lastSync: number;
   markets: MarketOverview[];
@@ -84,7 +90,13 @@ export interface AppContextValue {
   registry: RegistryOverview | null;
   oracleAdapter: OracleAdapterOverview | null;
   por: PoRSnapshot | null;
-  invariants: { core: InvariantResult; vault: InvariantResult; astroLock?: InvariantResult; storagePool?: InvariantResult };
+  invariants: {
+    core: InvariantResult;
+    vault: InvariantResult;
+    swapDesk?: InvariantResult;
+    astroLock?: InvariantResult;
+    storagePool?: InvariantResult;
+  };
   solvency: SolvencySnapshot | null;
   swapDesk: SwapDeskOverview | null;
   astroLockAdapter: AstroLockAdapterOverview | null;
@@ -290,16 +302,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const adena = useAdena(net.chainId);
 
   const [liveOnChain, setLiveOnChain] = useState(false);
+  const [initialSyncDone, setInitialSyncDone] = useState(false);
   const [loading, setLoading] = useState(true);
   const [lastSync, setLastSync] = useState(0);
-  const [markets, setMarkets] = useState<MarketOverview[]>(PREVIEW_MARKETS);
-  const [vault, setVault] = useState<VaultOverview | null>(PREVIEW_VAULT);
+  const [markets, setMarkets] = useState<MarketOverview[]>([]);
+  const [vault, setVault] = useState<VaultOverview | null>(null);
   const [registry, setRegistry] = useState<RegistryOverview | null>(null);
   const [oracleAdapter, setOracleAdapter] = useState<OracleAdapterOverview | null>(null);
   const [por, setPor] = useState<PoRSnapshot | null>(null);
   const [invariants, setInvariants] = useState<{
     core: InvariantResult;
     vault: InvariantResult;
+    swapDesk?: InvariantResult;
     astroLock?: InvariantResult;
     storagePool?: InvariantResult;
   }>({
@@ -337,7 +351,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const inFlightRef = useRef(false);
   const hasSyncedLiveRef = useRef(false);
-  const marketsRef = useRef<MarketOverview[]>(PREVIEW_MARKETS);
+  const marketsRef = useRef<MarketOverview[]>([]);
   useEffect(() => {
     marketsRef.current = markets;
   }, [markets]);
@@ -463,6 +477,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let syncedViaIndexer = false;
       let nextMarkets: MarketOverview[] = marketsRef.current;
 
+      let solvSnap: SolvencySnapshot | null = null;
+
       // Primary path: single HTTP overview call to Go indexer + solvency monitor
       try {
         const [idxRes, solvRes] = await Promise.all([
@@ -471,7 +487,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ]);
         if (solvRes?.ok) {
           const solvRaw = await solvRes.text();
-          setSolvency(parseJSONLossless<SolvencySnapshot>(solvRaw));
+          solvSnap = parseJSONLossless<SolvencySnapshot>(solvRaw);
+          setSolvency(solvSnap);
         }
         if (idxRes.ok) {
           const rawText = await idxRes.text();
@@ -535,11 +552,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const cInv = idx.core_invariant as InvariantResult | undefined;
             const vInv = idx.vault_invariant as InvariantResult | undefined;
             const spInv = idx.storage_pool_invariant as InvariantResult | undefined;
+            const sdInv = solvSnap?.swap_desk_invariant;
+            const alInv = solvSnap?.astro_lock_invariant;
             setInvariants((prev) => ({
-              core: cInv ?? prev.core,
-              vault: vInv ?? prev.vault,
-              ...(prev.astroLock ? { astroLock: prev.astroLock } : {}),
-              ...(spInv ? { storagePool: spInv } : prev.storagePool ? { storagePool: prev.storagePool } : {}),
+              core: cInv ?? solvSnap?.core_invariant ?? prev.core,
+              vault: vInv ?? solvSnap?.vault_invariant ?? prev.vault,
+              ...(sdInv ? { swapDesk: sdInv } : prev.swapDesk ? { swapDesk: prev.swapDesk } : {}),
+              ...(alInv ? { astroLock: alInv } : prev.astroLock ? { astroLock: prev.astroLock } : {}),
+              ...(spInv
+                ? { storagePool: spInv }
+                : solvSnap?.storage_pool_invariant
+                ? { storagePool: solvSnap.storage_pool_invariant }
+                : prev.storagePool
+                ? { storagePool: prev.storagePool }
+                : {}),
             }));
           }
         }
@@ -599,9 +625,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let nextInv: {
         core: InvariantResult;
         vault: InvariantResult;
+        swapDesk?: InvariantResult;
         astroLock?: InvariantResult;
         storagePool?: InvariantResult;
       } = inv;
+      if (net.realms.swapDeskV1) {
+        try {
+          const sdInv = await client.qevalJSON<InvariantResult>(
+            `${net.realms.swapDeskV1}.CheckInvariantsJSON()`
+          );
+          nextInv = { ...nextInv, swapDesk: sdInv };
+        } catch {
+          // ignore
+        }
+      }
       if (net.realms.adpAstroLock) {
         try {
           const [lockSnap, lockInv] = await Promise.all([
@@ -666,12 +703,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       // Only fall back to preview mode if initial sync has NEVER succeeded
       if (!hasSyncedLiveRef.current) {
+        setMarkets(PREVIEW_MARKETS);
+        setVault(PREVIEW_VAULT);
         setLiveOnChain(false);
         setRouterActive(false);
       }
     } finally {
       inFlightRef.current = false;
       setLastSync(Date.now());
+      setInitialSyncDone(true);
       setLoading(false);
     }
   }, [client, net.realms.adpPerpLp, net.realms.adpAstroLock, storagePoolRealm, routerRealm, net.realms.swapDeskV1, refreshAccount]);
@@ -743,6 +783,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         client,
         adena,
         liveOnChain,
+        initialSyncDone,
         loading,
         lastSync,
         markets,
