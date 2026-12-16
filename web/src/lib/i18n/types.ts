@@ -3,6 +3,7 @@ export type Locale = "en" | "zh" | "vi" | "tr";
 export interface Translations {
   localeName: string;
   nav: {
+    brandTagline: string;
     overview: string;
     earn: string;
     markets: string;
@@ -45,9 +46,13 @@ export interface Translations {
     ctaEarn: string;
     ctaBorrow: string;
     kpiTvl: string;
+    kpiTvlSub: string;
     kpiBorrowed: string;
+    kpiBorrowedSub: string;
     kpiVaultApy: string;
+    kpiVaultApySub: string;
     kpiMarkets: string;
+    kpiMarketsSub: string;
     archTitle: string;
     archSubtitle: string;
     layer1Title: string;
@@ -77,6 +82,8 @@ export interface Translations {
     youReceive: string;
     depositBtn: string;
     withdrawBtn: string;
+    mintAusdBtn: string;
+    weightLabel: string;
     allocTitle: string;
     allocSubtitle: string;
     capLabel: string;
@@ -164,8 +171,11 @@ export interface Translations {
     subtitle: string;
     invTitle: string;
     coreLedger: string;
+    coreLedgerSub: string;
     vaultLedger: string;
+    vaultLedgerSub: string;
     swapDeskLedger: string;
+    swapDeskLedgerSub: string;
     astroLockLedger: string;
     storagePoolLedger: string;
     passed: string;

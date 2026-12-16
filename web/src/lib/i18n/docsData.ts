@@ -780,7 +780,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
         title: "Core v2, Prime Vault, Vòng lặp 1-Click & Trang Danh mục",
         items: [
           "16 package & realm astrolend_v3 hoạt động ổn định trên Gno.land onyx-1, toàn bộ bất biến đều chuẩn xác.",
-          "Mở 5 thị trường cô lập thực tế: wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD và ALP/aUSD.",
+          "Mở 6 thị trường cô lập thực tế: wETH/aUSD, GNOT/aUSD, aUSD/GNOT, sALP/aUSD, ALP/aUSD và ALLP_V2/aUSD.",
           "Đã chứng minh giao dịch đòn bẩy 2.0x sALP/aUSD thành công trên chuỗi + hoàn thiện 1-Click Unwind & Portfolio Watch Mode.",
         ],
       },
@@ -845,7 +845,7 @@ export const DOCS_CONTENT: Record<Locale, DocsContent> = {
     copiedLabel: "Đã chép",
     openJsonLabel: "Mở JSON",
     apiEndpoints: [
-      { method: "GET", path: "/api/indexer/v1/overview", desc: "Toàn bộ trạng thái 5 thị trường, hiệu suất vốn, APR, NAV Perp LP, phân bổ Vault & bất biến." },
+      { method: "GET", path: "/api/indexer/v1/overview", desc: "Toàn bộ trạng thái 6 thị trường, hiệu suất vốn, APR, NAV Perp LP, phân bổ Vault & bất biến." },
       { method: "GET", path: "/api/solvency/solvency", desc: "Báo cáo khả năng thanh toán thời gian thực của core_v1, vault_v2, swap_desk_v2, adp_astrolock_v2, storage_pool_v2 & cảnh báo PoR." },
       { method: "GET", path: "/deployment-onyx.json", desc: "File manifest chứa đường dẫn realm onyx-1, địa chỉ ví hợp đồng g1, block deploy & token key." },
       { method: "GET", path: "/api/pull/v1/prices", desc: "Dữ liệu giá ký số Ed25519 từ AstroOracle cho ETH/USD, GNOT/USD & USDC/USD." },

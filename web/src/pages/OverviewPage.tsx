@@ -41,7 +41,7 @@ export function OverviewPage({
   onOpenMarket?: (marketId: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { markets, vault, pricesUsd8, initialSyncDone } = useApp();
+  const { net, markets, vault, pricesUsd8, initialSyncDone } = useApp();
   const vis = OVERVIEW_VISUALS[locale] ?? OVERVIEW_VISUALS.en;
 
   const priceOf = (feed: string) => pricesUsd8[feed] ?? 100_000_000n;
@@ -122,7 +122,7 @@ export function OverviewPage({
             <div className="border-t border-[#DBEAFE] bg-white/95 px-5 py-3.5 backdrop-blur-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="label text-[#0B63F6]">{vis.heroCaptionTag}</span>
-                <Badge tone="ok">v2 · Onyx-1</Badge>
+                <Badge tone="ok">{net.prefix === "astrolend_v3" ? "v3" : net.prefix === "astrolend_v2" ? "v2" : "v1"} · Onyx-1</Badge>
               </div>
               <div className="mt-1 text-sm font-bold text-slate-900">{vis.heroCaptionTitle}</div>
               <div className="text-xs text-slate-500">{vis.heroCaptionSub}</div>
@@ -133,10 +133,10 @@ export function OverviewPage({
 
       {/* 2. Protocol KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label={t.overview.kpiTvl} value={!initialSyncDone && markets.length === 0 ? "—" : formatUsd8(totalTvlUsd8)} sub="100% physically escrowed" />
-        <StatTile label={t.overview.kpiBorrowed} value={!initialSyncDone && markets.length === 0 ? "—" : formatUsd8(totalBorrowUsd8)} sub="Overcollateralized debt" />
-        <StatTile label={t.overview.kpiVaultApy} value={!initialSyncDone && markets.length === 0 ? "—" : formatBpsPct(vaultApy)} sub="Net of vault fees" />
-        <StatTile label={t.overview.kpiMarkets} value={!initialSyncDone && markets.length === 0 ? "—" : String(markets.length)} sub="Isolated per-pair risk" />
+        <StatTile label={t.overview.kpiTvl} value={!initialSyncDone && markets.length === 0 ? "—" : formatUsd8(totalTvlUsd8)} sub={t.overview.kpiTvlSub} />
+        <StatTile label={t.overview.kpiBorrowed} value={!initialSyncDone && markets.length === 0 ? "—" : formatUsd8(totalBorrowUsd8)} sub={t.overview.kpiBorrowedSub} />
+        <StatTile label={t.overview.kpiVaultApy} value={!initialSyncDone && markets.length === 0 ? "—" : formatBpsPct(vaultApy)} sub={t.overview.kpiVaultApySub} />
+        <StatTile label={t.overview.kpiMarkets} value={!initialSyncDone && markets.length === 0 ? "—" : String(markets.length)} sub={t.overview.kpiMarketsSub} />
       </section>
 
       {/* 2b. Gno-Native Storage Pool Spotlight Banner */}

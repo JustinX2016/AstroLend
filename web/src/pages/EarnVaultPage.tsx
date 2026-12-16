@@ -116,7 +116,7 @@ export function EarnVaultPage() {
             rel="noreferrer"
             className="btn-ghost text-xs"
           >
-            Mint aUSD on AstroUSD <ExternalLink size={13} />
+            {t.earn.mintAusdBtn} <ExternalLink size={13} />
           </a>
         </div>
       </div>
@@ -253,7 +253,7 @@ export function EarnVaultPage() {
                         <span className="font-bold text-slate-900">
                           {labelByMkt[alloc.marketId] ?? alloc.marketId}
                         </span>
-                        <Badge tone="info">{sharePct.toFixed(1)}% weight</Badge>
+                        <Badge tone="info">{sharePct.toFixed(1)}% {t.earn.weightLabel}</Badge>
                       </div>
                       <span className="num text-sm font-bold text-emerald-600">
                         {formatBpsPct(apy)} APR

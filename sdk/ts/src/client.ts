@@ -47,25 +47,25 @@ const SAFE_PKG_RE = /^gno\.land\/[pr](\/[A-Za-z0-9_.\-]+)+$/;
 const SAFE_FUNC_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BIDI_CTRL_RE = /[\x00-\x1f\x7f-\x9f\u200e-\u200f\u202a-\u202e\u2066-\u2069]/;
 
-/** Onyx-calibrated gas presets (Ed25519 signature verification ~65M-100M gas on onyx-1). */
+/** Onyx-calibrated gas presets (measured on astrolend_v3 onyx-1 with on-chain Ed25519 oracle proofs). */
 export const GAS_PRESETS = {
   supply: 45_000_000,
   withdraw: 45_000_000,
   supplyCollateral: 45_000_000,
-  withdrawCollateral: 125_000_000,
-  borrow: 135_000_000,
+  withdrawCollateral: 210_000_000,
+  borrow: 220_000_000,
   repay: 45_000_000,
-  liquidate: 180_000_000,
+  liquidate: 240_000_000,
   accrueInterest: 45_000_000,
-  vaultDeposit: 75_000_000,
-  vaultWithdraw: 75_000_000,
+  vaultDeposit: 90_000_000,
+  vaultWithdraw: 90_000_000,
   faucet: 15_000_000,
-  pledgeLock: 180_000_000,
+  pledgeLock: 280_000_000,
   unpledgeLock: 90_000_000,
   reclaimLock: 90_000_000,
-  buyoutLock: 180_000_000,
+  buyoutLock: 240_000_000,
   redeemBuyout: 90_000_000,
-  harvestRepay: 180_000_000,
+  harvestRepay: 240_000_000,
   leverageLong: 450_000_000,
   deleverage: 450_000_000,
   storageDeposit: 60_000_000,
@@ -74,7 +74,7 @@ export const GAS_PRESETS = {
   storageOpenLease: 160_000_000,
   storageTopUp: 65_000_000,
   storageRepay: 60_000_000,
-  storageSweep: 130_000_000,
+  storageSweep: 180_000_000,
   postEphemeral: 60_000_000,
 } as const;
 
@@ -647,7 +647,7 @@ export class AstroLendClient {
       label,
       messages,
       gasWanted,
-      gasFee: Math.max(1_000_000, Math.ceil(gasWanted / 100)),
+      gasFee: Math.max(1_000_000, Math.ceil(gasWanted / 150)),
       memo: `AstroLend: ${label}`,
     };
   }

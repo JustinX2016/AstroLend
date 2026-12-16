@@ -110,7 +110,7 @@ export function RiskMonitorPage() {
               <Database size={18} className="text-[#0B63F6]" />
               <div>
                 <div className="font-bold text-slate-900">{t.risk.coreLedger}</div>
-                <div className="text-xs text-slate-500">Escrow & per-market debt parity</div>
+                <div className="text-xs text-slate-500">{t.risk.coreLedgerSub}</div>
               </div>
             </div>
             {!liveOnChain ? (
@@ -128,7 +128,7 @@ export function RiskMonitorPage() {
               <Database size={18} className="text-[#0B63F6]" />
               <div>
                 <div className="font-bold text-slate-900">{t.risk.vaultLedger}</div>
-                <div className="text-xs text-slate-500">Queue bounds & idle buffer custody</div>
+                <div className="text-xs text-slate-500">{t.risk.vaultLedgerSub}</div>
               </div>
             </div>
             {!liveOnChain ? (
@@ -146,7 +146,7 @@ export function RiskMonitorPage() {
               <Database size={18} className="text-[#0B63F6]" />
               <div>
                 <div className="font-bold text-slate-900">{t.risk.swapDeskLedger}</div>
-                <div className="text-xs text-slate-500">aUSD swap desk custody parity</div>
+                <div className="text-xs text-slate-500">{t.risk.swapDeskLedgerSub}</div>
               </div>
             </div>
             {!liveOnChain || !invariants.swapDesk ? (

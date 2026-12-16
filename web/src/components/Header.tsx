@@ -39,7 +39,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
                   {net.prefix === "astrolend_v3" ? "v3" : net.prefix === "astrolend_v2" ? "v2" : "v1"}
                 </span>
               </div>
-              <div className="hidden text-[11px] font-medium text-slate-500 xl:block">Modular Gno.land Lending</div>
+              <div className="hidden whitespace-nowrap text-[11px] font-medium text-slate-500 xl:block">{t.nav.brandTagline}</div>
             </div>
           </button>
 
@@ -118,7 +118,7 @@ export function Header({ tab, setTab }: { tab: PageTab; setTab: (t: PageTab) => 
               type="button"
               onClick={() => void adena.connect()}
               disabled={adena.connecting}
-              className="btn-primary px-3.5 py-2 text-xs sm:text-sm"
+              className="btn-primary shrink-0 whitespace-nowrap px-3.5 py-2 text-xs sm:text-sm"
             >
               <Wallet size={15} />
               {t.common.connectWallet}

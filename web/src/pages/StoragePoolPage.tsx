@@ -747,7 +747,7 @@ export function StoragePoolPage() {
                 <div className="divide-y divide-slate-100">
                   {pool.leases.map((l) => {
                     const healthPct = (l.healthBps / 100).toFixed(1);
-                    const healthy = l.healthBps >= (pool?.minCollRatioBps ?? 13_500);
+                    const healthy = l.healthBps >= (pool?.minCollRatioBps ?? 16_000);
                     const leasedKb = (Number(l.leasedBytes) / 1024).toFixed(1);
                     const boardMatched = board && board.boundLeaseId === l.leaseId;
                     const effExpired = boardMatched ? board.expiredEntries : l.expiredCount;
@@ -759,7 +759,7 @@ export function StoragePoolPage() {
                     const targetUrl = buildExplorerRealmUrl(net.gnowebUrl, l.targetRealmPath);
                     return (
                       <div key={l.leaseId.toString()} className="min-w-0 space-y-4 p-5">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
                           <div className="min-w-0 max-w-full flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="num rounded-lg bg-[#EFF6FF] px-2 py-0.5 text-xs font-bold text-[#0B63F6]">
@@ -793,7 +793,7 @@ export function StoragePoolPage() {
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                             {effExpired > 0n && (
                               <Badge tone="warn">
                                 <Trash2 size={11} /> {effExpired.toString()} {t.storagePool.expiredCount}
@@ -1033,7 +1033,7 @@ export function StoragePoolPage() {
               <div className="divide-y divide-slate-100">
                 {(!board || board.entries.length === 0) ? (
                   <div className="p-8 text-center text-sm text-slate-500">
-                    No expiring records currently live on AstroBoard v2. Write one on the right!
+                    No expiring records currently live on AstroBoard v3. Write one on the right!
                   </div>
                 ) : (
                   board.entries.map((entry) => {
