@@ -28,11 +28,11 @@ const (
 	virtualShares uint64 = 1_000
 	bpsScale      uint64 = 10_000
 
-	GasOraclePush     uint64 = 35_000_000
+	GasOraclePush     uint64 = 55_000_000
 	GasAccrueInterest uint64 = 45_000_000
 	GasLiquidateLease uint64 = 150_000_000
 	GasHarvestRepay   uint64 = 180_000_000
-	GasSweepTTL       uint64 = 120_000_000
+	GasSweepTTL       uint64 = 220_000_000
 	GasLiquidate      uint64 = 300_000_000
 )
 

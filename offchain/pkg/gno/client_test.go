@@ -94,11 +94,28 @@ func TestBroadcasterValidationAndGasOverride(t *testing.T) {
 	if !strings.Contains(joined, "-gas-wanted=140000000") || !strings.Contains(joined, "-gas-fee=1000000ugnot") || capturedStdin != "secret\n" {
 		t.Fatalf("unexpected args=%q stdin=%q", joined, capturedStdin)
 	}
-	out2, err2 := b.CallWithGas(context.Background(), "gno.land/r/astrolend/core_v1", "Liquidate", []string{"mkt1", "g1abc", "0", "100", "g1rec", ""}, "", 300_000_000)
+	b2, err2Cfg := NewBroadcaster(BroadcasterConfig{
+		KeyName:   "keeper",
+		Password:  "secret",
+		ChainID:   "onyx-1",
+		Remotes:   []string{"https://rpc.onyx.testnets.gno.land:443"},
+		GasFee:    "150000ugnot",
+		DryRun:    false,
+		GasWanted: 50_000_000,
+	})
+	if err2Cfg != nil {
+		t.Fatalf("NewBroadcaster b2: %v", err2Cfg)
+	}
+	b2.SetRunner(func(_ context.Context, _ string, args []string, stdin string) ([]byte, error) {
+		capturedArgs = args
+		capturedStdin = stdin
+		return []byte("OK"), nil
+	})
+	out2, err2 := b2.CallWithGas(context.Background(), "gno.land/r/astrolend/core_v1", "Liquidate", []string{"mkt1", "g1abc", "0", "100", "g1rec", ""}, "", 300_000_000)
 	if err2 != nil || out2 != "OK" {
 		t.Fatalf("CallWithGas 300M = %q, err=%v", out2, err2)
 	}
-	if !strings.Contains(strings.Join(capturedArgs, " "), "-gas-fee=1500000ugnot") {
-		t.Fatalf("expected scaled -gas-fee=1500000ugnot for 300M gas, got %v", capturedArgs)
+	if !strings.Contains(strings.Join(capturedArgs, " "), "-gas-fee=360000ugnot") {
+		t.Fatalf("expected scaled -gas-fee=360000ugnot for 300M gas, got %v", capturedArgs)
 	}
 }

@@ -210,7 +210,7 @@ func effectiveGasFee(baseGasFee string, gasWanted uint64) string {
 	if err != nil {
 		return baseGasFee
 	}
-	minAmt := (gasWanted + 199) / 200 // >= 0.005 ugnot/gas
+	minAmt := (gasWanted*12 + 9999) / 10000 // >= 0.0012 ugnot/gas (Onyx-1 1ugnot/1000gas + 20% headroom)
 	if minAmt > baseAmt {
 		return strconv.FormatUint(minAmt, 10) + "ugnot"
 	}
