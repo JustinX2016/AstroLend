@@ -47,3 +47,9 @@ type LendingCore interface {
 	Supply(cur realm, marketID string, assets uint64, minShares uint64, onBehalf address) (uint64, uint64)
 	Withdraw(cur realm, marketID string, assets uint64, shares uint64, onBehalf address, receiver address) (uint64, uint64)
 }
+
+// OracleSafeModeChecker is an optional extension implemented by core_v1 so vaults can
+// verify SafeMode across any registered PriceOracle module (not only "astro_oracle_v2").
+type OracleSafeModeChecker interface {
+	IsOracleSafeMode(oracleID, feedID string) bool
+}

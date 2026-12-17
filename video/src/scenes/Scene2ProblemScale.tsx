@@ -1,41 +1,41 @@
 import React from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { CameraRig, ParallaxLayer } from "../components/CameraRig";
-import { ArtworkFrame, CountUp, LightSheen, RevealLine, SceneEnvelope, TargetBeacon } from "../components/MotionEffects";
+import { CountUp, LightSheen, RevealLine, SceneEnvelope } from "../components/MotionEffects";
+import { StorageFlywheelStage } from "../components/MotionVisuals";
 import { CARD_SHADOW, CINEMA_EASE, COLORS, FONTS, HERO_SPRING } from "../design";
 import { TRANSITION_FRAMES } from "../timeline.generated";
 
 const KPI_CARDS = [
   {
-    value: 13,
+    value: 19,
     suffix: "",
-    label: "Active GnoVM Realms & Packages",
-    detail: "Modular DAG deployed & live on onyx-1",
+    label: "Mainnet Production Contracts",
+    detail: "6 pure packages + 13 realms on gnoland-1",
     accent: COLORS.brand,
     delay: 42,
   },
   {
-    value: 6,
-    suffix: "",
-    label: "Isolated Live Markets",
-    detail: "wETH · GNOT · aUSD · sALP · ALP · ALLP",
+    value: 10,
+    suffix: "/19",
+    label: "GPAS Live & Advancing",
+    detail: "Core, Registry, Storage & Dutch Bounty LIVE",
     accent: COLORS.brandMid,
     delay: 58,
   },
   {
-    value: 19,
-    prefix: "$",
-    suffix: "K+",
-    label: "Onyx Testnet Liquidity",
-    detail: "alAUSD Vault + Direct Market Supply",
+    value: 4,
+    suffix: "",
+    label: "Storage Market Pillars",
+    detail: "stGNOT · Grants · TTL Sweeper · Lending",
     accent: COLORS.azure,
     delay: 74,
   },
   {
-    value: 4,
-    suffix: "/4",
-    label: "Continuous Solvency Invariants",
-    detail: "core_v1 · vault_v1 · swap_desk_v1 · adp_astrolock_v1",
+    value: 24,
+    suffix: "/7",
+    label: "Keeper & Solvency Proof",
+    detail: "Automated sweeps & live invariant API",
     accent: COLORS.emerald,
     delay: 90,
   },
@@ -69,21 +69,10 @@ export const Scene2ProblemScale: React.FC = () => {
             padding: "92px 68px 118px",
           }}
         >
-          {/* Left: High-Res 3-Layer Visual + Problem Card */}
+          {/* Left: Full Motion Procedural Flywheel + Contrast Strip */}
           <ParallaxLayer depth={0.9}>
             <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              <ArtworkFrame
-                src="assets/hero-3layer.jpg"
-                badge="3-LAYER MODULAR ARCHITECTURE"
-                caption="Zero Core Migrations · Isolated Risk Silos"
-                delay={6}
-                width="100%"
-                height={510}
-              >
-                <TargetBeacon xPct={50} yPct={24} num={1} label="Immutable Isolated Core" delay={30} align="right" />
-                <TargetBeacon xPct={73} yPct={54} num={2} label="Pluggable Risk Adapters" delay={52} align="left" />
-                <TargetBeacon xPct={32} yPct={78} num={3} label="Curated alAUSD Vault" delay={72} align="right" />
-              </ArtworkFrame>
+              <StorageFlywheelStage height={510} />
 
               <div
                 style={{
@@ -101,18 +90,18 @@ export const Scene2ProblemScale: React.FC = () => {
               >
                 <div style={{ borderRight: `1px solid ${COLORS.border}`, paddingRight: 16 }}>
                   <div style={{ fontFamily: FONTS.mono, fontSize: 11.5, fontWeight: 700, color: COLORS.rose }}>
-                    ✕ LEGACY SHARED POOLS
+                    ✕ TRAPPED STORAGE DEPOSITS
                   </div>
                   <div style={{ marginTop: 4, fontFamily: FONTS.sans, fontSize: 14.5, fontWeight: 600, color: COLORS.inkSecondary }}>
-                    One crash or bridge exploit drains every lender
+                    dApps lock treasury capital forever in bloated state
                   </div>
                 </div>
                 <div>
                   <div style={{ fontFamily: FONTS.mono, fontSize: 11.5, fontWeight: 700, color: COLORS.brand }}>
-                    ✓ ASTROLEND ISOLATION
+                    ✓ LIQUID STORAGE MARKET
                   </div>
                   <div style={{ marginTop: 4, fontFamily: FONTS.sans, fontSize: 14.5, fontWeight: 600, color: COLORS.inkPrimary }}>
-                    Zero contagion across Gno.land asset pairs
+                    Pooled deposits, clean sweeps & real stGNOT yield
                   </div>
                 </div>
               </div>
@@ -132,7 +121,7 @@ export const Scene2ProblemScale: React.FC = () => {
                     letterSpacing: "0.08em",
                   }}
                 >
-                  PROBLEM SOLVED & ECOSYSTEM SCALE
+                  THE GNO STORAGE BOTTLENECK
                 </div>
               </RevealLine>
 
@@ -141,15 +130,15 @@ export const Scene2ProblemScale: React.FC = () => {
                   style={{
                     margin: 0,
                     fontFamily: FONTS.display,
-                    fontSize: 48,
+                    fontSize: 47,
                     fontWeight: 800,
                     lineHeight: 1.08,
                     letterSpacing: "-0.025em",
                     color: COLORS.inkPrimary,
                   }}
                 >
-                  Contagion-Free Credit for{" "}
-                  <span style={{ color: COLORS.brand }}>Gno.land DeFi</span>
+                  Turning Gno Storage Deposits into{" "}
+                  <span style={{ color: COLORS.brand }}>Liquid Yield</span>
                 </h2>
               </RevealLine>
 
@@ -163,12 +152,12 @@ export const Scene2ProblemScale: React.FC = () => {
                     color: COLORS.inkSecondary,
                   }}
                 >
-                  Each pair lives in its own isolated silo with live Proof-of-Reserve guards, unlocking bridged assets, perpetual LP, and locked DEX liquidity safely.
+                  Every byte on Gno.land locks GNOT. AstroLend unlocks that capital with liquid stGNOT paymasters, open TTL state sweepers, and isolated lending liquidity.
                 </p>
               </RevealLine>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 6 }}>
-                {KPI_CARDS.map((k, idx) => {
+                {KPI_CARDS.map((k) => {
                   const sp = spring({
                     frame: Math.max(0, frame - k.delay),
                     fps,
@@ -200,13 +189,7 @@ export const Scene2ProblemScale: React.FC = () => {
                           letterSpacing: "-0.03em",
                         }}
                       >
-                        <CountUp
-                          to={k.value}
-                          startFrame={k.delay}
-                          duration={26}
-                          prefix={k.prefix ?? ""}
-                          suffix={k.suffix}
-                        />
+                        <CountUp to={k.value} startFrame={k.delay} duration={26} suffix={k.suffix} />
                       </div>
                       <div
                         style={{

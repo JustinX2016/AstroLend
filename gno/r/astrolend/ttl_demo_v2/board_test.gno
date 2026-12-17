@@ -54,6 +54,7 @@ func TestAstroBoardV2AntiSpamFeeBindAndSweepIntegration(cur realm, t *testing.T)
 
 	setCtx(storage_pool_v2.Admin(), t0, nil)
 	storage_pool_v2.ApprovePrunableRealm(cross(cur), "gno.land/r/astrolend/ttl_demo_v2", true)
+	storage_pool_v2.ApproveSponsor(cross(cur), adm, true)
 
 	ug10 := chain.Coins{{Denom: "ugnot", Amount: 10_000_000}}
 	testing.IssueCoins(storage_pool_v2.Address(), ug10)

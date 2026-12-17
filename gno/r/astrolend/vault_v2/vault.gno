@@ -27,8 +27,10 @@ import (
 )
 
 const (
-	DefaultInitialAdmin = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	maxInt64            = uint64(1<<63 - 1)
+	DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
+	DeadSharesRecipientPath  = "gno.land/r/astrolend/dead_shares"
+	DeadSharesFloor          = uint64(1_000)
+	maxInt64                 = uint64(1<<63 - 1)
 )
 
 var (
@@ -54,16 +56,18 @@ var (
 	mgmtFeeBps             uint64
 	perfFeeBps             uint64
 	lastTotalAssets        uint64
-	highWaterSharePriceWad uint64
+	highWaterSharePriceWad types_v2.U128
 	lastFeeTime            int64
 	idleAssets             uint64
 	reentrancyDepth        int
 	bootstrapSealed        bool
 
-	pendingTimelock types.PendingUint64
-	pendingMgmtFee  types.PendingUint64
-	pendingPerfFee  types.PendingUint64
-	pendingCaps     avl.Tree // mKey -> *types.PendingCap
+	pendingGuardian        address
+	pendingGuardianValidAt int64
+	pendingTimelock        types.PendingUint64
+	pendingMgmtFee         types.PendingUint64
+	pendingPerfFee         types.PendingUint64
+	pendingCaps            avl.Tree // mKey -> *types.PendingCap
 
 	cores         avl.Tree // coreID -> interfaces.LendingCore
 	marketConfigs avl.Tree // mKey -> *types.VaultMarketConfig
@@ -75,7 +79,7 @@ func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	owner = deployer
 	curator = deployer
@@ -87,7 +91,7 @@ func init(cur realm) {
 	loanTokenKey = ausd.RegistryKey
 	timelockSec = types.DefaultTimelockSec
 	lastFeeTime = time.Now().Unix()
-	highWaterSharePriceWad = fp.WAD
+	highWaterSharePriceWad = fp.U128From64(fp.WAD)
 
 	Token, ledger = grc20.NewToken("AstroLend Prime aUSD", "alAUSD", 9, seqid.ID(0), cur)
 	userTeller = ledger.CallerTeller()
@@ -249,12 +253,46 @@ func SetRoles(cur realm, newCurator, newAllocator, newGuardian, newFeeRec, newPl
 	if platSplitBps > types.MaxPlatformSplit {
 		panic(types.ErrInvalidConfig)
 	}
+	// MED-05: Once vault holds depositors, guardian replacement MUST go through timelock.
+	if bootstrapSealed && newGuardian != guardian {
+		panic(types.ErrTimelockNotElapsed)
+	}
 	curator = newCurator
 	allocator = newAllocator
 	guardian = newGuardian
 	feeRecipient = newFeeRec
 	platformRecipient = newPlatRec
 	platformSplitBps = platSplitBps
+}
+
+func ProposeGuardian(cur realm, newGuardian address) {
+	assertOwner(cur)
+	if !newGuardian.IsValid() || newGuardian == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	pendingGuardian = newGuardian
+	pendingGuardianValidAt = time.Now().Unix() + timelockSec
+	chain.Emit("VaultGuardianProposed", "candidate", newGuardian.String(), "valid_at", strconv.FormatInt(pendingGuardianValidAt, 10))
+}
+
+func AcceptGuardian(cur realm) {
+	assertOwner(cur)
+	if !pendingGuardian.IsValid() {
+		panic(types.ErrNoPendingChange)
+	}
+	if time.Now().Unix() < pendingGuardianValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	guardian = pendingGuardian
+	pendingGuardian = address("")
+	pendingGuardianValidAt = 0
+	chain.Emit("VaultGuardianAccepted", "guardian", guardian.String())
+}
+
+func RevokePendingGuardian(cur realm) {
+	assertOwnerOrGuardian(cur)
+	pendingGuardian = address("")
+	pendingGuardianValidAt = 0
 }
 
 func RegisterCore(cur realm, coreID string, core interfaces.LendingCore) {
@@ -307,18 +345,22 @@ func RevokePendingTimelock(cur realm) {
 	pendingTimelock = types.PendingUint64{}
 }
 
-// SubmitCap: lowering cap applies IMMEDIATELY; raising cap / enabling new market waits timelockSec.
+// SubmitCap: lowering cap applies IMMEDIATELY (curator or guardian); raising cap / enabling new market waits timelockSec (curator/owner).
 func SubmitCap(cur realm, coreID, marketID string, newCapAssets uint64) {
-	assertCurator(cur)
 	core := getCore(coreID)
 	mp, _, ok := core.GetMarket(types.MarketID(marketID))
-	if !ok || mp.LoanTokenKey != loanTokenKey {
+	if !ok || mp.LoanKind != types.AssetGRC20 || mp.LoanTokenKey != loanTokenKey {
 		panic(types.ErrMarketNotFound)
 	}
 
 	k := mKey(coreID, types.MarketID(marketID))
 	cfg := getCfg(k)
 	if cfg != nil && newCapAssets <= cfg.CapAssets {
+		// MED-05: Guardian may immediately reduce/zero caps on distressed markets.
+		c := cur.Previous().Address()
+		if c != owner && c != curator && c != guardian {
+			panic(types.ErrUnauthorized)
+		}
 		// Risk reduction takes effect immediately!
 		cfg.CapAssets = newCapAssets
 		if newCapAssets == 0 {
@@ -328,6 +370,7 @@ func SubmitCap(cur realm, coreID, marketID string, newCapAssets uint64) {
 		chain.Emit("MarketCapReducedImmediate", "key", k, "cap", strconv.FormatUint(newCapAssets, 10))
 		return
 	}
+	assertCurator(cur)
 	if cfg == nil && len(withdrawQueue) >= types.MaxVaultMarkets {
 		panic(types.ErrMaxMarketsExceeded)
 	}
@@ -515,7 +558,7 @@ func BootstrapMarketCap(cur realm, coreID, marketID string, capAssets uint64) {
 	}
 	core := getCore(coreID)
 	mp, _, ok := core.GetMarket(types.MarketID(marketID))
-	if !ok || mp.LoanTokenKey != loanTokenKey {
+	if !ok || mp.LoanKind != types.AssetGRC20 || mp.LoanTokenKey != loanTokenKey {
 		panic(types.ErrMarketNotFound)
 	}
 
@@ -569,18 +612,23 @@ func TotalAssetsAt(nowUnix int64) uint64 {
 			continue
 		}
 		c := getCore(cfg.CoreID)
-		total += c.ExpectedSupplyAssets(cfg.MarketID, selfAddr, nowUnix)
+		exp := c.ExpectedSupplyAssets(cfg.MarketID, selfAddr, nowUnix)
+		nextTot, ok := fp.AddU64(total, exp)
+		if !ok {
+			return fp.MaxUint64
+		}
+		total = nextTot
 	}
 	return total
 }
 
-func sharePriceWad(assets, shares uint64) (uint64, bool) {
+func sharePriceWadU128(assets, shares uint64) (types_v2.U128, bool) {
 	vAssets, okA := fp.AddU64(assets, fp.VirtualAssets)
 	vShares, okS := fp.AddU64(shares, fp.VirtualShares)
 	if !okA || !okS || vShares == 0 {
-		return 0, false
+		return types_v2.U128{}, false
 	}
-	return fp.MulDivU128x64ToU64Floor(types_v2.Mul64(fp.WAD, fp.VirtualShares), vAssets, vShares)
+	return fp.MulDivU128x64Down(types_v2.Mul64(fp.WAD, fp.VirtualShares), vAssets, vShares)
 }
 
 func accrueVaultFeesInternal(nowUnix int64) uint64 {
@@ -590,16 +638,18 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 	}
 	totSh := uint64(Token.TotalSupply())
 	if totSh == 0 {
-		if totNow == 0 {
-			highWaterSharePriceWad = fp.WAD
+		if sp, okSP := sharePriceWadU128(totNow, 0); okSP && totNow == 0 {
+			highWaterSharePriceWad = sp
+		} else if totNow == 0 {
+			highWaterSharePriceWad = fp.U128From64(fp.WAD)
 		}
 		lastTotalAssets = totNow
 		lastFeeTime = nowUnix
 		return totNow
 	}
 	dt := uint64(nowUnix - lastFeeTime)
-	if highWaterSharePriceWad == 0 {
-		highWaterSharePriceWad = fp.WAD
+	if highWaterSharePriceWad.IsZero() {
+		highWaterSharePriceWad = fp.U128From64(fp.WAD)
 	}
 
 	var mgmt uint64
@@ -611,10 +661,10 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 	}
 
 	var perf uint64
-	curSharePriceWad, okSP := sharePriceWad(totNow, totSh)
-	if totSh > 0 && perfFeeBps > 0 && okSP && curSharePriceWad > highWaterSharePriceWad {
-		gainPerShare := curSharePriceWad - highWaterSharePriceWad
-		if step1, ok1 := fp.MulDivU128x64Down(types_v2.Mul64(gainPerShare, totSh), 1, fp.WAD); ok1 {
+	curSharePriceWad, okSP := sharePriceWadU128(totNow, totSh)
+	if totSh > 0 && perfFeeBps > 0 && okSP && curSharePriceWad.Cmp(highWaterSharePriceWad) > 0 {
+		gainPerShare, _ := curSharePriceWad.Sub(highWaterSharePriceWad)
+		if step1, ok1 := fp.MulDivU128x64Down(gainPerShare, totSh, fp.WAD); ok1 {
 			if grossGain, okG := fp.MulDivU128x64ToU64Floor(step1, 1, fp.VirtualShares); okG && grossGain > mgmt {
 				netGain := grossGain - mgmt
 				if p, okP := fp.MulDivDown(netGain, perfFeeBps, fp.BpsScale); okP {
@@ -624,8 +674,8 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 		}
 	}
 
-	feeTot := mgmt + perf
-	if feeTot > 0 && feeTot < totNow {
+	feeTot, okFee := fp.AddU64(mgmt, perf)
+	if okFee && feeTot > 0 && feeTot < totNow {
 		feeShares, ok := math.ToSharesDown(feeTot, totNow-feeTot, totSh)
 		if ok && feeShares > 0 {
 			platSh, _ := fp.MulDivDown(feeShares, platformSplitBps, fp.BpsScale)
@@ -641,7 +691,7 @@ func accrueVaultFeesInternal(nowUnix int64) uint64 {
 
 	postSh := uint64(Token.TotalSupply())
 	if postSh > 0 {
-		if postSP, okPost := sharePriceWad(totNow, postSh); okPost && postSP > highWaterSharePriceWad {
+		if postSP, okPost := sharePriceWadU128(totNow, postSh); okPost && postSP.Cmp(highWaterSharePriceWad) > 0 {
 			highWaterSharePriceWad = postSP
 		}
 	}
@@ -656,7 +706,7 @@ func AccrueFees(_ realm) {
 	accrueVaultFeesInternal(time.Now().Unix())
 }
 
-func isMarketSafeForSupply(mp types.MarketParams) bool {
+func isMarketSafeForSupply(c interfaces.LendingCore, mp types.MarketParams) bool {
 	if mp.CollPoRReserveID != "" {
 		if okP, _ := por_v2.AssertMintAllowed(mp.CollPoRReserveID, 0); !okP {
 			return false
@@ -668,6 +718,17 @@ func isMarketSafeForSupply(mp types.MarketParams) bool {
 		}
 	}
 	if mp.OracleID == "" {
+		return true
+	}
+	// MED-02: Query the market's actual registered oracle (via core_v1 OracleSafeModeChecker)
+	// so sALP/ALP/stGNOT adapters are never skipped.
+	if osc, ok := c.(interfaces.OracleSafeModeChecker); ok {
+		if mp.LoanFeedID != "" && osc.IsOracleSafeMode(mp.OracleID, mp.LoanFeedID) {
+			return false
+		}
+		if mp.CollFeedID != "" && osc.IsOracleSafeMode(mp.OracleID, mp.CollFeedID) {
+			return false
+		}
 		return true
 	}
 	ora := oracle_adapter.OracleHandle()
@@ -697,7 +758,7 @@ func supplyIdleToQueue(cur realm) {
 		c := getCore(cfg.CoreID)
 		c.AccrueInterest(cross(cur), string(cfg.MarketID))
 		mp, st, ok := c.GetMarket(cfg.MarketID)
-		if !ok || st.SupplyPaused || !isMarketSafeForSupply(mp) {
+		if !ok || st.SupplyPaused || !isMarketSafeForSupply(c, mp) {
 			continue
 		}
 		curAlloc := c.ExpectedSupplyAssets(cfg.MarketID, selfAddr, now)
@@ -759,7 +820,7 @@ func withdrawFromQueue(cur realm, needed uint64) {
 		}
 		pre := tok.BalanceOf(selfAddr)
 		var pulled uint64
-		if take == myAssets && myAssets <= availMkt {
+		if take == myAssets && st.TotalBorrowAssets == 0 && myAssets <= availMkt {
 			pos := c.GetPosition(cfg.MarketID, selfAddr)
 			if pos.SupplyShares > 0 {
 				pulled, _ = c.Withdraw(cross(cur), string(cfg.MarketID), 0, pos.SupplyShares, selfAddr, selfAddr)
@@ -792,11 +853,20 @@ func Deposit(cur realm, assets, minShares uint64, receiver address) uint64 {
 	now := time.Now().Unix()
 	totNow := accrueVaultFeesInternal(now)
 
-	shares, ok := math.ToSharesDown(assets, totNow, uint64(Token.TotalSupply()))
+	preSh := uint64(Token.TotalSupply())
+	wasEmpty := preSh == 0
+	shares, ok := math.ToSharesDown(assets, totNow, preSh)
 	if !ok || shares == 0 {
 		panic(types.ErrZeroShares)
 	}
-	if shares < minShares {
+	userShares := shares
+	if wasEmpty {
+		if shares <= DeadSharesFloor {
+			panic(types.ErrZeroShares)
+		}
+		userShares = shares - DeadSharesFloor
+	}
+	if userShares < minShares {
 		panic(types.ErrSlippageExceeded)
 	}
 
@@ -812,12 +882,22 @@ func Deposit(cur realm, assets, minShares uint64, receiver address) uint64 {
 	idleAssets += assets
 	lastTotalAssets += assets
 	bootstrapSealed = true
-	checkErr(ledger.Mint(receiver, mustInt64(shares)))
+	if wasEmpty {
+		checkErr(ledger.Mint(chain.PackageAddress(DeadSharesRecipientPath), mustInt64(DeadSharesFloor)))
+	}
+	checkErr(ledger.Mint(receiver, mustInt64(userShares)))
+	if wasEmpty {
+		// VAULT-C3: anchor HWM strictly to post-deposit share price (prevents pre-deposit donation fee theft).
+		if initSP, okSP := sharePriceWadU128(totNow+assets, uint64(Token.TotalSupply())); okSP {
+			highWaterSharePriceWad = initSP
+		}
+		lastFeeTime = now
+	}
 
 	supplyIdleToQueue(cur)
 
-	chain.Emit("VaultDeposit", "caller", caller.String(), "receiver", receiver.String(), "assets", strconv.FormatUint(assets, 10), "shares", strconv.FormatUint(shares, 10))
-	return shares
+	chain.Emit("VaultDeposit", "caller", caller.String(), "receiver", receiver.String(), "assets", strconv.FormatUint(assets, 10), "shares", strconv.FormatUint(userShares, 10))
+	return userShares
 }
 
 func Withdraw(cur realm, assets, shares uint64, ownerAddr, receiver address) (uint64, uint64) {
@@ -840,9 +920,24 @@ func Withdraw(cur realm, assets, shares uint64, ownerAddr, receiver address) (ui
 		if !ok || shares == 0 {
 			panic(types.ErrZeroShares)
 		}
+		// VAULT-H1: enforce pro-rata floor when sharePrice < 1.0 to prevent zombie-share bricking.
+		if totSh > 0 {
+			if prShares, okP := fp.MulDivUp(assets, totSh, totNow); okP && prShares > shares {
+				shares = prShares
+			}
+		}
 	} else {
 		var ok bool
-		assets, ok = math.ToAssetsDown(shares, totNow, totSh)
+		if shares == totSh {
+			assets, ok = totNow, totNow > 0
+		} else {
+			assets, ok = math.ToAssetsDown(shares, totNow, totSh)
+			if ok && totSh > 0 {
+				if prAssets, okP := fp.MulDivDown(shares, totNow, totSh); okP && prAssets < assets {
+					assets = prAssets
+				}
+			}
+		}
 		if !ok || assets == 0 {
 			panic(types.ErrZeroAssets)
 		}
@@ -887,6 +982,10 @@ func Reallocate(cur realm, fromCoreID, fromMarketID, toCoreID, toMarketID string
 	toCore := getCore(toCoreID)
 	fromCore.AccrueInterest(cross(cur), fromMarketID)
 	toCore.AccrueInterest(cross(cur), toMarketID)
+	toMp, toSt, okToM := toCore.GetMarket(toCfg.MarketID)
+	if !okToM || toSt.SupplyPaused || !isMarketSafeForSupply(toCore, toMp) {
+		panic(types.ErrOracleSafeMode)
+	}
 
 	curTo := toCore.ExpectedSupplyAssets(toCfg.MarketID, selfAddr, now)
 	nextTo, okAdd := fp.AddU64(curTo, assets)
@@ -910,12 +1009,14 @@ func Reallocate(cur realm, fromCoreID, fromMarketID, toCoreID, toMarketID string
 		panic(types.ErrInvariantBroken)
 	}
 	if pulled > supplied {
+		grc20reg.Approve(0, cur, loanTokenKey, toCore.Address(), 0)
 		idleAssets += (pulled - supplied)
 	}
 	chain.Emit("VaultReallocated", "from", fromCoreID+":"+fromMarketID, "to", toCoreID+":"+toMarketID, "assets", strconv.FormatUint(supplied, 10))
 }
 
 // EmergencyDeallocate is a 0-delay risk-reduction pull back to vault idle reserves.
+// Passing assets == 0 cleanly zeroes CapAssets and removes a 100%-utilized market from supplyQueue (MED-05).
 func EmergencyDeallocate(cur realm, coreID, marketID string, assets uint64) uint64 {
 	enterNonReentrant()
 	defer exitNonReentrant()
@@ -929,16 +1030,20 @@ func EmergencyDeallocate(cur realm, coreID, marketID string, assets uint64) uint
 	now := time.Now().Unix()
 	accrueVaultFeesInternal(now)
 
-	c := getCore(coreID)
-	tok := grc20reg.MustGet(loanTokenKey)
-	pre := tok.BalanceOf(selfAddr)
-	pulled, _ := c.Withdraw(cross(cur), marketID, assets, 0, selfAddr, selfAddr)
-	post := tok.BalanceOf(selfAddr)
-	if post < pre || uint64(post-pre) != pulled {
-		panic(types.ErrInvariantBroken)
+	var pulled uint64
+	if assets > 0 {
+		c := getCore(coreID)
+		tok := grc20reg.MustGet(loanTokenKey)
+		pre := tok.BalanceOf(selfAddr)
+		pulled, _ = c.Withdraw(cross(cur), marketID, assets, 0, selfAddr, selfAddr)
+		post := tok.BalanceOf(selfAddr)
+		if post < pre || uint64(post-pre) != pulled {
+			panic(types.ErrInvariantBroken)
+		}
+		idleAssets += pulled
 	}
-	idleAssets += pulled
 	cfg.CapAssets = 0
+	cfg.RemovableAt = now
 	pendingCaps.Remove(k)
 	nextSQ := make([]string, 0, len(supplyQueue))
 	for _, item := range supplyQueue {

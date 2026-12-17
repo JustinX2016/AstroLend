@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ArrowDownCircle, ArrowUpCircle, CheckCircle2, Clock, ExternalLink, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, CheckCircle2, ChevronDown, ChevronUp, Clock, ExternalLink, HelpCircle, ShieldCheck, Sparkles } from "lucide-react";
 import {
   borrowRateToAprBps,
   formatBpsPct,
   formatUnits,
+  formatUsd8,
   parseUnits,
   projectedVaultApyBps,
   supplyAprBps,
@@ -11,16 +12,25 @@ import {
   toSharesDown,
   utilizationBps,
 } from "@astrolend/sdk";
-import { Badge, Card, cx } from "../components/ui";
+import { ProductGuideModal } from "../components/ProductGuides";
+import { Badge, Card, StatTile, cx } from "../components/ui";
 import { useI18n } from "../lib/i18n";
+import { DAPP_METRICS_COPY } from "../lib/i18n/dappMetricsCopy";
+import { USER_GUIDES } from "../lib/i18n/userGuidesData";
 import { useApp } from "../lib/useProtocolData";
+import { useUserMetrics } from "../lib/useUserMetrics";
 
-export function EarnVaultPage() {
-  const { t } = useI18n();
+export function EarnVaultPage({ onOpenGuides }: { onOpenGuides?: () => void } = {}) {
+  const { t, locale } = useI18n();
   const { vault, markets, balances, client, requestTx } = useApp();
+  const metrics = useUserMetrics();
+  const copy = DAPP_METRICS_COPY[locale] ?? DAPP_METRICS_COPY.en;
+  const guideCopy = USER_GUIDES[locale] ?? USER_GUIDES.en;
   const [mode, setMode] = useState<"deposit" | "withdraw">("deposit");
   const [amountStr, setAmountStr] = useState("100");
   const [isMaxWithdraw, setIsMaxWithdraw] = useState(false);
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   if (!vault) return null;
@@ -46,6 +56,12 @@ export function EarnVaultPage() {
 
   const sharePrice = toAssetsDown(1_000_000_000n, vault.totalAssets, vault.totalSupply);
   const myVaultValue = toAssetsDown(balances.alAusd, vault.totalAssets, vault.totalSupply);
+  const vaultTvlUsd8 = metrics.toUsd8(vault.totalAssets, 6, metrics.ausdPx);
+  const myEstAnnualAusd = (myVaultValue * BigInt(netApyBps)) / 10_000n;
+  const myEstMonthlyUsd8 = metrics.vaultAnnualYieldUsd8 / 12n;
+  const visibleAllocations = vault.allocations.filter(
+    (alloc) => alloc.enabled || alloc.allocatedAssets > 0n || alloc.capAssets > 0n
+  );
 
   let parsedAmt = 0n;
   let estOut = 0n;
@@ -59,6 +75,10 @@ export function EarnVaultPage() {
   } catch {
     parseValid = false;
   }
+  const estDepositAnnualAusd =
+    mode === "deposit" && parseValid && parsedAmt > 0n
+      ? (parsedAmt * BigInt(netApyBps)) / 10_000n
+      : 0n;
 
   const onSubmit = () => {
     setErrMsg(null);
@@ -109,7 +129,14 @@ export function EarnVaultPage() {
           <h1 className="mt-3 text-3xl font-extrabold text-slate-900">{t.earn.title}</h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-600">{t.earn.subtitle}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="btn-ghost text-xs"
+          >
+            <HelpCircle size={14} className="text-[#0B63F6]" /> {guideCopy.guideBtnLabel}
+          </button>
           <a
             href="https://stable.astroteam.site"
             target="_blank"
@@ -119,6 +146,42 @@ export function EarnVaultPage() {
             {t.earn.mintAusdBtn} <ExternalLink size={13} />
           </a>
         </div>
+      </div>
+
+      {/* Prominent Vault KPI Strip */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile
+          tone="brand"
+          label={copy.vaultTvlLabel}
+          value={`${formatUnits(vault.totalAssets, 6, 2)} aUSD`}
+          sub={formatUsd8(vaultTvlUsd8)}
+        />
+        <StatTile
+          tone="ok"
+          label={t.earn.projectedApy}
+          value={formatBpsPct(netApyBps)}
+          sub={`${visibleAllocations.length} ${t.overview.kpiMarkets.toLowerCase()}`}
+        />
+        {balances.alAusd > 0n ? (
+          <StatTile
+            tone="ok"
+            label={copy.yourEarningsCardTitle}
+            highlight={`+${formatUsd8(metrics.vaultAnnualYieldUsd8)} ${copy.perYear}`}
+            value={`${formatUnits(myVaultValue, 6, 2)} aUSD`}
+            sub={`+${formatUnits(myEstAnnualAusd, 6, 2)} aUSD ${copy.perYear} · ~${formatUsd8(myEstMonthlyUsd8)} ${copy.perMonth}`}
+          />
+        ) : (
+          <StatTile
+            label={t.earn.shareRate}
+            value={`${formatUnits(sharePrice, 6, 4)} aUSD`}
+            sub="1 alAUSD · ERC-4626 share index"
+          />
+        )}
+        <StatTile
+          label={t.earn.idleLabel}
+          value={`${formatUnits(vault.idleAssets, 6, 2)} aUSD`}
+          sub="100% liquid buffer"
+        />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[420px_1fr]">
@@ -209,6 +272,14 @@ export function EarnVaultPage() {
                 <span className="text-slate-600">{t.earn.vaultBal}</span>
                 <span className="num font-semibold text-[#1D4ED8]">{formatUnits(myVaultValue, 6, 2)} aUSD</span>
               </div>
+              {estDepositAnnualAusd > 0n && (
+                <div className="flex justify-between">
+                  <span className="text-slate-600">{copy.estAnnualYield}</span>
+                  <span className="num font-bold text-emerald-600">
+                    +{formatUnits(estDepositAnnualAusd, 6, 2)} aUSD {copy.perYear}
+                  </span>
+                </div>
+              )}
             </div>
 
             {errMsg && <div className="text-xs font-medium text-rose-600">{errMsg}</div>}
@@ -236,7 +307,7 @@ export function EarnVaultPage() {
             </div>
 
             <div className="mt-5 space-y-4">
-              {vault.allocations.map((alloc) => {
+              {visibleAllocations.map((alloc) => {
                 const capPct =
                   alloc.capAssets > 0n
                     ? Math.min(100, Number((alloc.allocatedAssets * 100n) / alloc.capAssets))
@@ -284,45 +355,69 @@ export function EarnVaultPage() {
           </Card>
 
           <Card>
-            <div className="flex items-center gap-2">
-              <ShieldCheck size={18} className="text-[#0B63F6]" />
-              <h2 className="text-lg font-bold text-slate-900">{t.earn.safetyTitle}</h2>
-            </div>
+            <button
+              type="button"
+              onClick={() => setSafetyOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-3 text-left"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <ShieldCheck size={18} className="text-[#0B63F6]" />
+                <h2 className="text-base font-bold text-slate-900">{t.earn.safetyTitle}</h2>
+                <span className="num rounded-lg bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                  {Math.round(vault.timelockSec / 3600)}h {t.earn.timelockLabel} · {formatBpsPct(vault.mgmtFeeBps)} Mgmt · {formatBpsPct(vault.perfFeeBps)} Perf
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B63F6]">
+                {copy.vaultDetails}
+                {safetyOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </span>
+            </button>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                  <Clock size={13} /> {t.earn.timelockLabel}
+            {safetyOpen && (
+              <div className="mt-4 border-t border-slate-100 pt-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                      <Clock size={13} /> {t.earn.timelockLabel}
+                    </div>
+                    <div className="num mt-1 text-lg font-bold text-slate-900">
+                      {Math.round(vault.timelockSec / 3600)}h
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="text-xs font-semibold text-slate-500">{t.earn.mgmtFeeLabel}</div>
+                    <div className="num mt-1 text-lg font-bold text-slate-900">
+                      {formatBpsPct(vault.mgmtFeeBps)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="text-xs font-semibold text-slate-500">{t.earn.perfFeeLabel}</div>
+                    <div className="num mt-1 text-lg font-bold text-slate-900">
+                      {formatBpsPct(vault.perfFeeBps)}
+                    </div>
+                  </div>
                 </div>
-                <div className="num mt-1 text-lg font-bold text-slate-900">
-                  {Math.round(vault.timelockSec / 3600)}h
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="text-xs font-semibold text-slate-500">{t.earn.mgmtFeeLabel}</div>
-                <div className="num mt-1 text-lg font-bold text-slate-900">
-                  {formatBpsPct(vault.mgmtFeeBps)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="text-xs font-semibold text-slate-500">{t.earn.perfFeeLabel}</div>
-                <div className="num mt-1 text-lg font-bold text-slate-900">
-                  {formatBpsPct(vault.perfFeeBps)}
-                </div>
-              </div>
-            </div>
 
-            <ul className="mt-4 space-y-2 text-xs leading-relaxed text-slate-600">
-              {t.earn.safetyBullets.map((b) => (
-                <li key={b} className="flex items-start gap-2">
-                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" />
-                  <span>{b}</span>
-                </li>
-              ))}
-            </ul>
+                <ul className="mt-4 space-y-2 text-xs leading-relaxed text-slate-600">
+                  {t.earn.safetyBullets.map((b) => (
+                    <li key={b} className="flex items-start gap-2">
+                      <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" />
+                      <span>{b}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </Card>
         </div>
       </div>
+
+      <ProductGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        initialProduct="vault"
+        onOpenFullGuides={onOpenGuides}
+      />
     </div>
   );
 }

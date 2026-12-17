@@ -6,7 +6,7 @@ export interface OverviewSpotlight {
   desc: string;
   bullets: string[];
   cta: string;
-  targetTab: "earn" | "markets" | "risk";
+  targetTab: "earn" | "markets" | "risk" | "storage";
   imageAlt: string;
 }
 
@@ -18,7 +18,7 @@ export interface OverviewVisualsCopy {
   ctaPortfolio: string;
   spotlightsTitle: string;
   spotlightsSubtitle: string;
-  spotlights: [OverviewSpotlight, OverviewSpotlight, OverviewSpotlight];
+  spotlights: [OverviewSpotlight, OverviewSpotlight, OverviewSpotlight, OverviewSpotlight];
   bottomCtaTitle: string;
   bottomCtaSubtitle: string;
   bottomCtaPortfolio: string;
@@ -34,7 +34,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
     ctaPortfolio: "Portfolio",
     spotlightsTitle: "Built for Capital Safety & Effortless Execution",
     spotlightsSubtitle:
-      "Three modular pillars turn passive stablecoins, perp liquidity, and isolated collateral into one cohesive money market.",
+      "Four modular pillars turn passive stablecoins, isolated credit, perpetual liquidity, and Gno storage deposits into one cohesive market.",
     spotlights: [
       {
         badge: "Automated Yield · alAUSD",
@@ -75,6 +75,19 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         targetTab: "risk",
         imageAlt: "Faceted Astro Blue shield protecting four isolated chamber cubes with verification halo",
       },
+      {
+        badge: "Storage Economy · Self-Cleaning & stGNOT",
+        title: "Expiring state sweepers turn trapped storage bytes into liquid credit",
+        desc: "Instead of leaving old on-chain state to freeze GNOT forever, expired app leases open rising Dutch bounty auctions—freeing GNOT back to stGNOT lenders while earned rent auto-repays loans.",
+        bullets: [
+          "Rising Dutch bounties reward anyone who prunes expired app state and frees GNOT.",
+          "Liquid stGNOT shares accrue real aUSD rent and work directly as isolated collateral.",
+          "Built-in harvest routing lets storage yield pay down borrower debt automatically.",
+        ],
+        cta: "Explore Storage Market",
+        targetTab: "storage",
+        imageAlt: "Minimalist silver and Astro Blue orbital purification ring recycling pale frosted cubes into a central glowing blue crystal prism",
+      },
     ],
     bottomCtaTitle: "Inspect live Onyx-1 positions or dive into full technical documentation",
     bottomCtaSubtitle:
@@ -91,7 +104,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
     ctaPortfolio: "Danh mục",
     spotlightsTitle: "Thiết kế cho An toàn Vốn & Vận hành Tinh gọn",
     spotlightsSubtitle:
-      "Ba trụ cột mô-đun kết hợp dòng tiền gửi ổn định, tài sản thế chấp cô lập và đòn bẩy một chạm trên một giao diện thống nhất.",
+      "Bốn trụ cột mô-đun kết hợp dòng tiền gửi ổn định, tài sản thế chấp cô lập, đòn bẩy một chạm và thị trường Storage thuần Gno.",
     spotlights: [
       {
         badge: "Lợi suất Tự động · alAUSD",
@@ -132,6 +145,19 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         targetTab: "risk",
         imageAlt: "Chiếc khiên pha lê xanh Astro bảo vệ bốn khoang tài sản cô lập",
       },
+      {
+        badge: "Kinh tế Lưu trữ · Tự dọn rác & stGNOT",
+        title: "Tự động thu hồi state hết hạn để mở khóa vốn và tự trả nợ vay",
+        desc: "Thay vì để dữ liệu quá hạn khóa chết GNOT mãi mãi, các gói thuê Storage hết hạn sẽ mở phiên đấu giá thưởng tăng dần để cộng đồng dọn rác, hoàn GNOT về pool và tự động trừ nợ cho người thế chấp stGNOT.",
+        bullets: [
+          "Cơ chế đấu giá Hà Lan thưởng ngay aUSD cho ai dọn dữ liệu hết hạn giải phóng GNOT.",
+          "Cổ phần thanh khoản stGNOT vừa tích lãi thuê aUSD vừa làm tài sản thế chấp vay vốn.",
+          "Tiền lãi Storage tự động điều hướng trả dần gốc và lãi vay cho chủ sở hữu stGNOT.",
+        ],
+        cta: "Mở Thị trường Storage",
+        targetTab: "storage",
+        imageAlt: "Vòng tinh lọc pha lê bạc và xanh Astro biến các khối băng mờ cũ thành tinh thể xanh rực sáng ở tâm",
+      },
     ],
     bottomCtaTitle: "Kiểm tra vị thế thực tế trên Onyx-1 hoặc đọc tài liệu đầy đủ",
     bottomCtaSubtitle:
@@ -148,7 +174,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
     ctaPortfolio: "我的资产",
     spotlightsTitle: "兼具机构级安全性与极简操作体验",
     spotlightsSubtitle:
-      "三大核心模块将稳健生息金库、孤立抵押借贷与一键闪电杠杆融为一体。",
+      "四大核心模块将稳健生息金库、孤立抵押借贷、一键闪电杠杆与 Gno 原生存储市场融为一体。",
     spotlights: [
       {
         badge: "自动生息 · alAUSD",
@@ -189,6 +215,19 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         targetTab: "risk",
         imageAlt: "精密刻面的蓝色水晶护盾守护着四个互相隔离的透明发光立方体",
       },
+      {
+        badge: "存储经济 · 自动清理与 stGNOT",
+        title: "过期状态荷兰拍清理让沉淀押金重获流动信用",
+        desc: "不再让过期链上数据永久锁死 GNOT：到期租约会自动开启赏金递增的荷兰拍卖，释放 GNOT 回归存储池，并让 stGNOT 的租金收益自动抵扣借贷债务。",
+        bullets: [
+          "荷兰拍赏金激励全网节点清理过期状态，实时释放锁定的 GNOT。",
+          "流动性凭证 stGNOT 持续累积 aUSD 租金，并可直接作为借贷抵押物。",
+          "内置收益收获路径可将存储租金自动划转偿还借款本息。",
+        ],
+        cta: "探索存储市场",
+        targetTab: "storage",
+        imageAlt: "银色与皇室蓝玻璃环形净化轨道将淡化冰晶重新凝练为中心发光的蓝色水晶棱镜",
+      },
     ],
     bottomCtaTitle: "立即查看 Onyx-1 链上实时仓位或查阅完整项目文档",
     bottomCtaSubtitle:
@@ -205,7 +244,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
     ctaPortfolio: "Portföy",
     spotlightsTitle: "Sermaye Güvenliği ve Zahmetsiz İşlem İçin Tasarlandı",
     spotlightsSubtitle:
-      "Üç modüler sütun; pasif stablecoin getirisini, izole teminat kredilerini ve tek tıkla kaldıraç akışını birleştirir.",
+      "Dört modüler sütun; pasif stablecoin getirisini, izole teminat kredilerini, tek tıkla kaldıracı ve Gno depolama pazarını birleştirir.",
     spotlights: [
       {
         badge: "Otomatik Getiri · alAUSD",
@@ -245,6 +284,19 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         cta: "Risk & PoR İzle",
         targetTab: "risk",
         imageAlt: "Dört izole cam odayı koruyan mavi kristal kalkan illüstrasyonu",
+      },
+      {
+        badge: "Depolama Ekonomisi · Otomatik Temizlik & stGNOT",
+        title: "Süreli veri temizliği kilitli depolamayı likit krediye dönüştürür",
+        desc: "Eski zincir verilerinin GNOT'u sonsuza dek kilitlemesi yerine, süresi dolan kiralar artan Dutch ödül açık artırmaları açarak GNOT'u serbest bırakır ve kira getirisi borçları otomatik öder.",
+        bullets: [
+          "Artan Dutch ödülleri süresi dolmuş verileri temizleyip GNOT açan herkesi ödüllendirir.",
+          "Likit stGNOT payları gerçek aUSD kirası biriktirir ve doğrudan kredi teminatı olur.",
+          "Yerleşik getiri yönlendirmesi depolama kirasını borç ödemesine otomatik aktarır.",
+        ],
+        cta: "Depolama Pazarını Keşfet",
+        targetTab: "storage",
+        imageAlt: "Soluk buzlu küpleri merkezdeki parlayan mavi kristal prizmaya dönüştüren gümüş ve Astro Mavisi yörünge halkası",
       },
     ],
     bottomCtaTitle: "Canlı Onyx-1 pozisyonlarını inceleyin veya teknik dokümanlara geçin",

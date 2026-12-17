@@ -32,8 +32,8 @@ export function validatePriceBundle(bundle: PriceBundle, opts: PullOptions = {},
   if (expectedFeedId && bundle.feed_id !== expectedFeedId) {
     throw new Error(`AstroOracle feed_id mismatch: got "${bundle.feed_id}", expected "${expectedFeedId}"`);
   }
-  const minSigners = opts.minSigners ?? bundle.threshold ?? 1;
-  if (!bundle.quorum_met || bundle.signer_count < minSigners) {
+  const minSigners = opts.minSigners ?? bundle.threshold ?? 0;
+  if (minSigners < 1 || !bundle.quorum_met || bundle.signer_count < minSigners) {
     throw new Error(`AstroOracle quorum not met for ${bundle.feed_id}: ${bundle.signer_count}/${minSigners}`);
   }
   if (!Number.isFinite(bundle.median_price) || bundle.median_price <= 0) {
@@ -60,6 +60,7 @@ export function validatePriceBundle(bundle: PriceBundle, opts: PullOptions = {},
 export function packObsPair(collObs: string, loanObs = ""): string {
   const c = collObs.trim();
   const l = loanObs.trim();
+  if (!c) return l;
   if (!l || l === c) return c;
   return `${c}||${l}`;
 }
@@ -96,6 +97,12 @@ export class AstroOracleFetcher {
   async fetchAllPullBundles(opts: PullOptions & { filterValid?: boolean } = {}): Promise<PriceBundle[]> {
     const qs = opts.fresh ? "?fresh=1" : "";
     const res = await this.getJSON<AllPricesResponse>(`${this.aggregatorUrl}/v1/prices${qs}`);
+    if (opts.expectedChainId && res.chain_id && res.chain_id !== opts.expectedChainId) {
+      throw new Error(`AstroOracle chain_id mismatch: got "${res.chain_id}", want "${opts.expectedChainId}"`);
+    }
+    if (opts.expectedRealmPath && res.realm_path && res.realm_path !== opts.expectedRealmPath) {
+      throw new Error(`AstroOracle realm_path mismatch: got "${res.realm_path}", want "${opts.expectedRealmPath}"`);
+    }
     const feeds = Array.isArray(res.feeds) ? res.feeds : [];
     if (opts.filterValid === false) return feeds;
     return feeds.filter((b) => {

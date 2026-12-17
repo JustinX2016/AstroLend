@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import {
   AstroLendClient,
   GAS_PRESETS,
+  NETWORKS,
   buildGnokeyCli,
   decodeStoragePool,
   decodeTTLBoard,
   derivePkgAddress,
   executeManifest,
+  isLeverageSupportedMarket,
   packObsPair,
   parseJSONLossless,
 } from "../index.js";
@@ -203,30 +205,70 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   assert.equal(packObsPair("obsA", "obsA"), "obsA");
   assert.equal(packObsPair("obsA", "obsB"), "obsA||obsB");
 
-  // stGNOT collateral uses storageVaultV1.ApproveShares(adpStgnotV1) & builds storage grants / dutch sweep txs
+  // stGNOT collateral uses storageVaultV2.ApproveShares(adpStgnotV2) & builds storage grants / dutch sweep txs
   assert.equal(cl.config.tokens.stgnot?.decimals, 9);
-  assert.ok(cl.config.realms.storageVaultV1?.endsWith("/storage_vault_v1"));
+  assert.ok(cl.storageVaultRealm?.endsWith("/storage_vault_v2"));
+  assert.ok(cl.stGnotAdapterRealm?.endsWith("/adp_stgnot_v2"));
+  assert.ok(cl.storageGrantsRealm?.endsWith("/storage_grants_v2"));
+  assert.ok(cl.ttlShowcaseRealm?.endsWith("/ttl_showcase_v2"));
+  assert.ok(cl.vaultRealm.endsWith("/vault_v2"));
+  assert.ok(cl.swapDeskRealm?.endsWith("/swap_desk_v2"));
+  assert.ok(cl.routerRealm?.endsWith("/router_v3"));
+
   const stgCollTx = cl.buildSupplyCollateralTx({
     caller: ALICE,
     market: { marketId: "mkt_stgnot", collKind: 2, collAsset: "stgnot", collTokenKey: "stgnot" },
     amount: 500_000_000_000n,
   });
   assert.equal(stgCollTx.messages.length, 2);
-  assert.equal(stgCollTx.messages[0]!.value.pkg_path, cl.config.realms.storageVaultV1);
+  assert.equal(stgCollTx.messages[0]!.value.pkg_path, cl.storageVaultRealm);
   assert.equal(stgCollTx.messages[0]!.value.func, "ApproveShares");
   assert.equal(stgCollTx.messages[1]!.value.func, "SupplyCollateral");
+
+  // stGNOT onBehalf != caller auto-populates behalf:<onBehalf>
+  const bob = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5";
+  const stgBehalfTx = cl.buildSupplyCollateralTx({
+    caller: ALICE,
+    onBehalf: bob,
+    market: { marketId: "mkt_stgnot", collKind: 2, collAsset: "stgnot", collTokenKey: "stgnot" },
+    amount: 100_000_000_000n,
+  });
+  assert.equal(stgBehalfTx.messages[1]!.value.args[3], `behalf:${bob}`);
+
+  // Leverage gating + mainnet preset check
+  assert.equal(isLeverageSupportedMarket({ collKind: 2, collAsset: "stgnot", collTokenKey: "stgnot" }), false);
+  assert.equal(isLeverageSupportedMarket({ collKind: 2, collAsset: "allp_v2", collTokenKey: "allp_v2" }), false);
+  assert.equal(isLeverageSupportedMarket({ collKind: 1, collAsset: "weth", collTokenKey: "weth" }), true);
+  assert.throws(() =>
+    cl.buildLeverageLongTx({
+      caller: ALICE,
+      market: { marketId: "mkt_stgnot", collKind: 2, collAsset: "stgnot", collTokenKey: "stgnot" },
+      userCollAmt: 100_000_000n,
+      flashAusdAmt: 100_000_000n,
+      minCollSwapped: 1n,
+      packedObs: "obs",
+    })
+  );
+  assert.equal(NETWORKS.mainnet.chainId, "gnoland-1");
+  assert.equal(NETWORKS.mainnet.namespace, "nym-astro000");
+  assert.equal(NETWORKS.mainnet.realms.ausd, "gno.land/r/nym-astro000/astrousd_beta/ausd");
+  assert.equal(NETWORKS.mainnet.realms.perpLpVault, "gno.land/r/nym-astro000/astroperp_v2/lp_vault");
+  assert.equal(NETWORKS.mainnet.tokens.ausd.symbol, "aUSDb");
+  assert.equal(NETWORKS.mainnet.realms.adpAstroLock, "");
+  assert.equal(NETWORKS.mainnet.realms.mockWeth, "");
+  assert.equal(NETWORKS.mainnet.realms.mockIbcUsdc, "");
 
   const grantRevTx = cl.buildRouteProtocolRevenueTx({ caller: ALICE, leaseId: 4n, amountAusd: 10_000_000n });
   assert.equal(grantRevTx.messages.length, 2);
   assert.equal(grantRevTx.messages[0]!.value.func, "Approve");
-  assert.equal(grantRevTx.messages[1]!.value.pkg_path, cl.config.realms.storageGrantsV1);
+  assert.equal(grantRevTx.messages[1]!.value.pkg_path, cl.storageGrantsRealm);
   assert.equal(grantRevTx.messages[1]!.value.func, "RouteProtocolRevenue");
 
   const dutchSweepTx = cl.buildVaultSweepLeaseTx({ caller: ALICE, leaseId: 4n, maxItems: 25, minBountyAusd: 500_000n, packedObs: "gnot_obs" });
-  assert.equal(dutchSweepTx.messages[0]!.value.pkg_path, cl.config.realms.storageVaultV1);
+  assert.equal(dutchSweepTx.messages[0]!.value.pkg_path, cl.storageVaultRealm);
   assert.deepEqual(dutchSweepTx.messages[0]!.value.args, ["4", "25", "500000", "gnot_obs"]);
 
   const harvestStgTx = cl.buildStGnotHarvestRepayTx({ caller: ALICE, marketId: "mkt_stgnot" });
-  assert.equal(harvestStgTx.messages[0]!.value.pkg_path, cl.config.realms.adpStgnotV1);
+  assert.equal(harvestStgTx.messages[0]!.value.pkg_path, cl.stGnotAdapterRealm);
   assert.equal(harvestStgTx.messages[0]!.value.func, "HarvestAndRepay");
 });

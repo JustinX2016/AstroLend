@@ -8,9 +8,15 @@ export interface Translations {
     earn: string;
     markets: string;
     storagePool: string;
+    storageShort: string;
+    storageDocs: string;
     portfolio: string;
     risk: string;
     docs: string;
+    more: string;
+    riskDesc: string;
+    docsDesc: string;
+    storageDocsDesc: string;
   };
   common: {
     connectWallet: string;

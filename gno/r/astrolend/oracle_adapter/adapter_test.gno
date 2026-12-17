@@ -106,4 +106,33 @@ func TestOracleAdapterSignedVerifyFixedPegAndSafeMode(cur realm, t *testing.T) {
 	if !ora.IsSafeMode("AUSD/USD") {
 		t.Fatal("expected AUSD/USD SafeMode when DepegGuardFeedID is stale")
 	}
+
+	// GOV-H4: Cannot overwrite an existing live feed ("GNOT/USD") with a fixed-peg feed
+	setCtx(Admin(), t0+10)
+	rConv := catchPanic(func() {
+		ConfigureFixedPegFeed(cross(cur), "GNOT/USD", 200_000_000, "", 0)
+	})
+	if errConv, okC := rConv.(error); !okC || !errors.Is(errConv, types.ErrInvalidConfig) {
+		t.Fatalf("GOV-H4 expected ErrInvalidConfig converting live feed to fixed peg, got %v", rConv)
+	}
+	// Modifying FixedUSD8 on existing fixed-peg feed requires 24h timelock
+	rImm := catchPanic(func() {
+		ConfigureFixedPegFeed(cross(cur), "AUSD/USD", 99_000_000, "GNOT/USD", 150_000_000)
+	})
+	if errImm, okI := rImm.(error); !okI || !errors.Is(errImm, types.ErrTimelockNotElapsed) {
+		t.Fatalf("GOV-H4 expected ErrTimelockNotElapsed on direct FixedUSD8 change, got %v", rImm)
+	}
+
+	// MED-01: Local price anchor blocks direct oracle_v2 jump exceeding MaxDevOverrideBp even when obs == ""
+	setCtx(Admin(), t0+20)
+	ConfigureFeed(cross(cur), "GNOT/USD", 3600, 7200, 500) // 5% dev override
+	if cJ, _, okJ := ora.GetPriceUSD8(cross(cur), "GNOT/USD", "AUSD/USD", unitGnot200T0); !okJ || cJ != 200_000_000 {
+		t.Fatalf("expected GNOT/USD anchored at $2.00, got (%d, %v)", cJ, okJ)
+	}
+	// Simulate oracle_v2 resting at $2.00 while adapter-local accepted anchor was $1.50 (+33% > 5% dev):
+	// obs == "" MUST be rejected by adapter-local anchor!
+	lastAcceptedPrices.Set("GNOT/USD", &priceAnchor{Price: 150_000_000, Timestamp: t0 + 15})
+	if _, _, okBypass := ora.GetPriceUSD8(cross(cur), "GNOT/USD", "AUSD/USD", ""); okBypass {
+		t.Fatal("MED-01 regression: obs == \"\" bypassed MaxDevOverrideBp against adapter-local anchor")
+	}
 }

@@ -1,4 +1,4 @@
-export type NetworkId = "onyx" | "local";
+export type NetworkId = "mainnet" | "onyx" | "local";
 export type AssetKind = 0 | 1 | 2; // 0 = NativeUgnot, 1 = GRC20, 2 = CustomAdapter
 export type Amount = bigint | number | string;
 
@@ -34,11 +34,20 @@ export interface AstroLendRealms {
   ttlDemo?: string;
   ttlDemoV2?: string;
   ttlDemoV1?: string;
+  bountyDutchV2?: string;
   bountyDutchV1?: string;
+  storageVault?: string;
+  storageVaultV2?: string;
   storageVaultV1?: string;
+  adpStgnot?: string;
+  adpStgnotV2?: string;
   adpStgnotV1?: string;
+  storageGrants?: string;
+  storageGrantsV2?: string;
   storageGrantsV1?: string;
   storageRegistry?: string;
+  ttlShowcase?: string;
+  ttlShowcaseV2?: string;
   ttlShowcaseV1?: string;
   perpLpVault?: string;
   perpEngine?: string;
@@ -83,6 +92,8 @@ export interface DeploymentManifest {
   namespace?: string;
   prefix?: string;
   ausdPrefix?: string;
+  ausdSymbol?: string;
+  ausdName?: string;
   perpPrefix?: string;
   oracleNamespace?: string;
   perpNamespace?: string;
@@ -487,6 +498,8 @@ export interface PullOptions {
   maxAgeSec?: number;
   minSigners?: number;
   nowUnixSec?: number;
+  expectedChainId?: string;
+  expectedRealmPath?: string;
 }
 
 export interface PoRReserve {

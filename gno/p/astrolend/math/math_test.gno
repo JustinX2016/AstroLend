@@ -141,3 +141,21 @@ func TestVaultDualFeesZeroDoubleDipping(t *testing.T) {
 		t.Fatalf("loss case: mgmt=%d perf=%d", mgmtLoss, perfLoss)
 	}
 }
+
+func TestQuoteSeizeFromRepayDustNo2xBonus(t *testing.T) {
+	// 1 wei repaid of $1 loan asset vs $1 collateral (same decimals): MUST NOT grant 2x (ceil(1.15)=2).
+	seized, ok := QuoteSeizeFromRepay(1, 1_00000000, 1_00000000, 6, 6, 4000)
+	if !ok || seized != 1 {
+		t.Fatalf("MED-03 regression: 1-wei dust repay seized=%d (ok=%v), want 1", seized, ok)
+	}
+	// 1 wei repaid of 6-dec $1 loan vs 9-dec $0.10 collateral -> 1 * 1.15 * 10 * 1e3 = 11_500 ugnot
+	seizedGnot, ok2 := QuoteSeizeFromRepay(1, 10_000_000, 100_000_000, 9, 6, 4000)
+	if !ok2 || seizedGnot != 11_500 {
+		t.Fatalf("cross-dec dust seize = %d (ok=%v), want 11500", seizedGnot, ok2)
+	}
+	// UtilizationAndError with totalSupply == 0 && totalBorrow > 0 -> WAD
+	u, _ := UtilizationAndError(0, 100, 900_000_000_000_000_000)
+	if u != fp.WAD {
+		t.Fatalf("expected WAD util on zero supply with debt, got %d", u)
+	}
+}

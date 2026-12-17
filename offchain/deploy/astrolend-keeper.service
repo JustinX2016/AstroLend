@@ -1,5 +1,5 @@
 [Unit]
-Description=AstroLend Keeper Service (Gno.land Onyx - astrolend_v2)
+Description=AstroLend Keeper Service
 After=network-online.target astrooracle-api.service
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -16,9 +16,14 @@ Restart=always
 RestartSec=3
 TimeoutStartSec=45s
 MemoryMax=512M
+UMask=0077
 NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ProtectSystem=strict
 ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
 PrivateTmp=true
 ReadOnlyPaths=/opt/astrolend
 ReadWritePaths=/opt/astrolend/keeper-data

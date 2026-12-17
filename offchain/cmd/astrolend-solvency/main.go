@@ -24,17 +24,19 @@ func envOr(k, def string) string {
 }
 
 func main() {
-	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", "https://rpc.onyx.testnets.gno.land:443"), "comma-separated Gno RPC endpoints")
-	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v3/core_v1"), "core_v1 realm path")
-	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v3/vault_v2"), "vault realm path")
-	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v3/oracle_adapter"), "oracle_adapter realm path")
+	devDefaults := flag.Bool("dev-defaults", false, "allow onyx dev default rpc/chain-id/core paths when env vars are unset")
+	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", ""), "comma-separated Gno RPC endpoints")
+	chainID := flag.String("chain-id", envOr("ASTROLEND_CHAIN_ID", ""), "chain id")
+	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", ""), "core_v1 realm path")
+	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", ""), "vault realm path")
+	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", ""), "oracle_adapter realm path")
 	swapDeskRealm := flag.String("swap-desk", envOr("ASTROLEND_SWAP_DESK_REALM", ""), "swap_desk_v2 realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
-	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v2 realm path")
-	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v1 realm path")
-	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v1 realm path")
-	storageGrantsRealm := flag.String("storage-grants", envOr("ASTROLEND_STORAGE_GRANTS_REALM", ""), "storage_grants_v1 realm path")
-	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"), "por_v2 realm path")
+	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool realm path (deprecated)")
+	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v2 realm path")
+	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v2 realm path")
+	storageGrantsRealm := flag.String("storage-grants", envOr("ASTROLEND_STORAGE_GRANTS_REALM", ""), "storage_grants_v2 realm path")
+	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", ""), "por_v2 realm path")
 	reservesCSV := flag.String("reserves", envOr("ASTROLEND_POR_RESERVES", "WETH_BRIDGE,IBCUSDC_BRIDGE"), "comma-separated required PoR reserve IDs")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_SOLVENCY_LISTEN", "127.0.0.1:8196"), "HTTP listen address")
 	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "https://lend.astroteam.site"), "CORS Access-Control-Allow-Origin")
@@ -42,6 +44,21 @@ func main() {
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "[astrolend-solvency] ", log.LstdFlags)
+
+	if *devDefaults {
+		if *rpcCSV == "" {
+			*rpcCSV = "https://rpc.onyx.testnets.gno.land:443"
+		}
+		if *chainID == "" {
+			*chainID = "onyx-1"
+		}
+		if *coreRealm == "" {
+			*coreRealm = "gno.land/r/astrolend/core_v1"
+		}
+	}
+	if strings.TrimSpace(*rpcCSV) == "" || strings.TrimSpace(*chainID) == "" || strings.TrimSpace(*coreRealm) == "" {
+		logger.Fatalf("missing required configuration: set ASTROLEND_GNO_RPC, ASTROLEND_CHAIN_ID, and ASTROLEND_CORE_REALM (or pass -dev-defaults)")
+	}
 
 	gnoCl, err := gno.NewClient(strings.Split(*rpcCSV, ","), 10*time.Second)
 	if err != nil {

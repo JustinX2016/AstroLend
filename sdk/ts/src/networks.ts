@@ -5,6 +5,11 @@ export const DEFAULT_ASTROLEND_PREFIX = "astrolend_v3";
 export const DEFAULT_AUSD_PREFIX = "ausd_v3";
 export const DEFAULT_PERP_PREFIX = "astroperp_v3";
 
+export const MAINNET_NAMESPACE = "nym-astro000";
+export const MAINNET_ASTROLEND_PREFIX = "astrolend_beta";
+export const MAINNET_AUSD_PREFIX = "astrousd_beta";
+export const MAINNET_PERP_PREFIX = "astroperp_v2";
+
 const MANIFEST_REALM_RE = /^gno\.land\/r(\/[A-Za-z0-9_.\-]+)+$/;
 
 export function buildRealmsForNamespace(
@@ -47,12 +52,21 @@ export function buildRealmsForNamespace(
     ttlDemo: `${ast}/ttl_demo_v2`,
     ttlDemoV2: `${ast}/ttl_demo_v2`,
     ttlDemoV1: `${ast}/ttl_demo_v1`,
+    bountyDutchV2: `${ast}/bounty_dutch_v2`,
     bountyDutchV1: `${ast}/bounty_dutch_v1`,
-    storageVaultV1: `${ast}/storage_vault_v1`,
-    adpStgnotV1: `${ast}/adp_stgnot_v1`,
-    storageGrantsV1: `${ast}/storage_grants_v1`,
+    storageVault: `${ast}/storage_vault_v2`,
+    storageVaultV2: `${ast}/storage_vault_v2`,
+    storageVaultV1: `${ast}/storage_vault_v2`,
+    adpStgnot: `${ast}/adp_stgnot_v2`,
+    adpStgnotV2: `${ast}/adp_stgnot_v2`,
+    adpStgnotV1: `${ast}/adp_stgnot_v2`,
+    storageGrants: `${ast}/storage_grants_v2`,
+    storageGrantsV2: `${ast}/storage_grants_v2`,
+    storageGrantsV1: `${ast}/storage_grants_v2`,
     storageRegistry: `${ast}/storage_registry`,
-    ttlShowcaseV1: `${ast}/ttl_showcase_v1`,
+    ttlShowcase: `${ast}/ttl_showcase_v2`,
+    ttlShowcaseV2: `${ast}/ttl_showcase_v2`,
+    ttlShowcaseV1: `${ast}/ttl_showcase_v2`,
     oracleV2: `${oraBase}/oracle_v2`,
     porV2: `${oraBase}/por_v2`,
     ausd: `${ausdBase}/ausd`,
@@ -67,17 +81,20 @@ export function buildRealmsForNamespace(
 
 export function buildDefaultTokens(
   realms: ReturnType<typeof buildRealmsForNamespace>,
-  regKeys?: Record<string, string>
+  regKeys?: Record<string, string>,
+  tokenOverrides?: { ausdSymbol?: string; ausdName?: string }
 ): Record<string, TokenConfig> {
+  const ausdSymbol = tokenOverrides?.ausdSymbol?.trim() || "aUSD";
+  const ausdName = tokenOverrides?.ausdName?.trim() || "Astro USD";
   return {
     ausd: {
       id: "ausd",
-      symbol: "aUSD",
-      name: "Astro USD",
+      symbol: ausdSymbol,
+      name: ausdName,
       decimals: 6,
       kind: 1,
       realmPath: realms.ausd,
-      registryKey: regKeys?.ausd ?? `${realms.ausd}.aUSD`,
+      registryKey: regKeys?.ausd ?? `${realms.ausd}.${ausdSymbol}`,
       oracleFeedId: "AUSD/USD",
     },
     ugnot: {
@@ -158,7 +175,7 @@ export function buildDefaultTokens(
       name: "Liquid Staked Storage GNOT",
       decimals: 9,
       kind: 2,
-      realmPath: realms.storageVaultV1 ?? "",
+      realmPath: realms.storageVault ?? realms.storageVaultV2 ?? realms.storageVaultV1 ?? "",
       registryKey: "stgnot",
       oracleFeedId: "STGNOT/USD",
     },
@@ -166,6 +183,48 @@ export function buildDefaultTokens(
 }
 
 export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig {
+  if (id === "mainnet") {
+    const baseRealms = buildRealmsForNamespace(
+      MAINNET_NAMESPACE,
+      MAINNET_ASTROLEND_PREFIX,
+      MAINNET_AUSD_PREFIX,
+      MAINNET_NAMESPACE,
+      MAINNET_NAMESPACE,
+      MAINNET_PERP_PREFIX,
+      MAINNET_NAMESPACE
+    );
+    const realms = {
+      ...baseRealms,
+      mockWeth: "",
+      mockIbcUsdc: "",
+      storagePool: "",
+      storagePoolV2: "",
+      storagePoolV1: "",
+      adpAstroLock: "",
+      adpAstroLockV2: "",
+      adpAstroLockV1: "",
+      astroswap: "",
+    };
+    return {
+      id: "mainnet",
+      label: "Gno.land Mainnet",
+      chainId: "gnoland-1",
+      rpcUrl: "https://rpc.gno.land:443",
+      gnowebUrl: "https://gno.land",
+      oraclePullUrl: "https://www.astroteam.site/api/pull",
+      oraclePorUrl: "https://www.astroteam.site/api/por",
+      namespace: MAINNET_NAMESPACE,
+      prefix: MAINNET_ASTROLEND_PREFIX,
+      ausdPrefix: MAINNET_AUSD_PREFIX,
+      perpPrefix: MAINNET_PERP_PREFIX,
+      realms,
+      tokens: buildDefaultTokens(realms, undefined, {
+        ausdSymbol: "aUSDb",
+        ausdName: "Astro USD Beta",
+      }),
+    };
+  }
+
   if (id === "local") {
     const realms = {
       coreV1: "gno.land/r/astrolend/core_v1",
@@ -194,12 +253,21 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       ttlDemo: "gno.land/r/astrolend/ttl_demo_v2",
       ttlDemoV2: "gno.land/r/astrolend/ttl_demo_v2",
       ttlDemoV1: "gno.land/r/astrolend/ttl_demo_v1",
+      bountyDutchV2: "gno.land/r/astrolend/bounty_dutch_v2",
       bountyDutchV1: "gno.land/r/astrolend/bounty_dutch_v1",
-      storageVaultV1: "gno.land/r/astrolend/storage_vault_v1",
-      adpStgnotV1: "gno.land/r/astrolend/adp_stgnot_v1",
-      storageGrantsV1: "gno.land/r/astrolend/storage_grants_v1",
+      storageVault: "gno.land/r/astrolend/storage_vault_v2",
+      storageVaultV2: "gno.land/r/astrolend/storage_vault_v2",
+      storageVaultV1: "gno.land/r/astrolend/storage_vault_v2",
+      adpStgnot: "gno.land/r/astrolend/adp_stgnot_v2",
+      adpStgnotV2: "gno.land/r/astrolend/adp_stgnot_v2",
+      adpStgnotV1: "gno.land/r/astrolend/adp_stgnot_v2",
+      storageGrants: "gno.land/r/astrolend/storage_grants_v2",
+      storageGrantsV2: "gno.land/r/astrolend/storage_grants_v2",
+      storageGrantsV1: "gno.land/r/astrolend/storage_grants_v2",
       storageRegistry: "gno.land/r/astrolend/storage_registry",
-      ttlShowcaseV1: "gno.land/r/astrolend/ttl_showcase_v1",
+      ttlShowcase: "gno.land/r/astrolend/ttl_showcase_v2",
+      ttlShowcaseV2: "gno.land/r/astrolend/ttl_showcase_v2",
+      ttlShowcaseV1: "gno.land/r/astrolend/ttl_showcase_v2",
       oracleV2: "gno.land/r/astrooracle/oracle_v2",
       porV2: "gno.land/r/astrooracle/por_v2",
       ausd: "gno.land/r/ausd/ausd",
@@ -243,6 +311,12 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
   };
 }
 
+export const NETWORKS: Record<NetworkId, AstroLendNetworkConfig> = {
+  mainnet: getNetworkPreset("mainnet"),
+  onyx: getNetworkPreset("onyx"),
+  local: getNetworkPreset("local"),
+};
+
 function sanitizeHttpUrl(raw: string | undefined, fallback: string): string {
   const s = (raw ?? "").trim();
   if (!s) return fallback;
@@ -273,7 +347,11 @@ export function applyDeploymentManifest(
   const overrideRealms: Record<string, string> = {};
   if (manifest.realms) {
     for (const [k, v] of Object.entries(manifest.realms)) {
-      if (typeof v !== "string" || !v) continue;
+      if (typeof v !== "string") continue;
+      if (v === "") {
+        overrideRealms[k] = "";
+        continue;
+      }
       if (!MANIFEST_REALM_RE.test(v)) {
         throw new Error(`unsafe realm path in manifest (${k}): "${v}"`);
       }
@@ -291,6 +369,9 @@ export function applyDeploymentManifest(
     ausdPrefix,
     perpPrefix,
     realms,
-    tokens: buildDefaultTokens(realms, manifest.registryKeys),
+    tokens: buildDefaultTokens(realms, manifest.registryKeys, {
+      ausdSymbol: manifest.ausdSymbol ?? base.tokens?.ausd?.symbol,
+      ausdName: manifest.ausdName ?? base.tokens?.ausd?.name,
+    }),
   };
 }

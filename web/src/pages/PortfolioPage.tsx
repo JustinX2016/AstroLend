@@ -5,47 +5,49 @@ import {
   ArrowUpRight,
   Clock,
   Eye,
+  HardDrive,
+  HelpCircle,
   Layers,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Wallet,
   Zap,
 } from "lucide-react";
 import {
-  borrowRateToAprBps,
-  collateralValueInLoan,
   formatBpsPct,
   formatUnits,
   formatUsd8,
-  healthFactorWad,
   isGnoAddress,
-  liquidationPriceUsd8,
-  projectedVaultApyBps,
-  supplyAprBps,
-  toAssetsDown,
-  toAssetsUp,
-  utilizationBps,
+  isLeverageSupportedMarket,
 } from "@astrolend/sdk";
+import { ProductGuideModal } from "../components/ProductGuides";
 import { Badge, Card, StatTile, shortAddr } from "../components/ui";
 import { useI18n } from "../lib/i18n";
+import { DAPP_METRICS_COPY } from "../lib/i18n/dappMetricsCopy";
+import { USER_GUIDES } from "../lib/i18n/userGuidesData";
 import { useApp } from "../lib/useProtocolData";
+import { useUserMetrics } from "../lib/useUserMetrics";
 import type { ActionTab } from "./MarketsPage";
 
 export function PortfolioPage({
   onOpenMarket,
   onOpenEarn,
+  onOpenStorage,
+  onOpenGuides,
 }: {
   onOpenMarket: (marketId: string, tab?: ActionTab) => void;
   onOpenEarn: () => void;
+  onOpenStorage?: () => void;
+  onOpenGuides?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const copy = DAPP_METRICS_COPY[locale] ?? DAPP_METRICS_COPY.en;
+  const guideCopy = USER_GUIDES[locale] ?? USER_GUIDES.en;
   const {
     net,
     client,
     adena,
-    markets,
-    vault,
-    pricesUsd8,
     positions,
     balances,
     stGnotPendingYield,
@@ -56,10 +58,13 @@ export function PortfolioPage({
     requestTx,
     routerActive,
   } = useApp();
+  const metrics = useUserMetrics();
 
   const [watchInput, setWatchInput] = useState(watchAddr ?? "");
   const [watchErr, setWatchErr] = useState<string | null>(null);
   const [watchLoading, setWatchLoading] = useState(false);
+  const [showZeroBalances, setShowZeroBalances] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const loadWatchAddress = useCallback(
     async (addr: string) => {
@@ -82,144 +87,28 @@ export function PortfolioPage({
     [setWatchAddr, t.portfolio.invalidAddr]
   );
 
-  const effectiveAddr = watchAddr ?? (adena.connected ? adena.address : null);
+  const { effectiveAddr, priceOf, toUsd8, ausdPx } = metrics;
   const activeBalances = balances;
-  const activePositions = positions;
-
-  const priceOf = (feed: string): bigint => {
-    const px = pricesUsd8[feed];
-    if (px !== undefined && px > 0n) return px;
-    return feed.includes("AUSD") ? 100_000_000n : 0n;
-  };
-  const toUsd8 = (amt: bigint, decimals: number, priceUsd8: bigint): bigint =>
-    amt > 0n && priceUsd8 > 0n ? collateralValueInLoan(amt, priceUsd8, 100_000_000n, decimals, 8) : 0n;
-
-  const supplyApyByMkt: Record<string, number> = {};
-  for (const m of markets) {
-    const util = utilizationBps(m.totalSupplyAssets, m.totalBorrowAssets);
-    const bApr = borrowRateToAprBps(m.borrowRatePerSecWad);
-    supplyApyByMkt[m.marketId] = supplyAprBps(bApr, util, m.feeBps);
-  }
-
-  const vaultApyBps = vault
-    ? projectedVaultApyBps(
-        vault.allocations.map((a) => ({
-          allocatedAssets: a.allocatedAssets,
-          supplyAprBps: supplyApyByMkt[a.marketId] ?? 0,
-        })),
-        vault.totalAssets,
-        vault.mgmtFeeBps,
-        vault.perfFeeBps
-      )
-    : 0;
-
-  const ausdPx = priceOf("AUSD/USD");
-  const vaultUnderlyingAusd =
-    vault && activeBalances.alAusd > 0n
-      ? toAssetsDown(activeBalances.alAusd, vault.totalAssets, vault.totalSupply)
-      : 0n;
-  const vaultUnderlyingUsd8 = toUsd8(vaultUnderlyingAusd, 6, ausdPx);
-
-  const directSupplyRows = markets
-    .map((m) => {
-      const pos = activePositions[m.marketId];
-      if (!pos || pos.supplyShares <= 0n) return null;
-      const assets = toAssetsDown(pos.supplyShares, m.totalSupplyAssets, m.totalSupplyShares);
-      const usd8 = toUsd8(assets, m.loanDecimals, priceOf(m.loanFeedId));
-      const aprBps = supplyApyByMkt[m.marketId] ?? 0;
-      return { market: m, assets, usd8, aprBps };
-    })
-    .filter((r): r is NonNullable<typeof r> => r !== null);
-
-  const borrowRows = markets
-    .map((m) => {
-      const pos = activePositions[m.marketId];
-      if (!pos || (pos.collateral === 0n && pos.borrowShares === 0n)) return null;
-      const collPx = priceOf(m.collFeedId);
-      const loanPx = priceOf(m.loanFeedId);
-      const debtAssets = toAssetsUp(pos.borrowShares, m.totalBorrowAssets, m.totalBorrowShares);
-      const collUsd8 = toUsd8(pos.collateral, m.collDecimals, collPx);
-      const debtUsd8 = toUsd8(debtAssets, m.loanDecimals, loanPx);
-      const hfObj =
-        collPx > 0n && loanPx > 0n
-          ? healthFactorWad(
-              pos.collateral,
-              collPx,
-              loanPx,
-              m.collDecimals,
-              m.loanDecimals,
-              m.lltvBps,
-              m.totalBorrowAssets,
-              m.totalBorrowShares,
-              pos.borrowShares
-            )
-          : { hfWad: 0n, maxBorrow: 0n, curBorrow: debtAssets };
-      const hfNum =
-        pos.borrowShares === 0n
-          ? Infinity
-          : collPx > 0n && loanPx > 0n
-          ? Number(hfObj.hfWad) / 1e18
-          : NaN;
-      const liqPxUsd8 =
-        pos.borrowShares > 0n && loanPx > 0n
-          ? liquidationPriceUsd8(pos.collateral, debtAssets, loanPx, m.collDecimals, m.loanDecimals, m.lltvBps)
-          : 0n;
-      const bufferPct =
-        collPx > 0n && liqPxUsd8 > 0n
-          ? Number(((collPx - liqPxUsd8) * 10_000n) / collPx) / 100
-          : null;
-      const equityUsd8 = collUsd8 > debtUsd8 ? collUsd8 - debtUsd8 : 0n;
-      const estLev =
-        debtUsd8 > 0n && equityUsd8 > 0n ? Number((collUsd8 * 100n) / equityUsd8) / 100 : null;
-      const borrowAprBps = borrowRateToAprBps(m.borrowRatePerSecWad);
-      return {
-        market: m,
-        pos,
-        collPx,
-        debtAssets,
-        collUsd8,
-        debtUsd8,
-        hfNum,
-        liqPxUsd8,
-        bufferPct,
-        estLev,
-        borrowAprBps,
-      };
-    })
-    .filter((r): r is NonNullable<typeof r> => r !== null);
 
   const walletTiles = [
     { symbol: "GNOT", amount: activeBalances.ugnot, decimals: 6, usd8: toUsd8(activeBalances.ugnot, 6, priceOf("GNOT/USD")) },
-    { symbol: "stGNOT", amount: activeBalances.stgnot ?? 0n, decimals: 9, usd8: toUsd8(activeBalances.stgnot ?? 0n, 9, priceOf("STGNOT/USD")) },
+    { symbol: "stGNOT", amount: activeBalances.stgnot ?? 0n, decimals: 9, usd8: toUsd8(activeBalances.stgnot ?? 0n, 9, metrics.stGnotPriceUsd8) },
     { symbol: "aUSD", amount: activeBalances.ausd, decimals: 6, usd8: toUsd8(activeBalances.ausd, 6, ausdPx) },
-    { symbol: "alAUSD", amount: activeBalances.alAusd, decimals: 9, usd8: vaultUnderlyingUsd8 },
+    { symbol: "alAUSD", amount: activeBalances.alAusd, decimals: 9, usd8: metrics.vaultUnderlyingUsd8 },
     { symbol: "wETH", amount: activeBalances.weth, decimals: 8, usd8: toUsd8(activeBalances.weth, 8, priceOf("ETH/USD")) },
     { symbol: "sALP", amount: activeBalances.salp, decimals: 6, usd8: toUsd8(activeBalances.salp, 6, priceOf("SALP/USD")) },
     { symbol: "ALP", amount: activeBalances.alp, decimals: 6, usd8: toUsd8(activeBalances.alp, 6, priceOf("ALP/USD")) },
     { symbol: "ALLP", amount: activeBalances.allp, decimals: 6, usd8: toUsd8(activeBalances.allp, 6, priceOf("ALLP/USD")) },
   ];
+  const nonZeroWalletCount = walletTiles.filter((w) => w.amount > 0n).length;
+  const visibleWalletTiles = showZeroBalances ? walletTiles : walletTiles.filter((w) => w.amount > 0n);
 
-  const totalSuppliedUsd8 =
-    vaultUnderlyingUsd8 + directSupplyRows.reduce((acc, r) => acc + r.usd8, 0n);
-  const totalCollUsd8 = borrowRows.reduce((acc, r) => acc + r.collUsd8, 0n);
-  const totalDebtUsd8 = borrowRows.reduce((acc, r) => acc + r.debtUsd8, 0n);
-  const netWorthSignedUsd8 = totalSuppliedUsd8 + totalCollUsd8 - totalDebtUsd8;
-  const netWorthDisplay = netWorthSignedUsd8 > 0n ? formatUsd8(netWorthSignedUsd8) : "$0.00";
-
-  let weightedYieldBpsUsd8 = vaultUnderlyingUsd8 * BigInt(vaultApyBps);
-  for (const s of directSupplyRows) {
-    weightedYieldBpsUsd8 += s.usd8 * BigInt(s.aprBps);
-  }
-  for (const b of borrowRows) {
-    weightedYieldBpsUsd8 -= b.debtUsd8 * BigInt(b.borrowAprBps);
-  }
-  const equityBaseUsd8 = totalSuppliedUsd8 + (totalCollUsd8 > totalDebtUsd8 ? totalCollUsd8 - totalDebtUsd8 : 0n);
-  const netPortfolioApyBps =
-    equityBaseUsd8 > 0n ? Number(weightedYieldBpsUsd8 / equityBaseUsd8) : 0;
-
-  const openDebts = borrowRows.filter((b) => b.pos.borrowShares > 0n && Number.isFinite(b.hfNum));
-  const lowestHf =
-    openDebts.length === 0 ? Infinity : Math.min(...openDebts.map((b) => b.hfNum));
+  const hasStorageEarning =
+    metrics.storageStakedGnot > 0n || activeBalances.stgnot > 0n || metrics.claimableYieldAusd > 0n;
+  const hasAnyEarningRow =
+    activeBalances.alAusd > 0n || metrics.directSupplyRows.length > 0 || hasStorageEarning;
+  const netWorthDisplay = metrics.netWorthUsd8 > 0n ? formatUsd8(metrics.netWorthUsd8) : "$0.00";
+  const hasPos = Object.keys(positions).length > 0;
 
   return (
     <div className="space-y-8 pb-16">
@@ -291,6 +180,13 @@ export function PortfolioPage({
               <Eye size={14} className="text-[#0B63F6]" /> {t.portfolio.previewDemoBtn}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="btn-ghost px-3 py-2 text-xs"
+          >
+            <HelpCircle size={14} className="text-[#0B63F6]" /> {guideCopy.guideBtnLabel}
+          </button>
         </div>
       </div>
 
@@ -326,25 +222,52 @@ export function PortfolioPage({
       {/* KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile
+          tone="brand"
           label={t.portfolio.kpiNetWorth}
+          highlight={`Net APY ${formatBpsPct(metrics.netPortfolioApyBps)}`}
           value={netWorthDisplay}
-          sub={`${t.portfolio.netPortfolioApy}: ${formatBpsPct(netPortfolioApyBps)}`}
-        />
-        <StatTile label={t.portfolio.kpiTotalSupplied} value={formatUsd8(totalSuppliedUsd8)} />
-        <StatTile
-          label={t.portfolio.kpiTotalDebt}
-          value={formatUsd8(totalDebtUsd8)}
-          sub={`${openDebts.length} active position(s)`}
+          sub={hasPos || metrics.totalEarningUsd8 > 0n ? `${t.portfolio.netPortfolioApy}: ${formatBpsPct(metrics.netPortfolioApyBps)}` : undefined}
         />
         <StatTile
-          label={t.portfolio.kpiLowestHf}
-          value={Number.isFinite(lowestHf) ? lowestHf.toFixed(2) : "∞"}
+          tone="ok"
+          label={copy.earningValue}
+          highlight={metrics.totalEstAnnualYieldUsd8 > 0n ? `+${formatUsd8(metrics.totalEstAnnualYieldUsd8)} ${copy.perYear}` : undefined}
+          value={formatUsd8(metrics.totalEarningUsd8)}
           sub={
-            !Number.isFinite(lowestHf) || lowestHf >= 1.35
+            metrics.claimableYieldAusd > 0n
+              ? `${copy.claimableYield}: +${formatUnits(metrics.claimableYieldAusd, 6, 4)} aUSD`
+              : metrics.totalEstAnnualYieldUsd8 > 0n
+                ? `~${formatUsd8(metrics.totalEstAnnualYieldUsd8 / 12n)} ${copy.perMonth}`
+                : t.portfolio.kpiTotalSupplied
+          }
+        />
+        <StatTile
+          tone={metrics.totalDebtUsd8 > 0n ? "danger" : "default"}
+          label={t.portfolio.kpiTotalDebt}
+          highlight={metrics.annualBorrowCostUsd8 > 0n ? `-${formatUsd8(metrics.annualBorrowCostUsd8)} ${copy.perYear}` : undefined}
+          value={formatUsd8(metrics.totalDebtUsd8)}
+          sub={
+            metrics.totalDebtUsd8 > 0n
+              ? `${metrics.activeDebtCount} active position(s)`
+              : copy.debtFree
+          }
+        />
+        <StatTile
+          tone={
+            !Number.isFinite(metrics.lowestHf) || metrics.lowestHf >= 1.35
+              ? "ok"
+              : metrics.lowestHf >= 1.05
+                ? "warn"
+                : "danger"
+          }
+          label={t.portfolio.kpiLowestHf}
+          value={Number.isFinite(metrics.lowestHf) ? metrics.lowestHf.toFixed(2) : "∞"}
+          sub={
+            !Number.isFinite(metrics.lowestHf) || metrics.lowestHf >= 1.35
               ? t.common.healthy
-              : lowestHf >= 1.05
-              ? t.common.caution
-              : t.common.danger
+              : metrics.lowestHf >= 1.05
+                ? t.common.caution
+                : t.common.danger
           }
         />
       </div>
@@ -356,25 +279,25 @@ export function PortfolioPage({
             <Zap size={18} className="text-[#0B63F6]" />
             <h2 className="text-lg font-bold text-slate-900">{t.portfolio.borrowPositionsTitle}</h2>
           </div>
-          <Badge tone="info">{borrowRows.length}</Badge>
+          <Badge tone={metrics.activeDebtCount > 0 ? "danger" : "info"}>{metrics.borrowRows.length}</Badge>
         </div>
 
-        {borrowRows.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
+        {metrics.borrowRows.length === 0 ? (
+          <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-center text-xs text-slate-500">
             {t.portfolio.borrowPositionsEmpty}
           </p>
         ) : (
           <div className="mt-5 space-y-4">
-            {borrowRows.map((row) => {
+            {metrics.borrowRows.map((row) => {
               const m = row.market;
               const hfTone =
                 row.pos.borrowShares === 0n || row.hfNum >= 1.35
                   ? "ok"
                   : !Number.isFinite(row.hfNum)
-                  ? "muted"
-                  : row.hfNum >= 1.05
-                  ? "warn"
-                  : "danger";
+                    ? "muted"
+                    : row.hfNum >= 1.05
+                      ? "warn"
+                      : "danger";
               return (
                 <div
                   key={m.marketId}
@@ -387,6 +310,11 @@ export function PortfolioPage({
                       </span>
                       <Badge tone="muted">LLTV {(m.lltvBps / 100).toFixed(0)}%</Badge>
                       {m.collKind === 2 && <Badge tone="info">AstroPerp LP</Badge>}
+                      {m.loanAsset === "ausd" && !isLeverageSupportedMarket(m) && (
+                        <Badge tone="info">
+                          {m.collAsset.toLowerCase().startsWith("stgnot") ? "Self-Repaying stGNOT" : "Self-Repaying LP"}
+                        </Badge>
+                      )}
                       {row.estLev && row.estLev > 1.05 && (
                         <Badge tone="info">{row.estLev.toFixed(2)}x</Badge>
                       )}
@@ -399,8 +327,8 @@ export function PortfolioPage({
                           {row.pos.borrowShares === 0n
                             ? "∞"
                             : Number.isFinite(row.hfNum)
-                            ? row.hfNum.toFixed(2)
-                            : "—"}
+                              ? row.hfNum.toFixed(2)
+                              : "—"}
                         </span>
                       </Badge>
                     </div>
@@ -417,11 +345,12 @@ export function PortfolioPage({
 
                     <div>
                       <div className="label">{t.portfolio.debtCol}</div>
-                      <div className="num mt-1 text-base font-bold text-slate-900">
+                      <div className={`num mt-1 text-lg font-extrabold ${row.debtAssets > 0n ? "text-rose-700" : "text-slate-900"}`}>
                         {formatUnits(row.debtAssets, m.loanDecimals, 2)} {m.loanAsset.toUpperCase()}
                       </div>
-                      <div className="num text-xs text-slate-500">
+                      <div className="num text-xs font-medium text-rose-600">
                         {formatUsd8(row.debtUsd8)} · {formatBpsPct(row.borrowAprBps)} APR
+                        {row.estAnnualCostUsd8 > 0n ? ` · -${formatUsd8(row.estAnnualCostUsd8)} ${copy.perYear}` : ""}
                       </div>
                     </div>
 
@@ -455,7 +384,7 @@ export function PortfolioPage({
                           {t.storagePool.suite.harvestStgnotBtn}
                         </button>
                       )}
-                      {row.pos.borrowShares > 0n && m.loanAsset === "ausd" && (
+                      {row.pos.borrowShares > 0n && m.loanAsset === "ausd" && isLeverageSupportedMarket(m) && (
                         <button
                           type="button"
                           disabled={!routerActive}
@@ -481,7 +410,7 @@ export function PortfolioPage({
                       >
                         {t.portfolio.quickAddColl}
                       </button>
-                      {m.loanAsset === "ausd" && (
+                      {m.loanAsset === "ausd" && isLeverageSupportedMarket(m) && (
                         <button
                           type="button"
                           onClick={() => onOpenMarket(m.marketId, "leverage")}
@@ -501,15 +430,20 @@ export function PortfolioPage({
 
       {/* Earning Vaults & Direct Supplies */}
       <Card>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Layers size={18} className="text-[#0B63F6]" />
             <h2 className="text-lg font-bold text-slate-900">{t.portfolio.earningTitle}</h2>
           </div>
+          {metrics.totalEstAnnualYieldUsd8 > 0n && (
+            <Badge tone="ok">
+              +{formatUsd8(metrics.totalEstAnnualYieldUsd8)} {copy.perYear}
+            </Badge>
+          )}
         </div>
 
-        {activeBalances.alAusd === 0n && directSupplyRows.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
+        {!hasAnyEarningRow ? (
+          <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-center text-xs text-slate-500">
             {t.portfolio.earningEmpty}
           </p>
         ) : (
@@ -519,12 +453,17 @@ export function PortfolioPage({
                 <div>
                   <div className="font-bold text-slate-900">{t.portfolio.primeVaultRow}</div>
                   <div className="num mt-0.5 text-xs text-slate-500">
-                    {formatUnits(activeBalances.alAusd, 9, 4)} alAUSD → {formatUnits(vaultUnderlyingAusd, 6, 2)} aUSD (
-                    {formatUsd8(vaultUnderlyingUsd8)})
+                    {formatUnits(activeBalances.alAusd, 9, 4)} alAUSD → {formatUnits(metrics.vaultUnderlyingAusd, 6, 2)} aUSD (
+                    {formatUsd8(metrics.vaultUnderlyingUsd8)})
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <Badge tone="ok">{formatBpsPct(vaultApyBps)} APY</Badge>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="text-right">
+                    <Badge tone="ok">{formatBpsPct(metrics.vaultApyBps)} APY</Badge>
+                    <div className="num mt-0.5 text-[11px] font-bold text-emerald-700">
+                      +{formatUsd8(metrics.vaultAnnualYieldUsd8)} {copy.perYear}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={onOpenEarn}
@@ -535,7 +474,48 @@ export function PortfolioPage({
                 </div>
               </div>
             )}
-            {directSupplyRows.map((row) => (
+
+            {hasStorageEarning && (
+              <div className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div>
+                  <div className="flex items-center gap-2 font-bold text-slate-900">
+                    <HardDrive size={15} className="text-[#0B63F6]" />
+                    <span>{copy.storageRowLabel}</span>
+                  </div>
+                  <div className="num mt-0.5 text-xs text-slate-500">
+                    {formatUnits(metrics.storageStakedGnot, 6, 2)} GNOT ({formatUsd8(metrics.storageStakedUsd8)})
+                    {metrics.claimableYieldAusd > 0n && (
+                      <span className="ml-2 font-bold text-emerald-700">
+                        · {copy.claimableYield}: +{formatUnits(metrics.claimableYieldAusd, 6, 4)} aUSD
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="text-right">
+                    <Badge tone="ok">
+                      <Sparkles size={11} /> {formatBpsPct(metrics.storageNetAprBps)} Net APR
+                    </Badge>
+                    {metrics.storageAnnualYieldUsd8 > 0n && (
+                      <div className="num mt-0.5 text-[11px] font-bold text-emerald-700">
+                        +{formatUsd8(metrics.storageAnnualYieldUsd8)} {copy.perYear}
+                      </div>
+                    )}
+                  </div>
+                  {onOpenStorage && (
+                    <button
+                      type="button"
+                      onClick={onOpenStorage}
+                      className="btn-ghost px-3 py-1.5 text-xs"
+                    >
+                      {t.portfolio.manageMarketBtn} <ArrowUpRight size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {metrics.directSupplyRows.map((row) => (
               <div
                 key={row.market.marketId}
                 className="flex flex-wrap items-center justify-between gap-4 p-4"
@@ -550,8 +530,13 @@ export function PortfolioPage({
                     {formatUsd8(row.usd8)})
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <Badge tone="ok">{formatBpsPct(row.aprBps)} APR</Badge>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="text-right">
+                    <Badge tone="ok">{formatBpsPct(row.aprBps)} APR</Badge>
+                    <div className="num mt-0.5 text-[11px] font-bold text-emerald-700">
+                      +{formatUsd8(row.estAnnualUsd8)} {copy.perYear}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => onOpenMarket(row.market.marketId, "withdraw")}
@@ -569,21 +554,38 @@ export function PortfolioPage({
       {/* Wallet Balances & Recent Activity */}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <div className="flex items-center gap-2">
-            <Wallet size={18} className="text-[#0B63F6]" />
-            <h2 className="text-lg font-bold text-slate-900">{t.portfolio.walletAssetsTitle}</h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wallet size={18} className="text-[#0B63F6]" />
+              <h2 className="text-lg font-bold text-slate-900">{t.portfolio.walletAssetsTitle}</h2>
+            </div>
+            {nonZeroWalletCount < walletTiles.length && (
+              <button
+                type="button"
+                onClick={() => setShowZeroBalances((v) => !v)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-[#BFDBFE] hover:text-[#0B63F6]"
+              >
+                {showZeroBalances ? copy.hideZeroBalances : `${copy.showZeroBalances} (${walletTiles.length})`}
+              </button>
+            )}
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {walletTiles.map((w) => (
-              <div key={w.symbol} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="label">{w.symbol}</div>
-                <div className="num mt-1 text-base font-bold text-slate-900">
-                  {formatUnits(w.amount, w.decimals, w.decimals === 8 ? 4 : 2)}
+          {visibleWalletTiles.length === 0 ? (
+            <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 text-center text-xs text-slate-500">
+              {copy.noNonZeroBalances}
+            </p>
+          ) : (
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {visibleWalletTiles.map((w) => (
+                <div key={w.symbol} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="label">{w.symbol}</div>
+                  <div className="num mt-1 text-base font-bold text-slate-900">
+                    {formatUnits(w.amount, w.decimals, w.decimals === 8 ? 4 : 2)}
+                  </div>
+                  <div className="num mt-0.5 text-xs text-slate-500">{formatUsd8(w.usd8)}</div>
                 </div>
-                <div className="num mt-0.5 text-xs text-slate-500">{formatUsd8(w.usd8)}</div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Card>
 
         <Card>
@@ -604,7 +606,7 @@ export function PortfolioPage({
           </div>
 
           {txHistory.length === 0 ? (
-            <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
+            <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 text-center text-xs text-slate-500">
               {t.portfolio.activityEmpty}
             </p>
           ) : (
@@ -651,6 +653,13 @@ export function PortfolioPage({
           )}
         </Card>
       </div>
+
+      <ProductGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        initialProduct="vault"
+        onOpenFullGuides={onOpenGuides}
+      />
     </div>
   );
 }

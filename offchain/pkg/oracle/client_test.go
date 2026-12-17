@@ -65,4 +65,20 @@ func TestOracleClientFailoverAndPoRHealth(t *testing.T) {
 	if ok, _ := st.AssertBridgeHealthy("BAD_BRIDGE"); ok {
 		t.Fatal("expected BAD_BRIDGE unhealthy")
 	}
+	if ok, _ := st.AssertBridgeHealthyAt("WETH_BRIDGE", 1760010000); ok {
+		t.Fatal("expected wall-clock expired WETH_BRIDGE unhealthy")
+	}
+
+	badQuorum := PriceBundle{FeedID: "GNOT/USD", Decimals: 8, MedianPrice: 1, MedianTimestamp: 1760000000, QuorumMet: true, PackedObservations: "x", Threshold: 0, SignerCount: 0}
+	if err := badQuorum.Validate(); err == nil {
+		t.Fatal("expected threshold=0 bundle Validate to fail")
+	}
+	chainMismatchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"chain_id":"other-chain","feeds":[{"feed_id":"GNOT/USD","decimals":8,"median_price":200000000,"median_timestamp":1760000000,"signer_count":1,"threshold":1,"quorum_met":true,"packed_observations":"obs"}]}`))
+	}))
+	defer chainMismatchSrv.Close()
+	strictCl, _ := NewClient(Config{PullURLs: []string{chainMismatchSrv.URL}, ExpectedChainID: "gnoland-1", Now: func() time.Time { return time.Unix(1760000010, 0) }})
+	if _, err := strictCl.FetchAllPrices(context.Background()); err == nil {
+		t.Fatal("expected ExpectedChainID mismatch to reject pull snapshot")
+	}
 }

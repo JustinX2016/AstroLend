@@ -134,7 +134,7 @@ export const ChromeHUD: React.FC = () => {
         }}
       >
         <span style={{ color: COLORS.emerald }}>●</span>
-        <span>ONYX-1 LIVE · LEND.ASTROTEAM.SITE</span>
+        <span>GNOLAND-1 BETA · ONYX-1 LIVE · LEND.ASTROTEAM.SITE</span>
       </div>
     </div>
   );

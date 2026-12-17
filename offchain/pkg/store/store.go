@@ -39,8 +39,8 @@ func (s *Store) Snapshot() ProtocolSnapshot {
 func (s *Store) Save(next ProtocolSnapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.snap = next
 	if s.path == "" {
+		s.snap = next
 		return nil
 	}
 	dir := filepath.Dir(s.path)
@@ -70,5 +70,10 @@ func (s *Store) Save(next ProtocolSnapshot) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	return os.Rename(tmpPath, s.path)
+	if err := os.Rename(tmpPath, s.path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	s.snap = next
+	return nil
 }

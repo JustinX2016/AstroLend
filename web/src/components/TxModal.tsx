@@ -3,6 +3,7 @@ import { buildGnokeyCli, packObsPair, type TxManifest } from "@astrolend/sdk";
 import { AlertTriangle, ChevronDown, Copy, Loader2, PenLine, Terminal, Wallet, X } from "lucide-react";
 import { useApp } from "../lib/useProtocolData";
 import { useI18n } from "../lib/i18n";
+import { sanitizeDisplayText } from "../lib/sanitize";
 import { Badge, cx, shortAddr } from "./ui";
 
 export function TxModal() {
@@ -15,6 +16,7 @@ export function TxModal() {
   const [showTech, setShowTech] = useState(false);
   const [showCli, setShowCli] = useState(false);
   const builtAtRef = useRef<number>(0);
+  const oracleTsRef = useRef<number>(0);
 
   const caller = adena.address;
 
@@ -28,11 +30,17 @@ export function TxModal() {
     const fC = resolvePullFeed(pending?.feedId);
     const fL = resolvePullFeed(pending?.loanFeedId);
     let packed = "";
+    let minOracleTs = 0;
     if (fC || fL) {
-      const obsC = fC ? await client.oracle.fetchPackedObs(fC, { maxAgeSec: 45 }) : "";
-      const obsL = fL ? (fL === fC ? obsC : await client.oracle.fetchPackedObs(fL, { maxAgeSec: 45 })) : "";
-      packed = packObsPair(obsC, obsL);
+      const bC = fC ? await client.oracle.fetchPullBundle(fC, { fresh: true, maxAgeSec: 30 }) : null;
+      const bL = fL ? (fL === fC ? bC : await client.oracle.fetchPullBundle(fL, { fresh: true, maxAgeSec: 30 })) : null;
+      packed = packObsPair(bC?.packed_observations ?? "", bL?.packed_observations ?? "");
+      const timestamps = [bC?.median_timestamp, bL?.median_timestamp].filter(
+        (ts): ts is number => typeof ts === "number" && ts > 0
+      );
+      minOracleTs = timestamps.length > 0 ? Math.min(...timestamps) : 0;
     }
+    oracleTsRef.current = minOracleTs;
     return pending!.build(callerAddr, packed);
   };
 
@@ -42,6 +50,7 @@ export function TxModal() {
     setSubmitErr(null);
     setShowTech(false);
     setShowCli(false);
+    oracleTsRef.current = 0;
     if (!pending) return;
 
     let cancelled = false;
@@ -65,6 +74,31 @@ export function TxModal() {
       cancelled = true;
     };
   }, [pending, client, caller, watchAddr, t.txModal.connectPrompt, t.portfolio.watchModeBadge, t.portfolio.exitWatchBtn]);
+
+  useEffect(() => {
+    if (!pending || !caller || (!pending.feedId && !pending.loanFeedId)) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      if (cancelled || busy || !oracleTsRef.current) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (nowSec - oracleTsRef.current > 25) {
+        void buildWithFreshObs(caller)
+          .then((freshManifest) => {
+            if (!cancelled) {
+              builtAtRef.current = Date.now();
+              setManifest(freshManifest);
+            }
+          })
+          .catch(() => {
+            // Will retry on next tick or onConfirm
+          });
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [pending, caller, busy, client]);
 
   if (!pending) return null;
 
@@ -112,11 +146,19 @@ export function TxModal() {
 
   const onConfirm = async () => {
     if (!manifest || !pending || !caller) return;
+    if (adena.connected && adena.chainId && adena.chainId !== net.chainId) {
+      setSubmitErr(`Wallet chain "${adena.chainId}" does not match target "${net.chainId}". Switch network first.`);
+      return;
+    }
     setBusy(true);
     setSubmitErr(null);
     try {
       let txToSend = manifest;
-      if ((pending.feedId || pending.loanFeedId) && Date.now() - builtAtRef.current > 20_000) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        (pending.feedId || pending.loanFeedId) &&
+        (!oracleTsRef.current || nowSec - oracleTsRef.current > 25 || Date.now() - builtAtRef.current > 20_000)
+      ) {
         txToSend = await buildWithFreshObs(caller);
         builtAtRef.current = Date.now();
         setManifest(txToSend);
@@ -129,6 +171,7 @@ export function TxModal() {
     }
   };
 
+  const chainMismatch = Boolean(adena.connected && adena.chainId && adena.chainId !== net.chainId);
   const cli = manifest ? buildGnokeyCli(manifest, net.chainId, directRpcUrl) : "";
 
   return (
@@ -161,6 +204,28 @@ export function TxModal() {
         </div>
 
         <div className="space-y-4 p-5">
+          {chainMismatch && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950">
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                <div>
+                  <div className="font-semibold">Network mismatch</div>
+                  <div className="text-xs text-amber-800">
+                    Adena is on <span className="num font-semibold">{adena.chainId}</span>, expected{" "}
+                    <span className="num font-semibold">{net.chainId}</span>.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                onClick={() => adena.switchNetwork(net.chainId).catch((e: Error) => setSubmitErr(e.message))}
+              >
+                Switch to {net.chainId}
+              </button>
+            </div>
+          )}
+
           {pending.summary.length > 0 && (
             <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4 sm:grid-cols-3">
               {pending.summary.map((s) => (
@@ -209,18 +274,29 @@ export function TxModal() {
                 </span>
               </div>
               <ol className="space-y-2">
-                {manifest.messages.map((m, i) => (
-                  <li
-                    key={i}
-                    className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800"
-                  >
-                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-[#0B63F6] text-[11px] font-bold text-white">
-                      {i + 1}
-                    </span>
-                    <span className="flex-1 font-medium">{stepDescription(m.value.func)}</span>
-                    {m.value.send && <Badge tone="warn">{m.value.send}</Badge>}
-                  </li>
-                ))}
+                {manifest.messages.map((m, i) => {
+                  const rawArgs = (m.value.args ?? [])
+                    .map((a) => sanitizeDisplayText(String(a)).slice(0, 32))
+                    .join(", ");
+                  const argsPreview = rawArgs.length > 96 ? `${rawArgs.slice(0, 96)}…` : rawArgs;
+                  return (
+                    <li
+                      key={i}
+                      className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800"
+                    >
+                      <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md bg-[#0B63F6] text-[11px] font-bold text-white">
+                        {i + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium">{stepDescription(m.value.func)}</div>
+                        <div className="num mt-0.5 break-all font-mono text-[11px] text-slate-500">
+                          {m.value.pkg_path}.{m.value.func}({argsPreview})
+                        </div>
+                      </div>
+                      {m.value.send && <Badge tone="warn">{m.value.send}</Badge>}
+                    </li>
+                  );
+                })}
               </ol>
 
               <button
@@ -276,7 +352,7 @@ export function TxModal() {
           <button type="button" className="btn-ghost flex-1" onClick={closeTx}>
             {t.common.cancel}
           </button>
-          <button type="button" className="btn-primary flex-[2]" disabled={!manifest || busy} onClick={onConfirm}>
+          <button type="button" className="btn-primary flex-[2]" disabled={!manifest || busy || chainMismatch} onClick={onConfirm}>
             {busy ? <Loader2 size={16} className="animate-spin" /> : <PenLine size={16} />}
             {t.txModal.signBtn}
           </button>

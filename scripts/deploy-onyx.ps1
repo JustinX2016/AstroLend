@@ -22,17 +22,17 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Namespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$Namespace = $env:ASTROLEND_NAMESPACE,
     [string]$Prefix = "astrolend_v3",
-    [string]$OracleNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
-    [string]$AusdNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$OracleNamespace = $env:ASTROORACLE_NAMESPACE,
+    [string]$AusdNamespace = $env:ASTROLEND_AUSD_NAMESPACE,
     [string]$AusdPrefix = "ausd_v3",
-    [string]$PerpNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$PerpNamespace = $env:ASTROLEND_PERP_NAMESPACE,
     [string]$PerpPrefix = "astroperp_v3",
-    [string]$LockNamespace = "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+    [string]$LockNamespace = $env:ASTROLEND_LOCK_NAMESPACE,
 
     [string]$KeyName,
-    [string]$Password,
+    [SecureString]$Password,
     [string]$PasswordFile,
     [switch]$InsecurePasswordStdin,
     [string]$HomeDir,
@@ -63,6 +63,14 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $GnoRoot = Join-Path $RepoRoot "gno"
 $StageRoot = Join-Path $RepoRoot "build\onyx\gno"
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+if ([string]::IsNullOrWhiteSpace($Namespace)) {
+    throw "-Namespace (or ASTROLEND_NAMESPACE env var) is required."
+}
+if ([string]::IsNullOrWhiteSpace($OracleNamespace)) { $OracleNamespace = $Namespace }
+if ([string]::IsNullOrWhiteSpace($AusdNamespace)) { $AusdNamespace = $Namespace }
+if ([string]::IsNullOrWhiteSpace($PerpNamespace)) { $PerpNamespace = $Namespace }
+if ([string]::IsNullOrWhiteSpace($LockNamespace)) { $LockNamespace = $Namespace }
 
 if ($Namespace -notmatch '^[a-z0-9][a-z0-9_-]{1,63}$') { throw "Invalid -Namespace '$Namespace'" }
 if ($Prefix -notmatch '^[a-z][a-z0-9_]{0,31}$') { throw "Invalid -Prefix '$Prefix'" }
@@ -176,17 +184,17 @@ $AstroLendDag = @(
     @{ Level = 3; Kind = "r"; Rel = "adp_astrolock_v2" },
     @{ Level = 3; Kind = "r"; Rel = "storage_pool_v2" },
     @{ Level = 3; Kind = "r"; Rel = "registry" },
-    @{ Level = 3; Kind = "r"; Rel = "bounty_dutch_v1" },
-    @{ Level = 3; Kind = "r"; Rel = "storage_vault_v1" },
+    @{ Level = 3; Kind = "r"; Rel = "bounty_dutch_v2" },
+    @{ Level = 3; Kind = "r"; Rel = "storage_vault_v2" },
     # Level 4: Curated Vault, 1-Click Leverage Router, TTL Showcase, stGNOT Adapter & Grants
     @{ Level = 4; Kind = "r"; Rel = "vault_v2" },
     @{ Level = 4; Kind = "r"; Rel = "router_v3" },
     @{ Level = 4; Kind = "r"; Rel = "ttl_demo_v2" },
-    @{ Level = 4; Kind = "r"; Rel = "adp_stgnot_v1" },
-    @{ Level = 4; Kind = "r"; Rel = "storage_grants_v1" },
+    @{ Level = 4; Kind = "r"; Rel = "adp_stgnot_v2" },
+    @{ Level = 4; Kind = "r"; Rel = "storage_grants_v2" },
     # Level 5: Storage Module Discovery Registry & Multi-Vertical Showcase
     @{ Level = 5; Kind = "r"; Rel = "storage_registry" },
-    @{ Level = 5; Kind = "r"; Rel = "ttl_showcase_v1" }
+    @{ Level = 5; Kind = "r"; Rel = "ttl_showcase_v2" }
 )
 
 $missingPkgs = @()
@@ -231,9 +239,9 @@ if (-not $SkipTests) {
             "./r/astrolend/adp_perp_lp", "./r/astrolend/adp_astrolock_v2",
             "./r/astrolend/swap_desk_v2", "./r/astrolend/storage_pool_v2",
             "./r/astrolend/router_v3", "./r/astrolend/ttl_demo_v2",
-            "./r/astrolend/bounty_dutch_v1", "./r/astrolend/storage_vault_v1",
-            "./r/astrolend/adp_stgnot_v1", "./r/astrolend/storage_grants_v1",
-            "./r/astrolend/storage_registry", "./r/astrolend/ttl_showcase_v1"
+            "./r/astrolend/bounty_dutch_v2", "./r/astrolend/storage_vault_v2",
+            "./r/astrolend/adp_stgnot_v2", "./r/astrolend/storage_grants_v2",
+            "./r/astrolend/storage_registry", "./r/astrolend/ttl_showcase_v2"
         )
     } finally {
         Pop-Location
@@ -375,8 +383,11 @@ if ($KeyName.StartsWith("-")) {
 }
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "PasswordFile not found: $PasswordFile" }
-    $Password = ([System.IO.File]::ReadAllText($PasswordFile)).Trim()
     $InsecurePasswordStdin = $true
+} elseif ($Password) {
+    $InsecurePasswordStdin = $true
+} elseif ($InsecurePasswordStdin) {
+    $Password = Read-Host -Prompt "gnokey password" -AsSecureString
 }
 
 function Invoke-GnoKeyTx {
@@ -414,10 +425,43 @@ function Invoke-GnoKeyTx {
                 $psi.StandardOutputEncoding = $Utf8NoBom
                 $psi.StandardErrorEncoding = $Utf8NoBom
                 $proc = [System.Diagnostics.Process]::Start($psi)
-                $bytes = $Utf8NoBom.GetBytes($Password + "`n")
-                $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-                $proc.StandardInput.BaseStream.Flush()
-                $proc.StandardInput.Close()
+                $bstr = [IntPtr]::Zero
+                [byte[]]$bytes = $null
+                try {
+                    if ($PasswordFile) {
+                        [byte[]]$rawBytes = [System.IO.File]::ReadAllBytes($PasswordFile)
+                        try {
+                            $trimLen = $rawBytes.Length
+                            while ($trimLen -gt 0 -and ($rawBytes[$trimLen - 1] -eq 10 -or $rawBytes[$trimLen - 1] -eq 13)) {
+                                $trimLen--
+                            }
+                            $bytes = New-Object byte[] ($trimLen + 1)
+                            if ($trimLen -gt 0) {
+                                [Array]::Copy($rawBytes, 0, $bytes, 0, $trimLen)
+                            }
+                            $bytes[$trimLen] = 10
+                        } finally {
+                            [Array]::Clear($rawBytes, 0, $rawBytes.Length)
+                        }
+                    } elseif ($Password) {
+                        $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)
+                        $plain = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+                        $bytes = $Utf8NoBom.GetBytes($plain + "`n")
+                        $plain = $null
+                    } else {
+                        throw "No password source available for -InsecurePasswordStdin."
+                    }
+                    $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+                    $proc.StandardInput.BaseStream.Flush()
+                    $proc.StandardInput.Close()
+                } finally {
+                    if ($bstr -ne [IntPtr]::Zero) {
+                        [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+                    }
+                    if ($bytes) {
+                        [Array]::Clear($bytes, 0, $bytes.Length)
+                    }
+                }
                 $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
                 $stderrTask = $proc.StandardError.ReadToEndAsync()
                 $proc.WaitForExit()
@@ -652,12 +696,12 @@ $RegistryPath        = "gno.land/r/$Namespace/$Prefix/registry"
 $VaultPath           = "gno.land/r/$Namespace/$Prefix/vault_v2"
 $RouterPath          = "gno.land/r/$Namespace/$Prefix/router_v3"
 $TTLDemoPath         = "gno.land/r/$Namespace/$Prefix/ttl_demo_v2"
-$BountyDutchPath     = "gno.land/r/$Namespace/$Prefix/bounty_dutch_v1"
-$StorageVaultPath    = "gno.land/r/$Namespace/$Prefix/storage_vault_v1"
-$AdpStgnotPath       = "gno.land/r/$Namespace/$Prefix/adp_stgnot_v1"
-$StorageGrantsPath   = "gno.land/r/$Namespace/$Prefix/storage_grants_v1"
+$BountyDutchPath     = "gno.land/r/$Namespace/$Prefix/bounty_dutch_v2"
+$StorageVaultPath    = "gno.land/r/$Namespace/$Prefix/storage_vault_v2"
+$AdpStgnotPath       = "gno.land/r/$Namespace/$Prefix/adp_stgnot_v2"
+$StorageGrantsPath   = "gno.land/r/$Namespace/$Prefix/storage_grants_v2"
 $StorageRegistryPath = "gno.land/r/$Namespace/$Prefix/storage_registry"
-$TTLShowcasePath     = "gno.land/r/$Namespace/$Prefix/ttl_showcase_v1"
+$TTLShowcasePath     = "gno.land/r/$Namespace/$Prefix/ttl_showcase_v2"
 
 $CoreAddr            = Derive-GnoPkgAddress $CorePath
 $IrmAddr             = Derive-GnoPkgAddress $IrmPath
@@ -762,12 +806,17 @@ $DeployManifest = [ordered]@{
         routerV3         = $RouterPath
         ttlDemo          = $TTLDemoPath
         ttlDemoV2        = $TTLDemoPath
-        bountyDutchV1    = $BountyDutchPath
-        storageVaultV1   = $StorageVaultPath
-        adpStgnotV1      = $AdpStgnotPath
-        storageGrantsV1  = $StorageGrantsPath
+        bountyDutch      = $BountyDutchPath
+        bountyDutchV2    = $BountyDutchPath
+        storageVault     = $StorageVaultPath
+        storageVaultV2   = $StorageVaultPath
+        adpStgnot        = $AdpStgnotPath
+        adpStgnotV2      = $AdpStgnotPath
+        storageGrants    = $StorageGrantsPath
+        storageGrantsV2  = $StorageGrantsPath
         storageRegistry  = $StorageRegistryPath
-        ttlShowcaseV1    = $TTLShowcasePath
+        ttlShowcase      = $TTLShowcasePath
+        ttlShowcaseV2    = $TTLShowcasePath
         oracleV2         = $OraclePath
         porV2            = $PorPath
         ausd             = $AusdPath
@@ -796,12 +845,17 @@ $DeployManifest = [ordered]@{
         routerV3         = $RouterAddr
         ttlDemo          = $TTLDemoAddr
         ttlDemoV2        = $TTLDemoAddr
-        bountyDutchV1    = $BountyDutchAddr
-        storageVaultV1   = $StorageVaultAddr
-        adpStgnotV1      = $AdpStgnotAddr
-        storageGrantsV1  = $StorageGrantsAddr
+        bountyDutch      = $BountyDutchAddr
+        bountyDutchV2    = $BountyDutchAddr
+        storageVault     = $StorageVaultAddr
+        storageVaultV2   = $StorageVaultAddr
+        adpStgnot        = $AdpStgnotAddr
+        adpStgnotV2      = $AdpStgnotAddr
+        storageGrants    = $StorageGrantsAddr
+        storageGrantsV2  = $StorageGrantsAddr
         storageRegistry  = $StorageRegistryAddr
-        ttlShowcaseV1    = $TTLShowcaseAddr
+        ttlShowcase      = $TTLShowcaseAddr
+        ttlShowcaseV2    = $TTLShowcaseAddr
     }
     registryKeys     = [ordered]@{
         ausd    = $AusdRegKey
@@ -889,7 +943,7 @@ if ($Bootstrap) {
     if ((Query-RealmEval "$StoragePoolPath.IsSponsorApproved(`"$Namespace`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $StoragePoolPath -Func "ApproveSponsor" -CallArgs @($Namespace, "true")
     }
-    # 3c. Wire modular Storage Suite (storage_vault_v1, storage_grants_v1, adp_stgnot_v1, ttl_showcase_v1, storage_registry)
+    # 3c. Wire modular Storage Suite (storage_vault_v2, storage_grants_v2, adp_stgnot_v2, ttl_showcase_v2, storage_registry)
     Invoke-RealmCall -PkgPath $StorageVaultPath -Func "UseDefaultDutchBounty" -CallArgs @()
     if ((Query-RealmEval "$StorageVaultPath.IsPaymasterAuthorized(`"$StorageGrantsAddr`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $StorageVaultPath -Func "AuthorizePaymaster" -CallArgs @($StorageGrantsAddr, "true")

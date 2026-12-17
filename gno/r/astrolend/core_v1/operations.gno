@@ -139,6 +139,8 @@ func SetMarketCaps(cur realm, marketID string, supplyCap, borrowCap uint64) {
 }
 
 func SetMarketFee(cur realm, marketID string, feeBps uint64) {
+	enterNonReentrant()
+	defer exitNonReentrant()
 	assertAdmin(cur)
 	rejectUnexpectedSend(cur)
 	if feeBps > types.MaxFeeBps {
@@ -203,19 +205,24 @@ func accrueInterestInternal(cur realm, rec *marketRecord, nowUnix int64) {
 	}
 	dt := uint64(nowUnix - rec.State.LastUpdate)
 	irm := mustGetIRM(rec.Params.IRMID)
-	// Always adapt IRM rateAtTarget when dt > 0 (even at 0% utilization so rates decay as displayed).
+	// Always adapt IRM rateAtTarget when dt > 0 and advance LastUpdate unconditionally
+	// so dt is never replayed (CORE-C1), preserving sub-unit interest in InterestRemainderWad.
 	borrowRate := irm.BorrowRate(cross(cur), rec.Params, rec.State)
 	if rec.State.TotalBorrowAssets == 0 || rec.State.TotalBorrowShares == 0 {
+		rec.State.InterestRemainderWad = 0
 		rec.State.LastUpdate = nowUnix
 		return
 	}
 
-	interest, feeAssets, ok := math.ComputeAccruedInterest(rec.State.TotalBorrowAssets, borrowRate, dt, rec.State.FeeBps)
+	interest, feeAssets, nextRemWad, ok := math.ComputeAccruedInterestWithRemainder(
+		rec.State.TotalBorrowAssets, borrowRate, dt, rec.State.FeeBps, rec.State.InterestRemainderWad,
+	)
 	if !ok {
 		panic(types.ErrInvalidAmount)
 	}
+	rec.State.InterestRemainderWad = nextRemWad
+	rec.State.LastUpdate = nowUnix
 	if interest == 0 {
-		// Do NOT advance LastUpdate when sub-unit interest rounded down to 0, preventing per-block erosion.
 		return
 	}
 
@@ -514,6 +521,10 @@ func Borrow(cur realm, marketID string, assets, maxShares uint64, onBehalf, rece
 	if !ok1 || nextBorrow > rec.State.TotalSupplyAssets {
 		panic(types.ErrInsufficientLiq)
 	}
+	// CORE-C2: enforce minimum market borrow floor to prevent dust share-inflation attacks.
+	if nextBorrow < MinBorrowAssets {
+		panic(types.ErrInvalidAmount)
+	}
 	if rec.State.BorrowCapAssets < fp.MaxUint64 && nextBorrow > rec.State.BorrowCapAssets {
 		panic(types.ErrBorrowCapExceeded)
 	}
@@ -534,6 +545,11 @@ func Borrow(cur realm, marketID string, assets, maxShares uint64, onBehalf, rece
 	pos := getPosition(marketID, onBehalf)
 	candUserBorrowShares, ok4 := fp.AddU64(pos.BorrowShares, shares)
 	if !ok4 {
+		panic(types.ErrInvalidAmount)
+	}
+	// Ensure individual position debt is >= MinBorrowAssets to block multi-account dust inflation.
+	candUserDebt, okDebt := math.ToAssetsUp(candUserBorrowShares, nextBorrow, nextBorrowShares)
+	if !okDebt || candUserDebt < MinBorrowAssets {
 		panic(types.ErrInvalidAmount)
 	}
 
@@ -604,13 +620,30 @@ func Repay(cur realm, marketID string, assets, shares uint64, onBehalf address) 
 			if !ok || assets == 0 {
 				panic(types.ErrZeroAssets)
 			}
+			// CORE-C2: partial repay MUST NOT zero TotalBorrowAssets while TotalBorrowShares > 0.
+			if assets >= rec.State.TotalBorrowAssets {
+				panic(types.ErrInvalidAmount)
+			}
 		}
 	}
-	pos.BorrowShares -= shares
+	remTotalShares := rec.State.TotalBorrowShares - shares
+	remTotalAssets := fp.SatSubU64(rec.State.TotalBorrowAssets, assets)
+	if remTotalShares > 0 && remTotalAssets < MinBorrowAssets {
+		// Prevent shrinking active market debt below MinBorrowAssets unless closing 100% of market debt.
+		panic(types.ErrInvalidAmount)
+	}
+	remUserShares := pos.BorrowShares - shares
+	if remUserShares > 0 && remTotalShares > 0 {
+		remUserDebt, okRem := math.ToAssetsUp(remUserShares, remTotalAssets, remTotalShares)
+		if !okRem || remUserDebt < MinBorrowAssets {
+			panic(types.ErrInvalidAmount)
+		}
+	}
+	pos.BorrowShares = remUserShares
 	savePosition(marketID, onBehalf, pos)
 
-	rec.State.TotalBorrowShares -= shares
-	rec.State.TotalBorrowAssets = fp.SatSubU64(rec.State.TotalBorrowAssets, assets)
+	rec.State.TotalBorrowShares = remTotalShares
+	rec.State.TotalBorrowAssets = remTotalAssets
 
 	caller := cur.Previous().Address()
 	pullAsset(cur, rec.Params.LoanKind, rec.Params.LoanTokenKey, caller, assets, "")
@@ -737,7 +770,7 @@ func Liquidate(
 		}
 		var okQ bool
 		seizedAssets, okQ = math.QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals, rec.Params.LLTVBps)
-		if !okQ || seizedAssets == 0 {
+		if !okQ || (seizedAssets == 0 && pos.Collateral > 0) {
 			panic(types.ErrInvalidAmount)
 		}
 		if seizedAssets >= pos.Collateral {
@@ -746,12 +779,31 @@ func Liquidate(
 		}
 	}
 
+	if rec.State.TotalBorrowShares > repaidShares && repaidAssets >= rec.State.TotalBorrowAssets {
+		panic(types.ErrInvalidAmount)
+	}
+
+	pos.Collateral -= seizedAssets
+	pos.BorrowShares -= repaidShares
+
+	// Sweep worthless dust collateral (< 1 unit of loan value) BEFORE bad-debt & protocol-split calculation
+	// so protocolSeize is strictly zero whenever dust-sweep bad debt is realized (LOW-01).
+	dustSwept := false
+	if pos.Collateral > 0 && pos.BorrowShares > 0 {
+		remVal, remOk := math.CollateralValueInLoan(pos.Collateral, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals)
+		if remOk && remVal == 0 {
+			seizedAssets += pos.Collateral
+			pos.Collateral = 0
+			dustSwept = true
+		}
+	}
+
 	// Protocol split: 20% of the liquidation bonus goes to feeRecipient ONLY when fully solvent
 	// (zero protocol fee when bad debt is realized or collateral is capped short of full LIF).
-	willHaveBadDebt := pos.Collateral == seizedAssets && pos.BorrowShares > repaidShares
+	willHaveBadDebt := pos.Collateral == 0 && pos.BorrowShares > 0
 	var protocolSeize uint64
 	lifWad := math.LiquidationIncentiveWad(rec.Params.LLTVBps)
-	if !willHaveBadDebt && !clampedToCollateral && lifWad > fp.WAD && seizedAssets > 0 {
+	if !willHaveBadDebt && !clampedToCollateral && !dustSwept && lifWad > fp.WAD && seizedAssets > 0 {
 		// bonus fraction of total seized = (LIF - 1) / LIF; protocol takes 20% of bonus portion
 		bonusColl, okB := fp.MulDivDown(seizedAssets, lifWad-fp.WAD, lifWad)
 		if okB {
@@ -759,20 +811,6 @@ func Liquidate(
 		}
 	}
 	keeperSeize := seizedAssets - protocolSeize
-
-	pos.Collateral -= seizedAssets
-	pos.BorrowShares -= repaidShares
-
-	// Sweep worthless dust collateral (< 1 unit of loan value) with bad-debt absorption
-	// so attackers cannot pin zombie bad debt behind 1 wei of collateral.
-	if pos.Collateral > 0 && pos.BorrowShares > 0 {
-		remVal, remOk := math.CollateralValueInLoan(pos.Collateral, collUSD8, loanUSD8, rec.Params.CollDecimals, rec.Params.LoanDecimals)
-		if remOk && remVal == 0 {
-			keeperSeize += pos.Collateral
-			seizedAssets += pos.Collateral
-			pos.Collateral = 0
-		}
-	}
 
 	rec.State.TotalBorrowShares -= repaidShares
 	rec.State.TotalBorrowAssets = fp.SatSubU64(rec.State.TotalBorrowAssets, repaidAssets)

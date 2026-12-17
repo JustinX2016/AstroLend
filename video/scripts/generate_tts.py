@@ -17,105 +17,111 @@ SCENES = [
         "id": "intro",
         "act": 1,
         "actLabel": "01 / INTRO",
-        "title": "AstroLend · Gno.land",
+        "title": "AstroLend · Gno Storage Market",
         "leadSec": 1.15,
         "tailSec": 0.85,
         "tts": (
-            "Meet AstroLend — the three-layer modular money market, curated real-yield vault, "
-            "and self-repaying credit engine built natively on Gno land. Live today on Onyx testnet."
+            "Meet AstroLend — Gno land's first Liquid Storage Deposit Market, automated state sweeper network, "
+            "and modular isolated lending protocol. Deployed on Gno land mainnet and live today on Onyx testnet."
         ),
     },
     {
         "id": "problem-scale",
         "act": 1,
-        "actLabel": "01 / PROBLEM & IMPACT",
-        "title": "Built for Gno.land Scale",
+        "actLabel": "01 / PROBLEM & SCALE",
+        "title": "The Gno Storage Bottleneck",
         "leadSec": 0.55,
         "tailSec": 0.80,
         "tts": (
-            "Legacy lending pools bundle every asset into one fragile silo — when a single collateral token crashes "
-            "or a bridge stalls, bad debt hits everyone. AstroLend eliminates contagion with thirteen active Gno V M realms, "
-            "six isolated live markets, nineteen thousand dollars in testnet liquidity, "
-            "and four continuous on-chain solvency invariants."
+            "On Gno land, every byte stored on-chain locks G NOT as a Storage Deposit. "
+            "Data-heavy d Apps face heavy capital lockups, while expired records trap G NOT in bloated state forever. "
+            "AstroLend turns storage economics into a liquid market — powered by nineteen production mainnet contracts, "
+            "reusable expiring-state libraries, isolated lending silos, and twenty-four-seven solvency verification."
         ),
     },
     {
-        "id": "highlight-3layer-vault",
+        "id": "highlight-storage-vault",
         "act": 2,
         "actLabel": "02 / HIGHLIGHTS · 1/4",
-        "title": "Isolated Core & Prime Vault",
+        "title": "Liquid Storage Vault & Grants",
         "leadSec": 0.55,
         "tailSec": 0.80,
         "tts": (
-            "Highlight one: Isolated Markets and the Prime Curated Vault. Every collateral pair operates in its own risk silo "
-            "with an adaptive interest curve targeting ninety percent utilization. Passive lenders deposit a U S D once into "
-            "the Prime Vault for automated real yield, guarded by an asymmetric twenty-four-hour timelock where raising caps "
-            "waits a day while cutting risk is instant."
+            "Highlight one: the Liquid Storage Vault and d App Storage Grants. "
+            "G NOT holders pool capital to sponsor storage deposits and receive s t G NOT — "
+            "a liquid receipt token that accrues real yield from recurring lease fees. "
+            "Builders scale games, social realms, and orderbooks with zero upfront G NOT lockup, "
+            "paying predictable fees in a U S D or G NOT."
         ),
     },
     {
-        "id": "highlight-flash-loop",
+        "id": "highlight-ttl-sweeper",
         "act": 2,
         "actLabel": "02 / HIGHLIGHTS · 2/4",
-        "title": "1-Click Loop & Reverse Unwind",
+        "title": "Expiring State & Dutch Sweepers",
         "leadSec": 0.55,
         "tailSec": 0.85,
         "tts": (
-            "Highlight two: One-Click Flash Loop and One-Click Unwind. Powered by a zero-point-zero-five percent flash loan "
-            "and our atomic swap desk, users scale yield-bearing collateral up to three X in one Adena confirmation — "
-            "and when exiting, reverse the entire loop cleanly in a single transaction, either closing to a U S D or keeping their collateral."
+            "Highlight two: Expiring State and Permissionless Dutch-Auction Sweeping. "
+            "Any Gno realm can import our reusable t t l v two library to tag temporary orders, game sessions, "
+            "or posts with deadlines. Once expired, open sweepers prune stale state, "
+            "return unlocked G NOT back to the vault, and claim a dynamically escalating Dutch-auction bounty."
         ),
     },
     {
-        "id": "highlight-self-repay-lp",
+        "id": "highlight-stgnot-lending",
         "act": 2,
         "actLabel": "02 / HIGHLIGHTS · 3/4",
-        "title": "Self-Repaying Locked LP Loans",
+        "title": "Self-Repaying Credit & Prime Vault",
         "leadSec": 0.55,
         "tailSec": 0.80,
         "tts": (
-            "Highlight three: Self-Repaying Locked L P Loans via AstroLock. Liquidity providers pledge time-locked AstroSwap positions "
-            "without ever unlocking liquidity. Real trading fees harvest automatically, convert to a U S D, and pay down loan debt "
-            "on-chain — deployed onto Onyx testnet with zero core redeployment and non-destructive liquidation."
+            "Highlight three: Self-Repaying s t G NOT Credit and Modular Isolated Lending. "
+            "Because s t G NOT plugs directly into AstroLend's immutable isolated core, "
+            "depositors borrow a U S D while ongoing storage yield continuously strengthens their collateral. "
+            "Passive lenders earn automated real yield in the Prime Vault under an adaptive ninety percent utilization curve."
         ),
     },
     {
-        "id": "highlight-por-ops",
+        "id": "highlight-router-por",
         "act": 2,
         "actLabel": "02 / HIGHLIGHTS · 4/4",
-        "title": "PoR Shield & 24/7 Live Keeper",
+        "title": "1-Click Router & PoR Shield",
         "leadSec": 0.55,
         "tailSec": 0.85,
         "tts": (
-            "Highlight four: Proof-of-Reserve Circuit Breakers and Twenty-Four-Seven Live Operations. Before bridged borrowing executes, "
-            "p o r v two verifies multi-signer reserve backing. In live Onyx drills, pausing the w ETH bridge isolated w ETH borrows "
-            "immediately while repayments and native G NOT kept running — backed by an autonomous live Keeper clearing unhealthy debt in twelve seconds."
+            "Highlight four: One-Click Atomic Routing and Proof-of-Reserve Protection. "
+            "Users loop yield-bearing collateral up to three X or reverse-unwind cleanly in a single Adena confirmation. "
+            "Meanwhile, p o r v two circuit breakers isolate stressed bridged assets in one block "
+            "without halting repayments or native G NOT — guarded twenty-four-seven by live keepers and invariant provers."
         ),
     },
     {
         "id": "dev-guide",
         "act": 3,
         "actLabel": "03 / DEVELOPER GUIDE",
-        "title": "Integrate in 3 Steps",
+        "title": "Integrate TTL & SDK in Minutes",
         "leadSec": 0.55,
         "tailSec": 0.85,
         "tts": (
-            "Building with AstroLend takes minutes. Install the zero-dependency TypeScript S D K, "
-            "fetch signed AstroOracle price bundles automatically, and compose single-popup Adena manifests for supplying, borrowing, "
-            "flash-looping, or harvesting locked L P fees — backed by open Gno V M realms and live solvency APIs."
+            "Integrating takes minutes. Import our live t t l v two package in any Gno realm "
+            "to unlock sponsored storage deposits and automated state cleanup — "
+            "or install the zero-dependency TypeScript S D K to mint s t G NOT, "
+            "fetch signed AstroOracle bundles, and execute one-popup Adena lending transactions."
         ),
     },
     {
         "id": "roadmap-outro",
         "act": 4,
         "actLabel": "04 / ROADMAP & LAUNCH",
-        "title": "Onyx Live · Mainnet Ready",
+        "title": "gnoland-1 Mainnet & Scale",
         "leadSec": 0.55,
         "tailSec": 3.40,
         "tts": (
-            "AstroLend is live today on Onyx testnet with six isolated markets, self-repaying L P credit, and twenty-four-seven keeper protection. "
-            "Next come same-block oracle caching, permissionless B two B curated vaults, multisig governance, external audits, and Gno land mainnet. "
-            "Explore the live app at lend dot astroteam dot site."
+            "AstroLend and Gno Storage Market are live on Onyx testnet with nineteen production contracts "
+            "deployed on Gno land mainnet and ten already live through G P A S. "
+            "Next come full mainnet bootstrap, builder storage grants, permissionless B two B vaults, "
+            "and multisig governance. Explore the live app at lend dot astroteam dot site."
         ),
     },
 ]

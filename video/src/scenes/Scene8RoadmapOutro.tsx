@@ -7,31 +7,31 @@ import { TRANSITION_FRAMES } from "../timeline.generated";
 
 const MILESTONES = [
   {
-    phase: "PHASE 01 · LIVE NOW",
-    title: "Onyx-1 + Self-Repay LP",
-    desc: "6 markets, alAUSD Vault, Flash-Loop/Unwind, adp_astrolock_v1 & 24/7 Keeper.",
+    phase: "PHASE 01 · DONE",
+    title: "Onyx-1 Live & Security Audit",
+    desc: "Storage Market, Isolated Core, Prime Vault & Multi-Wave Hardening.",
     status: "DEPLOYED",
     active: true,
   },
   {
-    phase: "PHASE 02 · NEXT",
-    title: "Same-Block Oracle Cache",
-    desc: "Cuts multi-leg Flash-Loop & Liquidation gas footprint by over 50%.",
-    status: "OPTIMIZING",
+    phase: "PHASE 02 · ACTIVE",
+    title: "gnoland-1 Mainnet Beta",
+    desc: "19 production contracts deployed · 10/19 already LIVE via GPAS.",
+    status: "10/19 LIVE",
+    active: true,
+  },
+  {
+    phase: "PHASE 03 · NEXT",
+    title: "Mainnet Bootstrap & Grants",
+    desc: "Activate stGNOT & aUSDb markets + builder TTL storage grants.",
+    status: "BOOTSTRAPPING",
     active: false,
   },
   {
-    phase: "PHASE 03 · SCALE",
-    title: "B2B Curated Vault Factory",
-    desc: "Permissionless institutional & DAO branded vaults with 80/20 fee split.",
-    status: "IN DESIGN",
-    active: false,
-  },
-  {
-    phase: "PHASE 04 · MAINNET",
-    title: "Audit & gnoland-1 Launch",
-    desc: "Multisig timelock governance, differential fuzzing & full external audit.",
-    status: "GNOLAND-1",
+    phase: "PHASE 04 · SCALE",
+    title: "B2B Vaults & Governance",
+    desc: "Permissionless curated vaults & multisig timelock handover.",
+    status: "SCALING",
     active: false,
   },
 ];
@@ -69,7 +69,7 @@ export const Scene8RoadmapOutro: React.FC = () => {
         >
           <RevealLine delay={6}>
             <div style={{ fontFamily: FONTS.mono, fontSize: 13.5, fontWeight: 700, color: COLORS.brand, letterSpacing: "0.09em", textAlign: "center" }}>
-              ROADMAP TO GNO.LAND MAINNET
+              ROADMAP · GNOLAND-1 MAINNET & ECOSYSTEM SCALE
             </div>
           </RevealLine>
 
@@ -85,15 +85,14 @@ export const Scene8RoadmapOutro: React.FC = () => {
                 textAlign: "center",
               }}
             >
-              Built to Ship Today.{" "}
-              <span style={{ color: COLORS.brand }}>Ready for Mainnet Scale.</span>
+              Built for Gno.land.{" "}
+              <span style={{ color: COLORS.brand }}>Deployed on Mainnet Today.</span>
             </h2>
           </RevealLine>
 
           {/* 4-Node Sapphire Roadmap Rail */}
           <ParallaxLayer depth={0.85} style={{ width: "100%", maxWidth: 1680 }}>
             <div style={{ position: "relative", paddingTop: 22 }}>
-              {/* Connector Line */}
               <div
                 style={{
                   position: "absolute",
@@ -209,11 +208,11 @@ export const Scene8RoadmapOutro: React.FC = () => {
               <LightSheen startFrame={112} duration={34} borderRadius={26} />
               <AstroLendEmblem size={88} reverseAssembled={false} />
               <div>
-                <div style={{ fontFamily: FONTS.display, fontSize: 28, fontWeight: 800, color: COLORS.inkPrimary }}>
-                  Try <span style={{ color: COLORS.brand }}>AstroLend</span> Live on Onyx-1
+                <div style={{ fontFamily: FONTS.display, fontSize: 27, fontWeight: 800, color: COLORS.inkPrimary }}>
+                  Explore <span style={{ color: COLORS.brand }}>AstroLend & Gno Storage Market</span>
                 </div>
                 <div style={{ marginTop: 4, fontFamily: FONTS.sans, fontSize: 16, fontWeight: 600, color: COLORS.inkSecondary }}>
-                  Test Watch Demo Wallet in 60s · Explore 6 Isolated Markets & Live Solvency Proof
+                  19 Mainnet Contracts · Interactive Onyx-1 Demo · 24/7 Solvency Proofs
                 </div>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, marginLeft: 18 }}>

@@ -62,8 +62,8 @@ func (b PriceBundle) Validate() error {
 		return fmt.Errorf("%w: %s zero price", ErrInvalidBundle, b.FeedID)
 	case b.MedianTimestamp <= 0:
 		return fmt.Errorf("%w: %s non-positive timestamp", ErrInvalidBundle, b.FeedID)
-	case b.Threshold > 0 && b.SignerCount < b.Threshold:
-		return fmt.Errorf("%w: %s signer_count %d < threshold %d", ErrInvalidBundle, b.FeedID, b.SignerCount, b.Threshold)
+	case b.Threshold < 1 || b.SignerCount < b.Threshold:
+		return fmt.Errorf("%w: %s invalid quorum signer_count=%d threshold=%d", ErrInvalidBundle, b.FeedID, b.SignerCount, b.Threshold)
 	}
 	return nil
 }
@@ -119,6 +119,11 @@ func (s PoRRealmState) Reserve(id string) (PoRReserveState, bool) {
 
 // AssertBridgeHealthy mirrors por_v2.AssertMintAllowed(id, 0).
 func (s PoRRealmState) AssertBridgeHealthy(id string) (bool, string) {
+	return s.AssertBridgeHealthyAt(id, 0)
+}
+
+// AssertBridgeHealthyAt checks PoR reserve health against both chain BlockTime and optional wallClockUnix.
+func (s PoRRealmState) AssertBridgeHealthyAt(id string, wallClockUnix int64) (bool, string) {
 	r, ok := s.Reserve(id)
 	switch {
 	case !ok:
@@ -131,6 +136,8 @@ func (s PoRRealmState) AssertBridgeHealthy(id string) (bool, string) {
 		return false, "no_reserve_attestation"
 	case s.BlockTime-r.Timestamp > r.MaxAgeSec:
 		return false, "attestation_expired"
+	case wallClockUnix > 0 && r.MaxAgeSec > 0 && wallClockUnix-r.Timestamp > r.MaxAgeSec:
+		return false, "attestation_wallclock_expired"
 	case r.BackingRatioBps < r.MinBackingBps:
 		return false, "backing_below_minimum_bps"
 	}
@@ -150,21 +157,25 @@ func (s PoRRealmState) AssertBridgeHealthy(id string) (bool, string) {
 }
 
 type Config struct {
-	PullURLs    []string
-	PoRURLs     []string
-	Timeout     time.Duration
-	MaxPriceAge time.Duration
-	Fresh       bool
-	Now         func() time.Time
+	PullURLs          []string
+	PoRURLs           []string
+	ExpectedChainID   string
+	ExpectedRealmPath string
+	Timeout           time.Duration
+	MaxPriceAge       time.Duration
+	Fresh             bool
+	Now               func() time.Time
 }
 
 type Client struct {
-	pullURLs    []string
-	porURLs     []string
-	http        *http.Client
-	maxPriceAge time.Duration
-	fresh       bool
-	now         func() time.Time
+	pullURLs          []string
+	porURLs           []string
+	expectedChainID   string
+	expectedRealmPath string
+	http              *http.Client
+	maxPriceAge       time.Duration
+	fresh             bool
+	now               func() time.Time
 }
 
 func SplitURLs(csv string) []string {
@@ -190,11 +201,13 @@ func normalizeURLs(in []string) []string {
 
 func NewClient(cfg Config) (*Client, error) {
 	c := &Client{
-		pullURLs:    normalizeURLs(cfg.PullURLs),
-		porURLs:     normalizeURLs(cfg.PoRURLs),
-		maxPriceAge: cfg.MaxPriceAge,
-		fresh:       cfg.Fresh,
-		now:         cfg.Now,
+		pullURLs:          normalizeURLs(cfg.PullURLs),
+		porURLs:           normalizeURLs(cfg.PoRURLs),
+		expectedChainID:   strings.TrimSpace(cfg.ExpectedChainID),
+		expectedRealmPath: strings.TrimSpace(cfg.ExpectedRealmPath),
+		maxPriceAge:       cfg.MaxPriceAge,
+		fresh:             cfg.Fresh,
+		now:               cfg.Now,
 	}
 	if len(c.pullURLs) == 0 && len(c.porURLs) == 0 {
 		return nil, ErrNoEndpoints
@@ -314,6 +327,14 @@ func (c *Client) FetchAllPrices(ctx context.Context) (map[string]PriceBundle, er
 		}
 		if err := c.getJSON(ctx, base+"/v1/prices"+c.priceQuery(), &snap); err != nil {
 			lastErr = err
+			continue
+		}
+		if c.expectedChainID != "" && snap.ChainID != c.expectedChainID {
+			lastErr = fmt.Errorf("%w: unexpected chain_id %q from %s (want %q)", ErrInvalidBundle, snap.ChainID, base, c.expectedChainID)
+			continue
+		}
+		if c.expectedRealmPath != "" && snap.RealmPath != c.expectedRealmPath {
+			lastErr = fmt.Errorf("%w: unexpected realm_path %q from %s (want %q)", ErrInvalidBundle, snap.RealmPath, base, c.expectedRealmPath)
 			continue
 		}
 		out := make(map[string]PriceBundle, len(snap.Feeds))

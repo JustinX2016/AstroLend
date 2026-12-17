@@ -42,4 +42,15 @@ func TestTTLStoreUTF8ExactBoundaryAndBoundedScan(t *testing.T) {
 	if !strings.Contains(s.StatsJSON(exp1), `"total_pruned":2`) {
 		t.Fatalf("unexpected StatsJSON: %s", s.StatsJSON(exp1))
 	}
+
+	// Verify OldestExpiredAt & bounded ListActiveEntries
+	s.Set("backlog-1", "x", owner, 60, t0+100)
+	s.Set("backlog-2", "y", owner, 90, t0+100)
+	if old := s.OldestExpiredAt(t0 + 200); old != t0+160 {
+		t.Fatalf("OldestExpiredAt=%d want %d", old, t0+160)
+	}
+	active := s.ListActiveEntries(0, 10, t0+200)
+	if len(active) != 1 || active[0].Key != "ord-active" {
+		t.Fatalf("expected 1 active entry ord-active, got %v", active)
+	}
 }

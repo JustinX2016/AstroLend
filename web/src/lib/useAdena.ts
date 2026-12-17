@@ -20,6 +20,11 @@ export interface AdenaState {
   provider: AdenaProvider | undefined;
 }
 
+type AdenaWithEvents = AdenaProvider & {
+  On?: (event: string, listener: () => void) => void;
+  Off?: (event: string, listener: () => void) => void;
+};
+
 export function useAdena(targetChainId: string): AdenaState {
   const [installed, setInstalled] = useState(false);
   const [address, setAddress] = useState("");
@@ -43,15 +48,37 @@ export function useAdena(targetChainId: string): AdenaState {
   }, []);
 
   useEffect(() => {
+    let attachedProvider: AdenaWithEvents | undefined;
+    const onWalletChange = () => {
+      void syncAccount();
+    };
+    const attachEvents = (p: AdenaProvider) => {
+      const evProvider = p as AdenaWithEvents;
+      if (attachedProvider === evProvider) return;
+      if (attachedProvider?.Off) {
+        attachedProvider.Off("changedAccount", onWalletChange);
+        attachedProvider.Off("changedNetwork", onWalletChange);
+      }
+      attachedProvider = evProvider;
+      evProvider.On?.("changedAccount", onWalletChange);
+      evProvider.On?.("changedNetwork", onWalletChange);
+    };
     const check = () => {
       if (window.adena) {
         setInstalled(true);
+        attachEvents(window.adena);
         void syncAccount();
       }
     };
     check();
     const t = setTimeout(check, 600);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      if (attachedProvider?.Off) {
+        attachedProvider.Off("changedAccount", onWalletChange);
+        attachedProvider.Off("changedNetwork", onWalletChange);
+      }
+    };
   }, [syncAccount]);
 
   const connect = useCallback(async () => {

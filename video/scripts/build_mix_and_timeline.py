@@ -23,18 +23,25 @@ SR = 48000
 
 PHRASE_REPLACEMENTS: list[tuple[tuple[str, ...], str]] = [
     (("lend", "dot", "astroteam", "dot", "site"), "lend.astroteam.site"),
-    (("zero-point-zero-five", "percent"), "0.05%"),
-    (("zero", "point", "zero", "five", "percent"), "0.05%"),
+    (("s", "t", "g", "not"), "stGNOT"),
+    (("t", "t", "l", "v", "two"), "ttl_v2"),
+    (("p", "o", "r", "v", "two"), "por_v2"),
+    (("gno", "land", "one"), "gnoland-1"),
+    (("g", "p", "a", "s"), "GPAS"),
     (("twenty-four-seven",), "24/7"),
     (("twenty-four", "seven"), "24/7"),
+    (("twenty-four-hour",), "24-hour"),
+    (("zero-point-zero-five", "percent"), "0.05%"),
+    (("zero", "point", "zero", "five", "percent"), "0.05%"),
     (("nineteen", "thousand", "dollars"), "$19,000+"),
     (("nineteen", "thousand"), "$19,000+"),
-    (("twenty-four-hour",), "24-hour"),
     (("ninety", "percent"), "90%"),
     (("twelve", "seconds"), "12 seconds"),
     (("three", "x"), "3x"),
     (("one-click",), "1-Click"),
-    (("p", "o", "r", "v", "two"), "por_v2"),
+    (("one-popup",), "1-Popup"),
+    (("d", "apps"), "dApps"),
+    (("d", "app"), "dApp"),
     (("a", "u", "s", "d"), "aUSD"),
     (("g", "not"), "GNOT"),
     (("w", "eth"), "wETH"),
@@ -42,12 +49,15 @@ PHRASE_REPLACEMENTS: list[tuple[tuple[str, ...], str]] = [
     (("s", "d", "k"), "SDK"),
     (("b", "two", "b"), "B2B"),
     (("gno", "v", "m"), "GnoVM"),
+    (("gno", "land's"), "Gno.land's"),
     (("gno", "land"), "Gno.land"),
     (("astrolock",), "AstroLock"),
     (("astroswap",), "AstroSwap"),
     (("astrooracle",), "AstroOracle"),
     (("astrolend",), "AstroLend"),
+    (("nineteen",), "19"),
     (("thirteen",), "13"),
+    (("ten",), "10"),
     (("six",), "6"),
     (("four",), "4"),
     (("three",), "3"),
@@ -101,8 +111,12 @@ def normalize_words(words: list[dict]) -> list[dict]:
             trail = raw[len(lower) :]
             inline_map = {
                 "proof-of-reserve": "Proof-of-Reserve",
+                "dutch-auction": "Dutch-Auction",
+                "expiring-state": "expiring-state",
+                "reverse-unwind": "reverse-unwind",
                 "gno-land": "Gno.land",
                 "gnot": "GNOT",
+                "stgnot": "stGNOT",
                 "self-repaying": "Self-Repaying",
                 "real-yield": "Real-Yield",
                 "three-layer": "3-Layer",
@@ -110,12 +124,14 @@ def normalize_words(words: list[dict]) -> list[dict]:
                 "non-destructive": "non-destructive",
                 "zero-dependency": "zero-dependency",
                 "single-popup": "single-popup",
+                "one-popup": "1-Popup",
                 "same-block": "same-block",
                 "multi-signer": "multi-signer",
                 "on-chain": "on-chain",
                 "por": "PoR",
                 "sdk": "SDK",
                 "apis": "APIs",
+                "gpas": "GPAS",
             }
             text_val = inline_map.get(lower, raw)
             out.append(
@@ -286,26 +302,37 @@ def build_ambient_bed(total_samples: int, total_sec: float, scenes: list[dict]) 
         sfx[0, s0:s1] += (noise * env * 0.22).astype(np.float32)
         sfx[1, s0:s1] += (np.roll(noise, 160) * env * 0.22).astype(np.float32)
 
-    # 3. Scene accents: Flash-Loop rewind sweep, PoR guard ping, Dev guide clicks, Outro chime
+    # 3. Scene accents: TTL sweep unlock shimmer, Router rewind sweep + PoR guard ping, Dev guide clicks, Outro chime
     for s in scenes:
         dur_f = s["endFrame"] - s["startFrame"]
-        if s["id"] == "highlight-flash-loop":
-            rev_i = int(((s["startFrame"] + dur_f * 0.53) / FPS) * SR)
-            rlen = int(0.60 * SR)
+        if s["id"] == "highlight-ttl-sweeper":
+            sw_i = int(((s["startFrame"] + dur_f * 0.52) / FPS) * SR)
+            slen = int(0.85 * SR)
+            if sw_i + slen < total_samples:
+                st = np.arange(slen, dtype=np.float64) / SR
+                shimmer = (
+                    (np.sin(2.0 * np.pi * (480.0 + 360.0 * (st / 0.85)) * st) * np.sin(np.pi * st / 0.85) * 0.14)
+                    + (np.sin(2.0 * np.pi * 783.99 * st) + 0.5 * np.sin(2.0 * np.pi * 1046.50 * st))
+                    * np.exp(-st * 4.2) * 0.12
+                ).astype(np.float32)
+                sfx[0, sw_i : sw_i + slen] += shimmer * np.float32(0.94)
+                sfx[1, sw_i : sw_i + slen] += shimmer * np.float32(1.06)
+        elif s["id"] == "highlight-router-por":
+            rev_i = int(((s["startFrame"] + dur_f * 0.34) / FPS) * SR)
+            rlen = int(0.55 * SR)
             if rev_i + rlen < total_samples:
                 rt = np.arange(rlen, dtype=np.float64) / SR
-                rev_sweep = (np.sin(2.0 * np.pi * (820.0 - 420.0 * (rt / 0.60)) * rt) * np.sin(np.pi * rt / 0.60) * 0.18).astype(np.float32)
+                rev_sweep = (np.sin(2.0 * np.pi * (820.0 - 420.0 * (rt / 0.55)) * rt) * np.sin(np.pi * rt / 0.55) * 0.16).astype(np.float32)
                 sfx[0, rev_i : rev_i + rlen] += rev_sweep * np.float32(0.92)
                 sfx[1, rev_i : rev_i + rlen] += rev_sweep * np.float32(1.08)
-        elif s["id"] == "highlight-por-ops":
-            trip_i = int(((s["startFrame"] + dur_f * 0.38) / FPS) * SR)
+            trip_i = int(((s["startFrame"] + dur_f * 0.62) / FPS) * SR)
             tlen = int(0.30 * SR)
             if trip_i + tlen < total_samples:
                 tt = np.arange(tlen, dtype=np.float64) / SR
                 beep = (np.sin(2.0 * np.pi * 740.0 * tt) * np.clip(tt / 0.01, 0.0, 1.0) * np.exp(-tt * 9.0) * 0.16).astype(np.float32)
                 sfx[0, trip_i : trip_i + tlen] += beep
                 sfx[1, trip_i : trip_i + tlen] += beep
-            ok_i = int(((s["startFrame"] + dur_f * 0.70) / FPS) * SR)
+            ok_i = int(((s["startFrame"] + dur_f * 0.82) / FPS) * SR)
             olen = int(0.45 * SR)
             if ok_i + olen < total_samples:
                 ot = np.arange(olen, dtype=np.float64) / SR

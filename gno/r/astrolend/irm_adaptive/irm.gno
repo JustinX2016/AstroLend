@@ -17,24 +17,31 @@ import (
 	"gno.land/r/astrolend/core_v1"
 )
 
-const DefaultInitialAdmin = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
+const DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
 
 type adaptiveIRM struct{}
 
 var (
-	selfAddr     address
-	admin        address
-	pendingAdmin address
-	coreAddr     address
-	params       math.AdaptiveIRMParams
-	rateAtTarget avl.Tree // string(MarketID) -> uint64 (per-sec WAD)
+	selfAddr             address
+	admin                address
+	pendingAdmin         address
+	coreAddr             address
+	timelockSec          int64 = types.DefaultTimelockSec
+	pendingCoreAddr      address
+	pendingCoreValidAt   int64
+	pendingCoreSet       bool
+	params               math.AdaptiveIRMParams
+	pendingParams        math.AdaptiveIRMParams
+	pendingParamsValidAt int64
+	pendingParamsSet     bool
+	rateAtTarget         avl.Tree // string(MarketID) -> uint64 (per-sec WAD)
 )
 
 func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	coreAddr = core_v1.Address()
@@ -75,18 +82,8 @@ func CancelPendingAdmin(cur realm) {
 	pendingAdmin = address("")
 }
 
-func SetCoreAddress(cur realm, addr address) {
-	assertAdmin(cur)
-	if !addr.IsValid() {
-		panic(types.ErrInvalidConfig)
-	}
-	coreAddr = addr
-	chain.Emit("IRMCoreAddressSet", "core_addr", addr.String())
-}
-
-func SetParams(cur realm, p math.AdaptiveIRMParams) {
-	assertAdmin(cur)
-	maxAllowedRate := (5 * fp.WAD) / fp.SecPerYear          // 500% APR hard cap
+func validateParams(p math.AdaptiveIRMParams) {
+	maxAllowedRate := (5 * fp.WAD) / fp.SecPerYear                 // 500% APR hard cap
 	minAllowedRate := uint64(1_000_000_000_000_000) / fp.SecPerYear // 0.1% APR floor
 	maxAdjustSpeed := uint64(200) * (fp.WAD / fp.SecPerYear)
 	if p.TargetUtilWad == 0 || p.TargetUtilWad >= fp.WAD ||
@@ -96,8 +93,92 @@ func SetParams(cur realm, p math.AdaptiveIRMParams) {
 		p.MaxRateAtTarget > maxAllowedRate || p.InitRateAtTarget < p.MinRateAtTarget || p.InitRateAtTarget > p.MaxRateAtTarget {
 		panic(types.ErrInvalidConfig)
 	}
+}
+
+func SetCoreAddress(cur realm, addr address) {
+	assertAdmin(cur)
+	if !addr.IsValid() {
+		panic(types.ErrInvalidConfig)
+	}
+	if rateAtTarget.Size() > 0 {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	coreAddr = addr
+	chain.Emit("IRMCoreAddressSet", "core_addr", addr.String())
+}
+
+func ProposeCoreAddress(cur realm, addr address) {
+	assertAdmin(cur)
+	if !addr.IsValid() {
+		panic(types.ErrInvalidConfig)
+	}
+	pendingCoreAddr = addr
+	pendingCoreValidAt = time.Now().Unix() + timelockSec
+	pendingCoreSet = true
+	chain.Emit("IRMCoreAddressProposed", "core_addr", addr.String(), "valid_at", strconv.FormatInt(pendingCoreValidAt, 10))
+}
+
+func AcceptCoreAddress(cur realm) {
+	assertAdmin(cur)
+	if !pendingCoreSet {
+		panic(types.ErrNoPendingChange)
+	}
+	if time.Now().Unix() < pendingCoreValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	coreAddr = pendingCoreAddr
+	pendingCoreAddr = address("")
+	pendingCoreValidAt = 0
+	pendingCoreSet = false
+	chain.Emit("IRMCoreAddressSet", "core_addr", coreAddr.String())
+}
+
+func CancelPendingCoreAddress(cur realm) {
+	assertAdmin(cur)
+	pendingCoreAddr = address("")
+	pendingCoreValidAt = 0
+	pendingCoreSet = false
+}
+
+func SetParams(cur realm, p math.AdaptiveIRMParams) {
+	assertAdmin(cur)
+	validateParams(p)
+	if rateAtTarget.Size() > 0 {
+		panic(types.ErrTimelockNotElapsed)
+	}
 	params = p
 	chain.Emit("IRMParamsUpdated", "target_util", strconv.FormatUint(p.TargetUtilWad, 10), "max_rate", strconv.FormatUint(p.MaxRateAtTarget, 10))
+}
+
+func ProposeParams(cur realm, p math.AdaptiveIRMParams) {
+	assertAdmin(cur)
+	validateParams(p)
+	pendingParams = p
+	pendingParamsValidAt = time.Now().Unix() + timelockSec
+	pendingParamsSet = true
+	chain.Emit("IRMParamsProposed", "target_util", strconv.FormatUint(p.TargetUtilWad, 10), "valid_at", strconv.FormatInt(pendingParamsValidAt, 10))
+}
+
+func AcceptParams(cur realm) {
+	assertAdmin(cur)
+	if !pendingParamsSet {
+		panic(types.ErrNoPendingChange)
+	}
+	if time.Now().Unix() < pendingParamsValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	params = pendingParams
+	pendingParams = math.AdaptiveIRMParams{}
+	pendingParamsValidAt = 0
+	pendingParamsSet = false
+	chain.Emit("IRMParamsUpdated", "target_util", strconv.FormatUint(params.TargetUtilWad, 10), "max_rate", strconv.FormatUint(params.MaxRateAtTarget, 10))
+}
+
+func CancelPendingParams(cur realm) {
+	assertAdmin(cur)
+	pendingParams = math.AdaptiveIRMParams{}
+	pendingParamsValidAt = 0
+	pendingParamsSet = false
 }
 
 // RegisterInCore binds this IRM instance into core_v1 (core_v1 admin must AuthorizeModule first).

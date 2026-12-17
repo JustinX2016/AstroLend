@@ -15,9 +15,13 @@ if ! flock -n 9; then
   exit 0
 fi
 
-if [ -f "$WEBHOOK_ENV" ]; then
-  # shellcheck disable=SC1090
-  source "$WEBHOOK_ENV"
+ASTRO_WATCHDOG_WEBHOOK_URL=""
+if [ -f "$WEBHOOK_ENV" ] && [ ! -L "$WEBHOOK_ENV" ]; then
+  owner="$(stat -c '%u:%g' "$WEBHOOK_ENV" 2>/dev/null || echo '')"
+  perms="$(stat -c '%a' "$WEBHOOK_ENV" 2>/dev/null || echo '')"
+  if [ "$owner" = "0:0" ] && { [ "$perms" = "600" ] || [ "$perms" = "400" ]; }; then
+    ASTRO_WATCHDOG_WEBHOOK_URL="$(grep -E '^ASTRO_WATCHDOG_WEBHOOK_URL=' "$WEBHOOK_ENV" | tail -n1 | cut -d= -f2- | tr -d '"'\''\r')"
+  fi
 fi
 
 log_msg() {
@@ -108,7 +112,7 @@ check_http_service "ausd-indexer.service"      "http://127.0.0.1:8192/health" '"
 check_http_service "ausd-solvency.service"     "http://127.0.0.1:8193/health" '"status":"ok"'
 check_http_service "astrolend-keeper.service"  "http://127.0.0.1:8194/health" '"status":"ok"'
 check_http_service "astrolend-indexer.service" "http://127.0.0.1:8195/health" '"status":"ok"'
-check_http_service "astrolend-solvency.service" "http://127.0.0.1:8196/health" '"status":"ok"'
+check_http_service "astrolend-solvency.service" "http://127.0.0.1:8196/healthz" '"status":"ok"'
 
 check_systemd_unit "astrooracle-keeper.service"
 check_systemd_unit "astrooracle-relayer.timer"

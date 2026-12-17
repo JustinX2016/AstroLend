@@ -23,6 +23,7 @@ import {
   type DeploymentManifest,
   type InvariantResult,
   type MarketOverview,
+  type NetworkId,
   type OracleAdapterOverview,
   type PoRSnapshot,
   type PositionView,
@@ -93,6 +94,7 @@ export interface AppContextValue {
   directRpcUrl: string;
   client: AstroLendClient;
   adena: AdenaState;
+  manifestError: string | null;
   liveOnChain: boolean;
   initialSyncDone: boolean;
   loading: boolean;
@@ -250,10 +252,10 @@ const PREVIEW_VAULT: VaultOverview = {
   registryKey: "alAUSD",
   loanTokenKey: "ausd",
   paused: false,
-  owner: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
-  curator: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
-  allocator: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
-  guardian: "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x",
+  owner: "g1astrolendgovernancepreview",
+  curator: "g1astrolendgovernancepreview",
+  allocator: "g1astrolendgovernancepreview",
+  guardian: "g1astrolendgovernancepreview",
   totalSupply: 150_000_000_000_000n,
   totalAssets: 153_750_000_000n,
   idleAssets: 15_750_000_000n,
@@ -289,23 +291,64 @@ const PREVIEW_VAULT: VaultOverview = {
 
 const AppCtx = createContext<AppContextValue | null>(null);
 
+const rawEnvNetwork = String(
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NETWORK ?? "onyx"
+).toLowerCase();
+const INITIAL_NETWORK: NetworkId =
+  rawEnvNetwork === "mainnet" || rawEnvNetwork === "local" || rawEnvNetwork === "onyx"
+    ? rawEnvNetwork
+    : "onyx";
+
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [baseNet, setBaseNet] = useState<AstroLendNetworkConfig>(() => getNetworkPreset("onyx"));
+  const [baseNet, setBaseNet] = useState<AstroLendNetworkConfig>(() => getNetworkPreset(INITIAL_NETWORK));
   const [manifestLoaded, setManifestLoaded] = useState(false);
+  const [manifestError, setManifestError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetch("/deployment-onyx.json")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((m: DeploymentManifest | null) => {
-        if (active && m) {
-          setBaseNet(applyDeploymentManifest(getNetworkPreset("onyx"), m));
+    const loadManifest = async () => {
+      const preset = getNetworkPreset(INITIAL_NETWORK);
+      const candidates =
+        INITIAL_NETWORK === "onyx"
+          ? ["/deployment-onyx.json", "/deployment.json"]
+          : INITIAL_NETWORK === "mainnet"
+            ? ["/deployment-mainnet.json", "/deployment.json"]
+            : ["/deployment.json"];
+      let lastError: string | null = null;
+      try {
+        for (const url of candidates) {
+          const res = await fetch(url);
+          if (!res.ok) {
+            lastError = `Deployment manifest ${url} unavailable (HTTP ${res.status}).`;
+            continue;
+          }
+          const m = (await res.json()) as DeploymentManifest;
+          if (m.chainId && m.chainId !== preset.chainId) {
+            lastError = `Manifest ${url} chainId "${m.chainId}" does not match network "${preset.chainId}".`;
+            continue;
+          }
+          if (active) {
+            setBaseNet(applyDeploymentManifest(preset, m));
+            setManifestError(null);
+          }
+          return;
         }
-      })
-      .catch(() => {})
-      .finally(() => {
+        if (active) {
+          setManifestError(
+            lastError
+              ? `${lastError} Using preset realm defaults.`
+              : "Deployment manifest not loaded; using preset realm defaults."
+          );
+        }
+      } catch (err) {
+        if (active) {
+          setManifestError(err instanceof Error ? err.message : "Failed to load deployment manifest.");
+        }
+      } finally {
         if (active) setManifestLoaded(true);
-      });
+      }
+    };
+    void loadManifest();
     return () => {
       active = false;
     };
@@ -362,13 +405,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [storageVaultLender, setStorageVaultLender] = useState<StorageLenderView | null>(null);
   const [stGnotPendingYield, setStGnotPendingYield] = useState(0n);
   const [routerActive, setRouterActive] = useState(false);
-  const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({
-    "AUSD/USD": 100_000_000n,
-    "ETH/USD": 320_000_000_000n,
-    "GNOT/USD": 180_000_000n,
-    "STGNOT/USD": 174_600_000n,
-    "USDC/USD": 100_000_000n,
-  });
+  const [pricesUsd8, setPricesUsd8] = useState<Record<string, bigint>>({});
   const [positions, setPositions] = useState<Record<string, PositionView>>({});
   const [balances, setBalances] = useState<ProtocolBalances>({
     ugnot: 0n,
@@ -440,7 +477,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         net.realms.mockWeth
           ? client.getTokenBalance(net.realms.mockWeth, address).catch(() => 0n)
           : Promise.resolve(0n),
-        client.getTokenBalance(net.realms.vaultV1, address).catch(() => 0n),
+        client.getTokenBalance(client.vaultRealm, address).catch(() => 0n),
         readLpSenior().catch(() => 0n),
         net.realms.perpLpVault
           ? client.getTokenBalance(net.realms.perpLpVault, address).catch(() => 0n)
@@ -458,7 +495,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         positions: posMap,
       };
     },
-    [client, net.realms.ausd, net.realms.mockWeth, net.realms.vaultV1, net.realms.perpLpVault]
+    [client, net.realms.ausd, net.realms.mockWeth, net.realms.perpLpVault]
   );
 
   const fetchAccountSnapshot = useCallback(
@@ -470,10 +507,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const storagePoolRealm = net.realms.storagePool ?? net.realms.storagePoolV2 ?? net.realms.storagePoolV1;
-  const routerRealm = net.realms.router ?? net.realms.routerV2 ?? net.realms.routerV1;
+  const routerRealm = client.routerRealm;
 
   const refreshAccount = useCallback(
-    async (explicitTarget?: string | null) => {
+    async (explicitTarget?: string | null, explicitMarkets?: MarketOverview[]) => {
       const targetAccount = explicitTarget !== undefined ? explicitTarget : (watchAddr || adena.address);
       if (!targetAccount) {
         setBalances({ ugnot: 0n, ausd: 0n, weth: 0n, alAusd: 0n, salp: 0n, alp: 0n, allp: 0n, stgnot: 0n });
@@ -484,7 +521,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return;
       }
       try {
-        const mkts = marketsRef.current;
+        const mkts =
+          explicitMarkets && explicitMarkets.length > 0 ? explicitMarkets : marketsRef.current;
         const [acc, spLender, svLender, stgPending] = await Promise.all([
           queryAccountSnapshot(targetAccount, mkts),
           client.getStorageLender(targetAccount).catch(() => null),
@@ -539,6 +577,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const rawMarkets = Array.isArray(idx.markets) ? idx.markets : [];
           if (rawMarkets.length > 0) {
             nextMarkets = rawMarkets.map((m) => decodeMarket(m as Record<string, unknown>));
+            marketsRef.current = nextMarkets;
             setMarkets(nextMarkets);
             setLiveOnChain(true);
             hasSyncedLiveRef.current = true;
@@ -654,7 +693,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             .then(() => setRouterActive(true))
             .catch(() => {});
         }
-        if (net.realms.swapDeskV1) {
+        if (client.swapDeskRealm) {
           client
             .getSwapDesk()
             .then((deskSnap) => {
@@ -662,7 +701,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             })
             .catch(() => {});
         }
-        await refreshAccount();
+        await refreshAccount(undefined, nextMarkets);
         return;
       }
 
@@ -690,7 +729,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       hasSyncedLiveRef.current = true;
       setLiveOnChain(true);
-      nextMarkets = mkts.length > 0 ? mkts : PREVIEW_MARKETS;
+      nextMarkets = mkts;
+      marketsRef.current = nextMarkets;
       setMarkets(nextMarkets);
       setVault(vSnap);
       setRegistry(regSnap);
@@ -706,10 +746,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         stGnot?: InvariantResult;
         storageGrants?: InvariantResult;
       } = inv;
-      if (net.realms.swapDeskV1) {
+      if (client.swapDeskRealm) {
         try {
           const sdInv = await client.qevalJSON<InvariantResult>(
-            `${net.realms.swapDeskV1}.CheckInvariantsJSON()`
+            `${client.swapDeskRealm}.CheckInvariantsJSON()`
           );
           nextInv = { ...nextInv, swapDesk: sdInv };
         } catch {
@@ -745,7 +785,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // preserve previous pool state
         }
       }
-      if (net.realms.storageVaultV1) {
+      if (client.storageVaultRealm) {
         try {
           const [svSnap, svInv, stgSnap, grSnap, sRegSnap, showSnap] = await Promise.all([
             client.getStorageVault(),
@@ -766,12 +806,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (grSnap) setStorageGrants(grSnap);
           if (sRegSnap) setStorageRegistry(sRegSnap);
           if (showSnap) setTtlShowcase(showSnap);
-          if (net.realms.adpStgnotV1) {
-            const stgInv = await client.qevalJSON<InvariantResult>(`${net.realms.adpStgnotV1}.CheckInvariantsJSON()`).catch(() => null);
+          if (client.stGnotAdapterRealm) {
+            const stgInv = await client.qevalJSON<InvariantResult>(`${client.stGnotAdapterRealm}.CheckInvariantsJSON()`).catch(() => null);
             if (stgInv) nextInv = { ...nextInv, stGnot: stgInv };
           }
-          if (net.realms.storageGrantsV1) {
-            const grInv = await client.qevalJSON<InvariantResult>(`${net.realms.storageGrantsV1}.CheckInvariantsJSON()`).catch(() => null);
+          if (client.storageGrantsRealm) {
+            const grInv = await client.qevalJSON<InvariantResult>(`${client.storageGrantsRealm}.CheckInvariantsJSON()`).catch(() => null);
             if (grInv) nextInv = { ...nextInv, storageGrants: grInv };
           }
         } catch {
@@ -804,12 +844,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setRouterActive(false);
         }
       }
-      if (net.realms.swapDeskV1) {
+      if (client.swapDeskRealm) {
         const deskSnap = await client.getSwapDesk().catch(() => null);
         if (deskSnap) setSwapDesk(deskSnap);
       }
 
-      await refreshAccount();
+      await refreshAccount(undefined, nextMarkets);
     } catch {
       // Only fall back to preview mode if initial sync has NEVER succeeded
       if (!hasSyncedLiveRef.current) {
@@ -829,11 +869,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     net.realms.adpPerpLp,
     net.realms.adpAstroLock,
     storagePoolRealm,
-    net.realms.storageVaultV1,
-    net.realms.adpStgnotV1,
-    net.realms.storageGrantsV1,
     routerRealm,
-    net.realms.swapDeskV1,
     refreshAccount,
   ]);
 
@@ -847,7 +883,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!manifestLoaded) return;
     void refreshAccount();
-  }, [manifestLoaded, adena.address, watchAddr, refreshAccount]);
+  }, [manifestLoaded, adena.address, watchAddr, markets.length, refreshAccount]);
 
   const confirmTx = useCallback(
     async (manifest: TxManifest) => {
@@ -889,7 +925,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const bridgeHealthFor = useCallback(
     (reserveId: string) => {
       if (!reserveId) return { healthy: true, reason: "none" };
-      if (!por) return { healthy: true, reason: "pending" };
+      if (!por) return { healthy: false, reason: "unavailable" };
       const st = porHealthFor(por, reserveId);
       return { healthy: st.healthy, reason: st.reason };
     },
@@ -903,6 +939,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         directRpcUrl,
         client,
         adena,
+        manifestError,
         liveOnChain,
         initialSyncDone,
         loading,

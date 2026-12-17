@@ -51,6 +51,21 @@ func (a *coreAdapterImpl) Withdraw(cur realm, marketID string, assets uint64, sh
 	return Withdraw(cur, marketID, assets, shares, onBehalf, receiver)
 }
 
+func (a *coreAdapterImpl) IsOracleSafeMode(oracleID, feedID string) bool {
+	if oracleID == "" || feedID == "" {
+		return false
+	}
+	v := oracles.Get(oracleID)
+	if v == nil {
+		return true
+	}
+	return v.(interfaces.PriceOracle).IsSafeMode(feedID)
+}
+
+func IsOracleSafeMode(oracleID, feedID string) bool {
+	return (&coreAdapterImpl{}).IsOracleSafeMode(oracleID, feedID)
+}
+
 // GetMarket exports market metadata & state for qeval/tests.
 func GetMarket(marketID string) (types.MarketParams, types.MarketState, bool) {
 	v := markets.Get(marketID)
@@ -109,7 +124,9 @@ func ExpectedSupplyAssets(marketID string, user address, nowUnix int64) uint64 {
 		dt := uint64(nowUnix - rec.State.LastUpdate)
 		if irmRaw := irms.Get(rec.Params.IRMID); irmRaw != nil {
 			rate := irmRaw.(interfaces.IRM).BorrowRateView(rec.Params, rec.State, nowUnix)
-			interest, feeAssets, okAcc := math.ComputeAccruedInterest(rec.State.TotalBorrowAssets, rate, dt, rec.State.FeeBps)
+			interest, feeAssets, _, okAcc := math.ComputeAccruedInterestWithRemainder(
+				rec.State.TotalBorrowAssets, rate, dt, rec.State.FeeBps, rec.State.InterestRemainderWad,
+			)
 			if okAcc && interest > 0 {
 				reserveSlice, _ := fp.MulDivDown(feeAssets, 5_000, fp.BpsScale)
 				treasurySlice := feeAssets - reserveSlice
@@ -123,9 +140,17 @@ func ExpectedSupplyAssets(marketID string, user address, nowUnix int64) uint64 {
 			}
 		}
 	}
+	if pos.SupplyShares == totShares {
+		return totSupply
+	}
 	assets, okA := math.ToAssetsDown(pos.SupplyShares, totSupply, totShares)
 	if !okA {
 		return 0
+	}
+	if totShares > 0 {
+		if prAssets, okP := fp.MulDivDown(pos.SupplyShares, totSupply, totShares); okP && prAssets < assets {
+			assets = prAssets
+		}
 	}
 	return assets
 }
@@ -158,8 +183,8 @@ func CheckInvariants() error {
 		if !okB || totBacking < st.TotalBorrowAssets {
 			return errors.New("core_v1 invariant: TotalSupplyAssets + InsuranceReserve < TotalBorrowAssets on " + id)
 		}
-		if st.TotalBorrowShares == 0 && st.TotalBorrowAssets != 0 {
-			return errors.New("core_v1 invariant: non-zero borrow assets with zero shares on " + id)
+		if (st.TotalBorrowShares == 0) != (st.TotalBorrowAssets == 0) {
+			return errors.New("core_v1 invariant: borrow assets/shares mismatch on " + id)
 		}
 		if st.TotalSupplyShares == 0 && st.TotalSupplyAssets != 0 {
 			return errors.New("core_v1 invariant: non-zero supply assets with zero shares on " + id)

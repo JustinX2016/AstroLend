@@ -17,6 +17,7 @@ import (
 	"gno.land/r/astrolock/astroswap"
 	"gno.land/r/ausd/ausd"
 	"gno.land/r/ausd/mock_bridged/mock_weth"
+	"gno.land/r/nt/grc20reg/v0"
 )
 
 const (
@@ -109,7 +110,7 @@ func TestSelfRepayingLPLoanAndNonDestructiveLiquidation(cur realm, t *testing.T)
 	irm_adaptive.RegisterInCore(cross(cur), "adaptive_v1")
 
 	setCtx(oracle_adapter.Admin(), t0)
-	oracle_adapter.ConfigureFeed(cross(cur), "GNOT/USD", 3600, 7200, 0)
+	oracle_adapter.ConfigureFeed(cross(cur), "GNOT/USD", 200_000, 300_000, 0)
 	oracle_adapter.ConfigureFixedPegFeed(cross(cur), "AUSD/USD", 100_000_000, "GNOT/USD", 100_000_000)
 	oracle_adapter.RegisterInCore(cross(cur), "astro_oracle_v2")
 
@@ -124,6 +125,10 @@ func TestSelfRepayingLPLoanAndNonDestructiveLiquidation(cur realm, t *testing.T)
 
 	poolKey := mock_weth.RegistryKey + ":" + ausd.RegistryKey + ":30"
 	setCtx(Admin(), t0)
+	if DefaultMinPledgeUSD6 != 100_000_000 {
+		t.Fatalf("expected DefaultMinPledgeUSD6=$100, got %d", DefaultMinPledgeUSD6)
+	}
+	SetMinPledgeUSD6(cross(cur), 10_000_000)
 	ConfigurePool(cross(cur), poolKey, mock_weth.RegistryKey, 8, "GNOT/USD", "weth", ausd.RegistryKey, 6, "AUSD/USD", "", DefaultHaircutBps, 0, true)
 
 	// P0-4 regression: configuring a second enabled pool on the same adapter MUST panic
@@ -235,35 +240,43 @@ func TestSelfRepayingLPLoanAndNonDestructiveLiquidation(cur realm, t *testing.T)
 	astroswap.SwapExactIn(cross(cur), poolKey, true, 500_000_000, 1)
 
 	setCtx(Admin(), t0+30)
-	ConfigurePool(cross(cur), poolKey, mock_weth.RegistryKey, 8, "GNOT/USD", "weth", ausd.RegistryKey, 6, "AUSD/USD", "", 4500, 0, true)
+	if rDirect := revive(func() {
+		ConfigurePool(cross(cur), poolKey, mock_weth.RegistryKey, 8, "GNOT/USD", "weth", ausd.RegistryKey, 6, "AUSD/USD", "", 4500, 0, true)
+	}); rDirect == nil {
+		t.Fatal("expected direct ConfigurePool haircut change while totalSupply>0 to panic timelock")
+	}
+	ProposePoolHaircut(cross(cur), poolKey, 4500)
+	tBase := t0 + 30 + DefaultGovTimelockSec
+	setCtx(Admin(), tBase)
+	AcceptPoolHaircut(cross(cur))
 
-	setCtx(liq, t0+35)
+	setCtx(liq, tBase+5)
 	ausd.Approve(cross(cur), core_v1.Address(), 20_000_000_000)
 	seized, liqRepaid := core_v1.Liquidate(cross(cur), mktAllp, alice, 0, postPos.BorrowShares, liq, testGnot200+"||"+testGnot200)
 	if seized == 0 || liqRepaid == 0 {
 		t.Fatalf("expected full liquidation of allp_v2 collateral, got seized=%d repaid=%d", seized, liqRepaid)
 	}
 
-	setCtx(alice, t0+40)
+	setCtx(alice, tBase+10)
 	remPos := core_v1.GetPosition(mktAllp, alice)
 	if remPos.Collateral > 0 {
 		core_v1.WithdrawCollateral(cross(cur), mktAllp, remPos.Collateral, alice, liq, "")
 	}
-	setCtx(coreAdm, t0+41)
+	setCtx(coreAdm, tBase+11)
 	if admBal := BalanceOf(coreAdm); admBal > 0 {
 		TransferReceipt(cross(cur), liq, admBal)
 	}
 	aliceWethPreClaim := mock_weth.BalanceOf(alice)
-	setCtx(liq, t0+42)
+	setCtx(liq, tBase+12)
 	ClaimLock(cross(cur), lockID)
 	if mock_weth.BalanceOf(alice) <= aliceWethPreClaim {
 		t.Fatalf("expected ClaimLock to sweep unclaimed LP fees to Alice before transferring lock")
 	}
 
 	// Two-step admin handover check
-	setCtx(Admin(), t0+43)
+	setCtx(Admin(), tBase+13)
 	ProposeAdmin(cross(cur), trader)
-	setCtx(trader, t0+43)
+	setCtx(trader, tBase+13)
 	AcceptAdmin(cross(cur))
 	if Admin() != trader {
 		t.Fatalf("expected trader Admin(), got %s", Admin())
@@ -283,4 +296,176 @@ func TestSelfRepayingLPLoanAndNonDestructiveLiquidation(cur realm, t *testing.T)
 		t.Fatalf("expected 0 active locks after claim, got %s", ExportAstroLockAdapterJSON())
 	}
 	_ = fp.WAD
+}
+
+func TestAstroLockV2SecurityRegressions(cur realm, t *testing.T) {
+	t1 := int64(1700000100) + 88_000
+	bob := chain.PackageAddress("gno.land/r/test/lock_bob_reg")
+	eve := chain.PackageAddress("gno.land/r/test/lock_eve_reg")
+	liq := chain.PackageAddress("gno.land/r/test/lock_liq")
+	trader := chain.PackageAddress("gno.land/r/test/lock_trader")
+	buyer := chain.PackageAddress("gno.land/r/test/lock_buyer_reg")
+	poolKey := PrimaryPoolKey()
+	mktAllp := BoundMarketID()
+
+	// Restore $100 DefaultMinPledgeUSD6 & fund test actors.
+	setCtx(Admin(), t1)
+	SetMinPledgeUSD6(cross(cur), DefaultMinPledgeUSD6)
+
+	setCtx(mock_weth.Admin(), t1)
+	mock_weth.AdminMint(cross(cur), bob, 15_000_000_000)
+	mock_weth.AdminMint(cross(cur), eve, 15_000_000_000)
+
+	setCtx(core_v1.Admin(), t1)
+	ausd.Mint(cross(cur), bob, 500_000_000)
+	ausd.Mint(cross(cur), eve, 500_000_000)
+	ausd.Mint(cross(cur), buyer, 2_000_000_000)
+
+	// ALK-H7: Reject locks exceeding MaxRemainingLockSec (4y)
+	setCtx(bob, t1)
+	mock_weth.Approve(cross(cur), astroswap.VaultAddress(), 6_000_000_000)
+	ausd.Approve(cross(cur), astroswap.VaultAddress(), 120_000_000)
+	badNft := astroswap.AddLiquidity(cross(cur), mock_weth.RegistryKey, ausd.RegistryKey, 30, 5_000_000_000, 100_000_000, 0, 0)
+	astroswap.Approve(cross(cur), astroswap.VaultAddress(), badNft)
+	badLock := astrolock.LockLPPosition(cross(cur), "astroswap", badNft, t1+MaxRemainingLockSec+3600, false, 0, bob, "TooLong", "ALK-H7")
+	if rLong := revive(func() {
+		ReservePledge(cross(cur), badLock)
+	}); rLong == nil {
+		t.Fatal("ALK-H7: expected >4y lock ReservePledge to panic")
+	}
+
+	// Bob pledges a valid >$100 LP position
+	mock_weth.Approve(cross(cur), astroswap.VaultAddress(), 6_000_000_000)
+	ausd.Approve(cross(cur), astroswap.VaultAddress(), 120_000_000)
+	nftBob := astroswap.AddLiquidity(cross(cur), mock_weth.RegistryKey, ausd.RegistryKey, 30, 5_000_000_000, 100_000_000, 0, 0)
+	astroswap.Approve(cross(cur), astroswap.VaultAddress(), nftBob)
+	bobLock := astrolock.LockLPPosition(cross(cur), "astroswap", nftBob, t1+86400*180, false, 0, bob, "BobLP", "ALK-C1")
+	ReservePledge(cross(cur), bobLock)
+	astrolock.TransferLockOwnership(cross(cur), bobLock, Address())
+	bobShares := PledgeLock(cross(cur), bobLock, testGnot200+"||"+testGnot200)
+	if bobShares < DefaultMinPledgeUSD6 {
+		t.Fatalf("expected bobShares >= $100, got %d", bobShares)
+	}
+
+	// ALK-H7: Pause-safe oracle pricing must still succeed while paused
+	setCtx(Admin(), t1+1)
+	SetPaused(cross(cur), true)
+	_, _, okPaused := OracleHandle().GetPriceUSD8(cross(cur), FeedID, AusdFeedID, testGnot200+"||"+testGnot200)
+	if !okPaused {
+		t.Fatal("ALK-H7: expected GetPriceUSD8 to remain functional while adapter paused")
+	}
+	SetPaused(cross(cur), false)
+
+	// ALK-C3: Depositor with pledged shares cannot TransferReceipt
+	setCtx(bob, t1+2)
+	if rXfer := revive(func() {
+		TransferReceipt(cross(cur), eve, 1_000_000)
+	}); rXfer == nil {
+		t.Fatal("ALK-C3: expected TransferReceipt while getUserPledged(bob)>0 to panic")
+	}
+
+	// Bob supplies & borrows near LLTV (40% of ~$110 = $44 max -> borrow $42)
+	core_v1.SupplyCollateral(cross(cur), mktAllp, bobShares, bob, "")
+	core_v1.Borrow(cross(cur), mktAllp, 42_000_000, 0, bob, bob, testGnot200+"||"+testGnot200)
+
+	// Timelock haircut raise 4500 -> 5000 pushes Bob into liquidation ($100 * 40% = $40 < $42)
+	setCtx(Admin(), t1+3)
+	ProposePoolHaircut(cross(cur), poolKey, 5000)
+	tAfter := t1 + 3 + DefaultGovTimelockSec
+	setCtx(Admin(), tAfter)
+	AcceptPoolHaircut(cross(cur))
+
+	// ALK-C1: Execute ~46% partial liquidation on Bob
+	setCtx(liq, tAfter+5)
+	posBob := core_v1.GetPosition(mktAllp, bob)
+	halfDebtShares := posBob.BorrowShares / 2
+	ausd.Approve(cross(cur), core_v1.Address(), 100_000_000)
+	seizedPart, _ := core_v1.Liquidate(cross(cur), mktAllp, bob, 0, halfDebtShares, liq, testGnot200+"||"+testGnot200)
+	if seizedPart == 0 || seizedPart >= bobShares {
+		t.Fatalf("expected partial seizure, got seizedPart=%d bobShares=%d", seizedPart, bobShares)
+	}
+	// ClaimLock must fail with partial shares, while BuyoutSeizedLock succeeds at Dutch auction price
+	if rPartialClaim := revive(func() {
+		ClaimLock(cross(cur), bobLock)
+	}); rPartialClaim == nil {
+		t.Fatal("expected ClaimLock on partial shares to panic")
+	}
+
+	setCtx(buyer, tAfter+5+1800) // 50% through DefaultBuyoutAuctionSec (3600s)
+	ausd.Approve(cross(cur), Address(), 500_000_000)
+	ausdPaid := BuyoutSeizedLock(cross(cur), bobLock, 0, testGnot200+"||"+testGnot200)
+	if ausdPaid < 105_000_000 {
+		t.Fatalf("ALK-C1: expected Dutch auction buyout above 50%% floor, got %d", ausdPaid)
+	}
+
+	// ALK-C2: While buyoutPoolAusd > 0, fresh pledger Eve mints against active locks only & cannot redeem buyout
+	setCtx(eve, tAfter+5+1801)
+	mock_weth.Approve(cross(cur), astroswap.VaultAddress(), 6_000_000_000)
+	ausd.Approve(cross(cur), astroswap.VaultAddress(), 120_000_000)
+	nftEve := astroswap.AddLiquidity(cross(cur), mock_weth.RegistryKey, ausd.RegistryKey, 30, 5_500_000_000, 110_000_000, 0, 0)
+	astroswap.Approve(cross(cur), astroswap.VaultAddress(), nftEve)
+	eveLock := astrolock.LockLPPosition(cross(cur), "astroswap", nftEve, tAfter+86400*180, false, 0, eve, "EveLP", "ALK-C2")
+	ReservePledge(cross(cur), eveLock)
+	astrolock.TransferLockOwnership(cross(cur), eveLock, Address())
+	eveShares := PledgeLock(cross(cur), eveLock, testGnot200+"||"+testGnot200)
+	if eveShares < 100_000_000 || eveShares > 120_000_000 {
+		t.Fatalf("ALK-C2: expected eveShares ~110M unaffected by buyout pool, got %d", eveShares)
+	}
+	if rStealBuyout := revive(func() {
+		RedeemBuyoutAusd(cross(cur), eveShares)
+	}); rStealBuyout == nil {
+		t.Fatal("ALK-C2: expected non-seized fresh pledger RedeemBuyoutAusd to panic ErrUnauthorized")
+	}
+
+	// Both liquidator and partially-liquidated Bob redeem their pro-rata buyout shares cleanly
+	setCtx(liq, tAfter+5+1802)
+	liqBal := BalanceOf(liq)
+	liqAusdOut := RedeemBuyoutAusd(cross(cur), liqBal)
+	if liqAusdOut == 0 {
+		t.Fatal("expected liquidator to redeem buyout aUSD")
+	}
+	setCtx(bob, tAfter+5+1803)
+	bobCorePos := core_v1.GetPosition(mktAllp, bob)
+	ausd.Approve(cross(cur), core_v1.Address(), 100_000_000)
+	core_v1.Repay(cross(cur), mktAllp, 0, bobCorePos.BorrowShares, bob)
+	bobCoreAfter := core_v1.GetPosition(mktAllp, bob)
+	if bobCoreAfter.Collateral > 0 {
+		core_v1.WithdrawCollateral(cross(cur), mktAllp, bobCoreAfter.Collateral, bob, bob, "")
+	}
+	bobAusdOut := RedeemBuyoutAusd(cross(cur), BalanceOf(bob))
+	coreAdm := core_v1.Admin()
+	if admBal := BalanceOf(coreAdm); admBal > 0 {
+		setCtx(coreAdm, tAfter+5+1804)
+		RedeemBuyoutAusd(cross(cur), admBal)
+	}
+	if bobAusdOut == 0 || buyoutPoolShares != 0 || buyoutPoolAusd != 0 {
+		t.Fatalf("expected Bob+feeRecipient residual buyout redemption to drain pool, bobAusdOut=%d poolShares=%d poolAusd=%d", bobAusdOut, buyoutPoolShares, buyoutPoolAusd)
+	}
+
+	// ALK-H6: HarvestAndRepay resets approvals to zero & enforces harvestCooldownSec
+	setCtx(eve, tAfter+5+1805)
+	core_v1.SupplyCollateral(cross(cur), mktAllp, eveShares, eve, "")
+	core_v1.Borrow(cross(cur), mktAllp, 10_000_000, 0, eve, eve, testGnot200+"||"+testGnot200)
+	setCtx(trader, tAfter+5+1810)
+	astroswap.SwapExactIn(cross(cur), poolKey, false, 50_000_000, 1)
+	setCtx(liq, tAfter+5+1820)
+	hRepaid := HarvestAndRepay(cross(cur), eveLock, mktAllp, testGnot200+"||"+testGnot200)
+	if hRepaid == 0 {
+		t.Fatal("expected non-zero harvest repayment")
+	}
+	if al := grc20reg.MustGet(ausd.RegistryKey).Allowance(Address(), core_v1.Address()); al != 0 {
+		t.Fatalf("ALK-H6: expected zero residual core_v1 allowance after HarvestAndRepay, got %d", al)
+	}
+	if rCooldown := revive(func() {
+		HarvestAndRepay(cross(cur), eveLock, mktAllp, testGnot200+"||"+testGnot200)
+	}); rCooldown == nil {
+		t.Fatal("ALK-H6: expected repeat HarvestAndRepay within cooldown to panic")
+	}
+
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("regression adp_astrolock_v2 CheckInvariants failed: %v", err)
+	}
+	if err := core_v1.CheckInvariants(); err != nil {
+		t.Fatalf("regression core_v1 CheckInvariants failed: %v", err)
+	}
 }

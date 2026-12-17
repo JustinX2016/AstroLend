@@ -187,7 +187,7 @@ func GetLockJSON(lockID uint64) string {
 		meta = l.adapter.PositionInfo(l.TokenID)
 	}
 	posJSON := ufmt.Sprintf(
-		`{"dexName":"%s","poolName":"%s","poolKey":"%s","token0":"%s","token1":"%s","feeTier":"%s","tickLower":%d,"tickUpper":%d,"liquidity":"%s","unclaimed0":"%s","unclaimed1":"%s"}`,
+		`{"dexName":"%s","poolName":"%s","poolKey":"%s","token0":"%s","token1":"%s","feeTier":"%s","tickLower":%d,"tickUpper":%d,"liquidity":"%s","unclaimed0":"%s","unclaimed1":"%s","burned":false}`,
 		types.EscapeJSON(meta.DEXName),
 		types.EscapeJSON(meta.PoolName),
 		types.EscapeJSON(meta.PoolKey),
@@ -201,7 +201,7 @@ func GetLockJSON(lockID uint64) string {
 		types.EscapeJSON(meta.Unclaimed1),
 	)
 	return ufmt.Sprintf(
-		`{"id":%d,"kind":"%s","status":"%s","owner":"%s","creator":"%s","feeRecipient":"%s","adapterId":"%s","assetPath":"%s","tokenId":"%s","tokenName":"%s","tokenSymbol":"%s","tokenDecimals":%d,"amount":"%d","withdrawn":%t,"feeClaimCount":%d,"lastFeeSummary":"%s","title":"%s","position":%s}`,
+		`{"id":%d,"kind":"%s","status":"%s","owner":"%s","creator":"%s","feeRecipient":"%s","adapterId":"%s","assetPath":"%s","tokenId":"%s","tokenName":"%s","tokenSymbol":"%s","tokenDecimals":%d,"amount":"%d","unlockAt":%d,"infiniteLock":%t,"cooldownSeconds":%d,"withdrawn":%t,"feeClaimCount":%d,"lastFeeSummary":"%s","title":"%s","position":%s}`,
 		l.ID,
 		string(l.Kind),
 		string(status),
@@ -215,6 +215,9 @@ func GetLockJSON(lockID uint64) string {
 		types.EscapeJSON(l.TokenSymbol),
 		l.TokenDecimals,
 		l.Amount,
+		l.UnlockAt,
+		l.InfiniteLock,
+		l.CooldownSeconds,
 		l.Withdrawn,
 		l.FeeClaimCount,
 		types.EscapeJSON(l.LastFeeSummary),

@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	DefaultInitialAdmin    = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	DefaultFlashLoanFeeBps = uint64(5) // 0.05%
-	maxInt64               = uint64(1<<63 - 1)
+	DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
+	DefaultFlashLoanFeeBps   = uint64(5)     // 0.05%
+	MinBorrowAssets          = uint64(1_000) // minimum remaining borrow assets to block dust share-inflation
+	maxInt64                 = uint64(1<<63 - 1)
 )
 
 type marketRecord struct {
@@ -66,7 +67,7 @@ func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	guardian = deployer
@@ -250,7 +251,11 @@ func pullAsset(cur realm, kind types.AssetKind, assetKey string, from address, a
 		curExpected := getTreeU64(&expectedEscrow, "ugnot")
 
 		if cur.Previous().IsUserCall() {
-			sent := unsafe.OriginSend().AmountOf("ugnot")
+			origSend := unsafe.OriginSend()
+			if len(origSend) != 1 || origSend[0].Denom != "ugnot" {
+				panic(types.ErrInvalidAmount)
+			}
+			sent := origSend[0].Amount
 			if sent < amt64 {
 				panic(types.ErrInvalidAmount)
 			}

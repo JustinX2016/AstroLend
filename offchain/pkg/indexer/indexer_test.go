@@ -55,6 +55,8 @@ func TestIndexerPollAndHTTP(t *testing.T) {
 				val = wrapQeval(`{"adapter_id":"stgnot","oracle_id":"stgnot_nav_v1","discounted_nav_usd8":194000000,"escrow_shares":500000000000,"total_repaid_ausd":1500000}`)
 			case strings.Contains(expr, "ExportStoragePoolJSON"):
 				val = wrapQeval(`{"address":"g1sv1","bounty_policy_id":"dutch_linear_v1","total_gnot_assets":500000000,"total_leased_gnot":100000000,"leases":[]}`)
+			case strings.Contains(expr, "ExportLeasesJSON"):
+				val = wrapQeval(`{"total":0,"leases":[]}`)
 			case strings.Contains(expr, "ExportGrantsJSON"):
 				val = wrapQeval(`{"address":"g1grants","platform_fee_bps":500,"total_funded_ausd":100000000,"programs":[],"sponsored_leases":[]}`)
 			case strings.Contains(expr, "ExportStorageRegistryJSON"):
@@ -114,5 +116,12 @@ func TestIndexerPollAndHTTP(t *testing.T) {
 	h.ServeHTTP(recS, httptest.NewRequest(http.MethodGet, "/v1/storage", nil))
 	if recS.Code != http.StatusOK || !strings.Contains(recS.Body.String(), `"dutch_linear_v1"`) || !strings.Contains(recS.Body.String(), `"platform_fee_bps":500`) {
 		t.Fatalf("GET /v1/storage = %d %s", recS.Code, recS.Body.String())
+	}
+
+	// Unknown market ID in /v1/position must return 404 without upstream RPC call
+	recUnk := httptest.NewRecorder()
+	h.ServeHTTP(recUnk, httptest.NewRequest(http.MethodGet, "/v1/position?market=mkt_nonexistent&user=g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x", nil))
+	if recUnk.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown market, got %d %s", recUnk.Code, recUnk.Body.String())
 	}
 }

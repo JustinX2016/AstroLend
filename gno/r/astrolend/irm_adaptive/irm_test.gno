@@ -60,4 +60,20 @@ func TestAdaptiveIRMRegistrationAndAdaptation(cur realm, t *testing.T) {
 	if end2 >= end1 {
 		t.Fatalf("expected rate decay at 0%% util: end1=%d end2=%d", end1, end2)
 	}
+
+	// GOV-H4: once a market has adapted, instant SetCoreAddress / SetParams MUST reject (timelock required)
+	setCtx(irmAdm, t0+14*86400)
+	if rImm := revive(func() {
+		SetCoreAddress(cross(cur), core_v1.Address())
+	}); rImm == nil {
+		t.Fatal("expected direct SetCoreAddress after adaptation to panic ErrTimelockNotElapsed")
+	}
+	ProposeCoreAddress(cross(cur), core_v1.Address())
+	if rEarly := revive(func() {
+		AcceptCoreAddress(cross(cur))
+	}); rEarly == nil {
+		t.Fatal("expected early AcceptCoreAddress to panic ErrTimelockNotElapsed")
+	}
+	setCtx(irmAdm, t0+15*86400)
+	AcceptCoreAddress(cross(cur))
 }

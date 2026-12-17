@@ -14,11 +14,13 @@ import (
 	"chain/banker"
 	"chain/runtime/unsafe"
 	"strconv"
+	"time"
 
 	"gno.land/p/astrolend/fp"
 	"gno.land/p/astrolend/interfaces"
 	"gno.land/p/astrolend/math"
 	"gno.land/p/astrolend/types"
+	"gno.land/p/nt/avl/v0"
 	"gno.land/r/astrolend/adp_perp_lp"
 	"gno.land/r/astrolend/core_v1"
 	"gno.land/r/astrolend/swap_desk_v2"
@@ -28,8 +30,10 @@ import (
 )
 
 const (
-	DefaultInitialAdmin = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	maxInt64            = uint64(1<<63 - 1)
+	DefaultFallbackAdminPath   = "gno.land/r/astrolend/governance"
+	DefaultMinLoopCooldownSec  = int64(300) // 5m anti-arbitrage cooldown between LeverageLong & Deleverage
+	MaxLoopCooldownSec         = int64(3_600)
+	maxInt64                   = uint64(1<<63 - 1)
 
 	opNone       = uint8(0)
 	opLeverage   = uint8(1)
@@ -63,27 +67,39 @@ type routerReceiver struct{}
 var _ interfaces.FlashLoanReceiver = (*routerReceiver)(nil)
 
 var (
-	selfAddr        address
-	admin           address
-	pendingAdmin    address
-	paused          bool
-	reentrancyDepth int
-	activeOp        flashOp
-	totalLoopsCount uint64
+	selfAddr           address
+	admin              address
+	pendingAdmin       address
+	paused             bool
+	reentrancyDepth    int
+	activeOp           flashOp
+	totalLoopsCount    uint64
+	minLoopCooldownSec int64 = DefaultMinLoopCooldownSec
+	lastLeverageAt     avl.Tree // user.String() -> int64
 )
 
 func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 }
 
-func Address() address { return selfAddr }
-func Admin() address   { return admin }
-func IsPaused() bool   { return paused }
+func Address() address          { return selfAddr }
+func Admin() address            { return admin }
+func IsPaused() bool            { return paused }
+func MinLoopCooldownSec() int64 { return minLoopCooldownSec }
+
+func SetMinLoopCooldown(cur realm, sec int64) {
+	assertAdmin(cur)
+	if sec < 0 || sec > MaxLoopCooldownSec {
+		panic(types.ErrInvalidConfig)
+	}
+	minLoopCooldownSec = sec
+	chain.Emit("RouterCooldownSet", "sec", strconv.FormatInt(sec, 10))
+}
 
 func assertAdmin(cur realm) {
 	if cur.Previous().Address() != admin {
@@ -194,8 +210,12 @@ func pullUserCollateral(cur realm, kind types.AssetKind, tokenKey string, user a
 		if !cur.Previous().IsUserCall() {
 			panic(types.ErrUnauthorized)
 		}
+		origSend := unsafe.OriginSend()
+		if len(origSend) != 1 || origSend[0].Denom != "ugnot" {
+			panic(types.ErrInvalidAmount)
+		}
 		amt64 := mustInt64(amount)
-		sent := unsafe.OriginSend().AmountOf("ugnot")
+		sent := origSend[0].Amount
 		if sent < amt64 {
 			panic(types.ErrInvalidAmount)
 		}
@@ -232,6 +252,30 @@ func pullUserCollateral(cur realm, kind types.AssetKind, tokenKey string, user a
 			if post < pre || uint64(post-pre) != amount {
 				panic(types.ErrInvalidAmount)
 			}
+		} else {
+			panic(types.ErrInvalidConfig)
+		}
+	default:
+		panic(types.ErrInvalidConfig)
+	}
+}
+
+func pushUserCollateral(cur realm, kind types.AssetKind, tokenKey string, user address, amount uint64) {
+	if amount == 0 {
+		return
+	}
+	amt64 := mustInt64(amount)
+	switch kind {
+	case types.AssetNativeUgnot:
+		b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+		b.SendCoins(selfAddr, user, chain.Coins{{Denom: "ugnot", Amount: amt64}})
+	case types.AssetGRC20:
+		grc20reg.Transfer(0, cur, tokenKey, user, amt64)
+	case types.AssetCustomAdapter:
+		if tokenKey == "salp" {
+			lp_vault.SeniorTransfer(cross(cur), user, amt64)
+		} else if tokenKey == "alp" {
+			lp_vault.Transfer(cross(cur), user, amt64)
 		} else {
 			panic(types.ErrInvalidConfig)
 		}
@@ -300,11 +344,31 @@ func (r *routerReceiver) OnAstroFlashLoan(cur realm, initiator address, assetKey
 		grc20reg.Approve(0, cur, assetKey, coreAddr, mustInt64(amount))
 		repaid, _ := core_v1.Repay(cross(cur), activeOp.marketID, 0, activeOp.repayShares, activeOp.user)
 		core_v1.WithdrawCollateral(cross(cur), activeOp.marketID, activeOp.collToSwap, activeOp.user, selfAddr, activeOp.packedObs)
-		stageCollateralForTarget(cur, activeOp.collKind, activeOp.collTokenKey, deskAddr, address(""), activeOp.collToSwap)
-		ausdOut := swap_desk_v2.SwapAssetToAusd(cross(cur), activeOp.collAssetID, activeOp.collToSwap, activeOp.minAusdOut, activeOp.packedObs)
+
 		needRepay, okR := fp.AddU64(amount, fee)
-		maxAusdOut, okM := fp.MulDivDown(needRepay, 50_000, fp.BpsScale)
-		if !okR || ausdOut < needRepay || !okM || ausdOut > maxAusdOut+5_000_000 {
+		capAusd, okCap := fp.MulDivUp(needRepay, 11_500, fp.BpsScale) // 1.15x cap blocks 5x desk latency-arb while allowing low-LTV unwinds
+		if !okR || !okCap {
+			return types.ErrInvalidAmount
+		}
+		swapColl := activeOp.collToSwap
+		if qAusd, okQ := swap_desk_v2.QuoteAssetToAusd(activeOp.collAssetID, activeOp.collToSwap); okQ && qAusd > capAusd {
+			if scaled, okSc := fp.MulDivUp(activeOp.collToSwap, capAusd, qAusd); okSc && scaled > 0 && scaled < activeOp.collToSwap {
+				swapColl = scaled
+			}
+		}
+		refundColl := activeOp.collToSwap - swapColl
+		if refundColl > 0 {
+			pushUserCollateral(cur, activeOp.collKind, activeOp.collTokenKey, activeOp.user, refundColl)
+		}
+
+		stageCollateralForTarget(cur, activeOp.collKind, activeOp.collTokenKey, deskAddr, address(""), swapColl)
+		effMinOut := activeOp.minAusdOut
+		if refundColl > 0 && effMinOut > needRepay {
+			// When partial collateral is refunded unsold directly to user, ensure swapped portion still clears needRepay.
+			effMinOut = needRepay
+		}
+		ausdOut := swap_desk_v2.SwapAssetToAusd(cross(cur), activeOp.collAssetID, swapColl, effMinOut, activeOp.packedObs)
+		if ausdOut < needRepay || ausdOut > capAusd+1_000_000 {
 			return types.ErrSlippageExceeded
 		}
 		grc20reg.Transfer(0, cur, assetKey, coreAddr, mustInt64(needRepay))
@@ -363,6 +427,7 @@ func LeverageLong(
 	}
 
 	core_v1.FlashLoan(cross(cur), mp.LoanTokenKey, &routerReceiver{}, flashAusdAmt, "")
+	lastLeverageAt.Set(user.String(), time.Now().Unix())
 
 	totalColl = activeOp.outTotalColl
 	borrowed = activeOp.outBorrowed
@@ -406,6 +471,13 @@ func Deleverage(
 	}
 
 	user := cur.Previous().Address()
+	if minLoopCooldownSec > 0 {
+		if lv := lastLeverageAt.Get(user.String()); lv != nil {
+			if time.Now().Unix() < lv.(int64)+minLoopCooldownSec {
+				panic(types.ErrPaused)
+			}
+		}
+	}
 	pos := core_v1.GetPosition(marketID, user)
 	if pos.BorrowShares == 0 || collToSwap > pos.Collateral {
 		panic(types.ErrInvalidAmount)

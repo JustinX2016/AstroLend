@@ -395,6 +395,7 @@ func TestP0_LiquidateSeizeClampPhantomDebtUgnotAndFlashLoop(cur realm, t *testin
 	setCtx(borrower, t2+30*86400, nil)
 	ausd.Approve(cross(cur), selfAddr, 2_000_000_000)
 	Repay(cross(cur), mkt100, 0, posB100.BorrowShares, borrower)
+	WithdrawCollateral(cross(cur), mkt100, 10_000_000, borrower, borrower, "")
 	if _, st100, _ := GetMarket(mkt100); st100.TotalBorrowAssets != 0 || st100.TotalBorrowShares != 0 {
 		t.Fatalf("P0-3 full repay left debt: assets=%d shares=%d", st100.TotalBorrowAssets, st100.TotalBorrowShares)
 	}
@@ -434,5 +435,114 @@ func TestP0_LiquidateSeizeClampPhantomDebtUgnotAndFlashLoop(cur realm, t *testin
 	ausd.Transfer(cross(cur), selfAddr, 500_000_000)
 	if err := CheckInvariants(); err != nil {
 		t.Fatalf("final CheckInvariants: %v", err)
+	}
+}
+
+func TestCorePreMainnetHardeningRegressions(cur realm, t *testing.T) {
+	testing.IssueCoins(selfAddr, chain.Coins{{Denom: "ugnot", Amount: 500_000_000}})
+	adm := Admin()
+	lender := chain.PackageAddress("gno.land/r/test/reg_lender")
+	alice := chain.PackageAddress("gno.land/r/test/reg_alice")
+	liq := chain.PackageAddress("gno.land/r/test/reg_liq")
+	modAddr := chain.PackageAddress("gno.land/r/test/reg_mod")
+	t0 := int64(1_765_000_000)
+
+	setCtx(ausd.Admin(), t0, nil)
+	ausd.SetMinter(cross(cur), adm, true)
+	ausd.SetGlobalDebtCap(cross(cur), 100_000_000_000_000)
+	setCtx(adm, t0, nil)
+	ausd.Mint(cross(cur), lender, 200_000_000_000)
+	ausd.Mint(cross(cur), alice, 20_000_000_000)
+	ausd.Mint(cross(cur), liq, 20_000_000_000)
+
+	setCtx(mock_weth.Admin(), t0, nil)
+	mock_weth.AdminMint(cross(cur), alice, 10_000_000_000)
+
+	cIRM := &mockIRM{ratePerSecWad: uint64(3_170_979_198)} // ~10% APR
+	ora := &mockOracle{collUSD8: 2000_00000000, loanUSD8: 1_00000000, bridgeHealthy: true}
+	setCtx(adm, t0, nil)
+	AuthorizeModule(cross(cur), modAddr, true)
+	EnableLLTV(cross(cur), 8000, true)
+	setCtx(modAddr, t0, nil)
+	RegisterIRM(cross(cur), "reg_c_irm", cIRM)
+	RegisterOracle(cross(cur), "reg_ora", ora)
+
+	setCtx(adm, t0, nil)
+	mkt := CreateMarketParams(
+		cross(cur),
+		uint8(types.AssetGRC20), "ausd", ausd.RegistryKey, 6,
+		uint8(types.AssetGRC20), "weth", mock_weth.RegistryKey, 8,
+		"reg_ora", "ETH/USD", "AUSD/USD", "", "", "reg_c_irm",
+		8000, 1_000_000_000_000, 1_000_000_000_000, 1000,
+	)
+
+	setCtx(lender, t0, nil)
+	ausd.Approve(cross(cur), selfAddr, 200_000_000_000)
+	Supply(cross(cur), mkt, 100_000_000_000, 0, lender)
+
+	// 1. CORE-C2: sub-MinBorrowAssets borrow & partial Repay(0, 1) zeroing TotalBorrowAssets blocked
+	setCtx(alice, t0, nil)
+	mock_weth.Approve(cross(cur), selfAddr, 10_000_000_000)
+	SupplyCollateral(cross(cur), mkt, 5_000_000_000, alice, "") // 50 wETH = $100k
+	assertPanicErr(t, "CORE-C2 dust borrow blocked", types.ErrInvalidAmount, func() {
+		Borrow(cross(cur), mkt, 1, 0, alice, alice, "")
+	})
+	Borrow(cross(cur), mkt, MinBorrowAssets, 0, alice, alice, "")
+	assertPanicErr(t, "CORE-C2 partial repay(0,1) dropping below MinBorrowAssets blocked", types.ErrInvalidAmount, func() {
+		Repay(cross(cur), mkt, 0, 1, alice)
+	})
+
+	// 2. CORE-C1: dormant 0-interest period advances LastUpdate & does NOT replay dt or explode on new borrow
+	setCtx(lender, t0+365*86400, nil)
+	AccrueInterest(cross(cur), mkt)
+	setCtx(lender, t0+365*86400+1, nil) // 1 sec later -> sub-unit 0 interest on small balance!
+	AccrueInterest(cross(cur), mkt)
+	_, stBeforeBig, _ := GetMarket(mkt)
+	if stBeforeBig.LastUpdate != t0+365*86400+1 {
+		t.Fatalf("CORE-C1 regression: LastUpdate did not advance on 0-interest accrual: got %d", stBeforeBig.LastUpdate)
+	}
+	if stBeforeBig.InterestRemainderWad == 0 {
+		t.Fatalf("CORE-C1 regression: expected sub-unit fractional interest preserved in InterestRemainderWad")
+	}
+	setCtx(alice, t0+365*86400+1, nil)
+	Borrow(cross(cur), mkt, 50_000_000_000, 0, alice, alice, "") // $50,000 borrow
+	setCtx(lender, t0+365*86400+2, nil)                          // 1 sec later -> only ~1 sec interest, NOT backdated!
+	AccrueInterest(cross(cur), mkt)
+	_, stAfterBig, _ := GetMarket(mkt)
+	if stAfterBig.TotalBorrowAssets > stBeforeBig.TotalBorrowAssets+50_000_000_000+500 {
+		t.Fatalf("CORE-C1 backdated interest bomb: borrowAssets=%d", stAfterBig.TotalBorrowAssets)
+	}
+
+	// 3. HIGH-02: ExpectedSupplyAssets matches Withdraw(0, pos.SupplyShares) when accrued interest > 0
+	posLender := GetPosition(mkt, lender)
+	expLender := ExpectedSupplyAssets(mkt, lender, t0+365*86400+2)
+	_, stNow, _ := GetMarket(mkt)
+	if posLender.SupplyShares == stNow.TotalSupplyShares && expLender != stNow.TotalSupplyAssets {
+		t.Fatalf("HIGH-02 regression: sole supplier ExpectedSupplyAssets=%d != TotalSupplyAssets=%d", expLender, stNow.TotalSupplyAssets)
+	}
+
+	// 4. LOW-01: Dust collateral sweep zeroes protocolSeize when bad debt is realized
+	setCtx(alice, t0+365*86400+2, nil)
+	ausd.Approve(cross(cur), selfAddr, 100_000_000_000)
+	Repay(cross(cur), mkt, 0, GetPosition(mkt, alice).BorrowShares, alice)
+	WithdrawCollateral(cross(cur), mkt, GetPosition(mkt, alice).Collateral, alice, alice, "")
+
+	// Supply 200_000 (0.002 wETH = $20 at $10k/wETH), borrow 15_000_000 ($15), crash ETH to $1/wETH -> 1 wei remaining worth 0 aUSD!
+	ora.collUSD8 = 10_000_00000000
+	SupplyCollateral(cross(cur), mkt, 200_000, alice, "")
+	Borrow(cross(cur), mkt, 15_000_000, 0, alice, alice, "")
+	ora.collUSD8 = 1_00000000 // $1/wETH -> whole 0.002 wETH = $0.002 = 2000 uaUSD (< $15 debt)
+	setCtx(liq, t0+365*86400+3, nil)
+	ausd.Approve(cross(cur), selfAddr, 20_000_000)
+	// Mode A: seize 199_999 -> leaves 1 wei collateral whose value in aUSD is 0 -> dust swept!
+	wethTok := grc20reg.MustGet(mock_weth.RegistryKey)
+	feeBefore := wethTok.BalanceOf(feeRecipient)
+	Liquidate(cross(cur), mkt, alice, 199_999, 0, liq, "")
+	feeAfter := wethTok.BalanceOf(feeRecipient)
+	if feeAfter != feeBefore {
+		t.Fatalf("LOW-01 regression: feeRecipient received protocolSeize=%d on dust-sweep bad debt", feeAfter-feeBefore)
+	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("regression CheckInvariants: %v", err)
 	}
 }

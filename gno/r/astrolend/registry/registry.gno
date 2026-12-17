@@ -11,7 +11,7 @@ import (
 	"gno.land/p/nt/avl/v0"
 )
 
-const DefaultInitialAdmin = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
+const DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
 
 type MarketListing struct {
 	MarketID    string
@@ -36,7 +36,7 @@ func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	activeCorePath = "gno.land/r/astrolend/core_v1"

@@ -48,8 +48,10 @@ type BroadcasterConfig struct {
 	GasWanted      uint64
 	MaxDeposit     string // storage deposit cap, e.g. "10000000ugnot"
 	DryRun         bool
-	AttemptTimeout time.Duration // per gnokey invocation; default 30s
-	RetryDelay     time.Duration // between transient retries; default 2s
+	Simulate       *bool                                                // defaults to true (-simulate=test) unless explicitly false
+	SeqQuerier     func(ctx context.Context, remote string) (uint64, error) // optional pre/post broadcast sequence verifier
+	AttemptTimeout time.Duration                                        // per gnokey invocation; default 30s
+	RetryDelay     time.Duration                                        // between transient retries; default 2s
 }
 
 // CommandRunner executes gnokey; replaceable in tests.
@@ -177,16 +179,31 @@ func resolveRemotes(remotes []string, single string) []string {
 	return out
 }
 
+func isAmbiguousBroadcastErr(outStr string, err error) bool {
+	if err == nil {
+		return false
+	}
+	combined := strings.ToLower(outStr + " " + err.Error())
+	for _, tok := range []string{
+		"timeout", "deadline exceeded", "eof", "502", "504",
+		"bad gateway", "gateway timeout",
+	} {
+		if strings.Contains(combined, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 func isTransientBroadcastErr(outStr string, err error) bool {
 	if err == nil {
 		return false
 	}
 	combined := strings.ToLower(outStr + " " + err.Error())
 	for _, tok := range []string{
-		"502", "503", "504",
-		"bad gateway", "service unavailable", "gateway timeout",
-		"deadline exceeded", "timeout", "signal: killed",
-		"connection refused", "connection reset", "dial tcp", "eof",
+		"503", "service unavailable",
+		"signal: killed",
+		"connection refused", "connection reset", "dial tcp",
 		"unable to send request", "post failed",
 		"invalid sequence", "account sequence mismatch",
 	} {
@@ -242,6 +259,10 @@ func (b *Broadcaster) BuildCallArgsWithGas(pkgPath, fn string, args []string, se
 	)
 	if remote != "" {
 		out = append(out, "-remote="+remote)
+	}
+	simEnabled := b.cfg.Simulate == nil || *b.cfg.Simulate
+	if simEnabled {
+		out = append(out, "-simulate=test")
 	}
 	out = append(out, "-broadcast=true")
 	if b.cfg.HomeDir != "" {
@@ -313,6 +334,14 @@ func (b *Broadcaster) CallWithGas(ctx context.Context, pkgPath, fn string, args 
 			remoteIdx = (start + attempt) % len(b.remotes)
 			remote = b.remotes[remoteIdx]
 		}
+		var preSeq uint64
+		var hasPreSeq bool
+		if b.cfg.SeqQuerier != nil {
+			if seq, sErr := b.cfg.SeqQuerier(ctx, remote); sErr == nil {
+				preSeq = seq
+				hasPreSeq = true
+			}
+		}
 		argv := b.BuildCallArgsWithGas(pkgPath, fn, args, send, remote, gasWanted)
 		out, err := func() ([]byte, error) {
 			attemptCtx, cancel := context.WithTimeout(ctx, b.cfg.AttemptTimeout)
@@ -339,7 +368,17 @@ func (b *Broadcaster) CallWithGas(ctx context.Context, pkgPath, fn string, args 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		if !isTransientBroadcastErr(outStr, err) {
+		if isAmbiguousBroadcastErr(outStr, err) {
+			if b.cfg.SeqQuerier != nil && hasPreSeq {
+				if postSeq, sErr := b.cfg.SeqQuerier(ctx, remote); sErr == nil && postSeq > preSeq {
+					return "", fmt.Errorf("gnokey call %s.%s ambiguous broadcast skipped retry (seq %d -> %d): %w", pkgPath, fn, preSeq, postSeq, lastErr)
+				} else if sErr != nil {
+					return "", lastErr
+				}
+			} else {
+				return "", lastErr
+			}
+		} else if !isTransientBroadcastErr(outStr, err) {
 			return "", lastErr
 		}
 		if attempt+1 < attempts {

@@ -19,7 +19,20 @@ test("AstroOracle bundle validation & packObsPair", () => {
     "GNOT/USD"
   );
   assert.equal(packObsPair("cObs", ""), "cObs");
+  assert.equal(packObsPair("", "lObs"), "lObs");
   assert.equal(packObsPair("cObs", "lObs"), "cObs||lObs");
+  assert.throws(() =>
+    validatePriceBundle({
+      feed_id: "GNOT/USD",
+      decimals: 8,
+      median_price: 200_000_000,
+      median_timestamp: now - 5,
+      signer_count: 1,
+      threshold: 0,
+      quorum_met: true,
+      packed_observations: "obs1",
+    })
+  );
 });
 
 test("por_v2 snapshot parser & bridge health check", () => {

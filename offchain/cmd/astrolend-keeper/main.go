@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -35,32 +36,75 @@ func envBool(k string, def bool) bool {
 	return def
 }
 
+func readKeeperPassword(logger *log.Logger) string {
+	if pw := strings.TrimSpace(os.Getenv("ASTROLEND_KEEPER_PASSWORD")); pw != "" {
+		return pw
+	}
+	pwFile := strings.TrimSpace(os.Getenv("ASTROLEND_KEEPER_PASSWORD_FILE"))
+	if pwFile == "" {
+		if credDir := strings.TrimSpace(os.Getenv("CREDENTIALS_DIRECTORY")); credDir != "" {
+			candidate := filepath.Join(credDir, "keeper_pass")
+			if _, err := os.Stat(candidate); err == nil {
+				pwFile = candidate
+			}
+		}
+	}
+	if pwFile != "" {
+		raw, err := os.ReadFile(pwFile)
+		if err != nil {
+			logger.Fatalf("read keeper password file %s: %v", pwFile, err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	return ""
+}
+
 func main() {
-	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", "https://rpc.onyx.testnets.gno.land:443"), "comma-separated Gno RPC endpoints")
-	chainID := flag.String("chain-id", envOr("ASTROLEND_CHAIN_ID", "onyx-1"), "chain id")
+	devDefaults := flag.Bool("dev-defaults", false, "allow onyx dev default rpc/chain-id/core paths when env vars are unset")
+	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", ""), "comma-separated Gno RPC endpoints")
+	chainID := flag.String("chain-id", envOr("ASTROLEND_CHAIN_ID", ""), "chain id")
 	pullCSV := flag.String("pull", envOr("ASTROLEND_ORACLE_PULL", oracle.DefaultPullURL), "comma-separated AstroOracle pull URLs")
-	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v3/core_v1"), "core_v1 realm path")
-	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v3/vault_v2"), "vault realm path")
-	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v3/oracle_adapter"), "oracle_adapter realm path")
-	oracleV2Realm := flag.String("oracle-v2", envOr("ASTROLEND_ORACLE_REALM", "gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/oracle_v2"), "astrooracle oracle_v2 realm path")
+	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", ""), "core_v1 realm path")
+	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", ""), "vault realm path")
+	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", ""), "oracle_adapter realm path")
+	oracleV2Realm := flag.String("oracle-v2", envOr("ASTROLEND_ORACLE_REALM", ""), "astrooracle oracle_v2 realm path")
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
-	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool_v2 realm path")
-	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v1 realm path")
-	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v1 realm path")
-	ttlShowcaseRealm := flag.String("ttl-showcase", envOr("ASTROLEND_TTL_SHOWCASE_REALM", ""), "ttl_showcase_v1 realm path")
+	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool realm path (deprecated)")
+	storageVaultRealm := flag.String("storage-vault", envOr("ASTROLEND_STORAGE_VAULT_REALM", ""), "storage_vault_v2 realm path")
+	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v2 realm path")
+	ttlShowcaseRealm := flag.String("ttl-showcase", envOr("ASTROLEND_TTL_SHOWCASE_REALM", ""), "ttl_showcase_v2 realm path")
 	ttlDemoRealm := flag.String("ttl-demo", envOr("ASTROLEND_TTL_DEMO_REALM", ""), "ttl_demo_v2 realm path")
 	keyName := flag.String("key", envOr("ASTROLEND_KEEPER_KEY", ""), "gnokey account name")
 	homeDir := flag.String("home", envOr("ASTROLEND_GNOKEY_HOME", ""), "gnokey home dir")
-	receiver := flag.String("receiver", envOr("ASTROLEND_KEEPER_RECEIVER", "g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x"), "seized collateral receiver address")
+	receiver := flag.String("receiver", envOr("ASTROLEND_KEEPER_RECEIVER", ""), "seized collateral receiver address")
+	signerAddr := flag.String("signer-addr", envOr("ASTROLEND_KEEPER_SIGNER", ""), "optional keeper signer address checked against lease actor self-liquidation")
 	dryRun := flag.Bool("dry-run", envBool("ASTROLEND_KEEPER_DRY_RUN", true), "log actions without broadcasting")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_KEEPER_LISTEN", "127.0.0.1:8194"), "HTTP listen address")
 	tickSec := flag.Int("tick-sec", 12, "keeper loop interval seconds")
 	flag.Parse()
 
-	keyPass := strings.TrimSpace(os.Getenv("ASTROLEND_KEEPER_PASSWORD"))
-
 	logger := log.New(os.Stdout, "[astrolend-keeper] ", log.LstdFlags)
+
+	if *devDefaults {
+		if *rpcCSV == "" {
+			*rpcCSV = "https://rpc.onyx.testnets.gno.land:443"
+		}
+		if *chainID == "" {
+			*chainID = "onyx-1"
+		}
+		if *coreRealm == "" {
+			*coreRealm = "gno.land/r/astrolend/core_v1"
+		}
+	}
+	if strings.TrimSpace(*rpcCSV) == "" || strings.TrimSpace(*chainID) == "" || strings.TrimSpace(*coreRealm) == "" {
+		logger.Fatalf("missing required configuration: set ASTROLEND_GNO_RPC, ASTROLEND_CHAIN_ID, and ASTROLEND_CORE_REALM (or pass -dev-defaults)")
+	}
+	if !*dryRun && strings.TrimSpace(*receiver) == "" {
+		logger.Fatalf("ASTROLEND_KEEPER_RECEIVER (or -receiver) must be set when ASTROLEND_KEEPER_DRY_RUN=false")
+	}
+
+	keyPass := readKeeperPassword(logger)
 
 	remotes := strings.Split(*rpcCSV, ",")
 	gnoCl, err := gno.NewClient(remotes, 10*time.Second)
@@ -103,6 +147,7 @@ func main() {
 		TTLShowcaseRealm:   *ttlShowcaseRealm,
 		TTLDemoRealm:       *ttlDemoRealm,
 		ReceiverAddress:    *receiver,
+		SignerAddress:      *signerAddr,
 		TickInterval:       time.Duration(*tickSec) * time.Second,
 		DryRun:             *dryRun,
 		Logger:             logger,

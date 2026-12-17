@@ -115,7 +115,60 @@ func TestBroadcasterValidationAndGasOverride(t *testing.T) {
 	if err2 != nil || out2 != "OK" {
 		t.Fatalf("CallWithGas 300M = %q, err=%v", out2, err2)
 	}
-	if !strings.Contains(strings.Join(capturedArgs, " "), "-gas-fee=360000ugnot") {
-		t.Fatalf("expected scaled -gas-fee=360000ugnot for 300M gas, got %v", capturedArgs)
+	if !strings.Contains(strings.Join(capturedArgs, " "), "-gas-fee=360000ugnot") || !strings.Contains(strings.Join(capturedArgs, " "), "-simulate=test") {
+		t.Fatalf("expected scaled -gas-fee=360000ugnot and -simulate=test, got %v", capturedArgs)
+	}
+}
+
+func TestBroadcasterSkipsRebroadcastWhenSequenceIncrementedAndRPCFailover(t *testing.T) {
+	// Ambiguous error (504/timeout) when sequence incremented must NOT rebroadcast
+	var calls int
+	var seq uint64 = 10
+	b, err := NewBroadcaster(BroadcasterConfig{
+		KeyName:    "keeper",
+		Password:   "secret",
+		ChainID:    "onyx-1",
+		Remotes:    []string{"https://r1.invalid", "https://r2.invalid"},
+		RetryDelay: 1 * time.Millisecond,
+		SeqQuerier: func(_ context.Context, _ string) (uint64, error) {
+			return seq, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewBroadcaster: %v", err)
+	}
+	b.SetRunner(func(_ context.Context, _ string, _ []string, _ string) ([]byte, error) {
+		calls++
+		seq++ // Simulate tx actually landed despite timeout
+		return []byte("504 gateway timeout"), errors.New("exit status 1")
+	})
+	_, bErr := b.Call(context.Background(), "gno.land/r/astrolend/core_v1", "AccrueInterest", []string{"mkt1"}, "")
+	if bErr == nil || calls != 1 || !strings.Contains(bErr.Error(), "skipped retry") {
+		t.Fatalf("expected ambiguous broadcast retry skip (calls=%d), got %v", calls, bErr)
+	}
+
+	// JSON-RPC -32000 failover + oversize response guard
+	srvErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"error":{"code":-32603,"message":"internal error"}}`))
+	}))
+	defer srvErr.Close()
+	srvGood := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"result":{"node_info":{"network":"onyx-1"},"sync_info":{"latest_block_height":"7","latest_block_time":"2026-12-14T10:00:00Z"}}}`))
+	}))
+	defer srvGood.Close()
+
+	cl, _ := NewClient([]string{srvErr.URL, srvGood.URL}, 2*time.Second)
+	st, err := cl.Status(context.Background())
+	if err != nil || st.BlockHeight != 7 {
+		t.Fatalf("expected JSON-RPC -32603 failover to srvGood, got st=%+v err=%v", st, err)
+	}
+
+	srvHuge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", maxRPCResponseBytes+64)))
+	}))
+	defer srvHuge.Close()
+	clHuge, _ := NewClient([]string{srvHuge.URL}, 2*time.Second)
+	if _, err := clHuge.Status(context.Background()); err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("expected oversize RPC response error, got %v", err)
 	}
 }

@@ -52,6 +52,7 @@ type Config struct {
 	TTLShowcaseRealm     string
 	TTLDemoRealm         string
 	ReceiverAddress      string
+	SignerAddress        string
 	TickInterval         time.Duration
 	AccrueInterval       time.Duration
 	VaultFeeInterval     time.Duration
@@ -85,15 +86,19 @@ type TickReport struct {
 type Service struct {
 	cfg Config
 
-	mu             sync.Mutex
-	lastVaultFee   time.Time
-	lastHarvest    time.Time
-	harvestCursor  int
-	lastAccrual    map[string]time.Time
-	lastSweep      map[uint64]time.Time
-	lastOraclePush map[string]time.Time
-	backoff        map[string]failState
-	lastReport     TickReport
+	mu                  sync.Mutex
+	lastVaultFee        time.Time
+	lastHarvest         time.Time
+	harvestCursor       int
+	lastAccrual         map[string]time.Time
+	lastSweep           map[uint64]time.Time
+	lastOraclePush      map[string]time.Time
+	backoff             map[string]failState
+	lastReport          TickReport
+	lastSuccessAt       time.Time
+	consecutiveFailures int
+	cachedOraSnap       store.OracleAdapterSnapshot
+	cachedPrices        map[string]oracle.PriceBundle
 
 	ticksOK    atomic.Uint64
 	ticksFail  atomic.Uint64
@@ -160,21 +165,34 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".ExportMarketsJSON()", &mktsResp); err != nil {
 		s.ticksFail.Add(1)
 		rep.LastError = err.Error()
-		s.setReport(rep)
+		s.setFailureReport(rep)
 		return rep, err
 	}
 	rep.MarketsScanned = len(mktsResp.Markets)
 
 	var oraSnap store.OracleAdapterSnapshot
 	if s.cfg.OracleAdapterRealm != "" {
-		_ = s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap)
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap); err != nil {
+			s.cfg.Logger.Printf("keeper: warn oracle_adapter export: %v", err)
+			s.mu.Lock()
+			oraSnap = s.cachedOraSnap
+			s.mu.Unlock()
+		} else {
+			s.mu.Lock()
+			s.cachedOraSnap = oraSnap
+			s.mu.Unlock()
+		}
 	}
 	fixedFeeds := make(map[string]uint64, len(oraSnap.Feeds))
 	fixedGuards := make(map[string]string, len(oraSnap.Feeds))
 	for _, f := range oraSnap.Feeds {
 		fid := strings.ToUpper(f.FeedID)
 		if f.FixedUSD8 > 0 {
-			fixedFeeds[fid] = f.FixedUSD8
+			eff := f.FixedUSD8
+			if f.MinDepegGuard8 > 0 && f.MinDepegGuard8 < eff {
+				eff = f.MinDepegGuard8
+			}
+			fixedFeeds[fid] = eff
 			if f.DepegGuardFeedID != "" {
 				fixedGuards[fid] = strings.ToUpper(f.DepegGuardFeedID)
 			}
@@ -185,6 +203,14 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	if s.cfg.OracleClient != nil {
 		if p, err := s.cfg.OracleClient.FetchAllPrices(ctx); err == nil {
 			prices = p
+			s.mu.Lock()
+			s.cachedPrices = p
+			s.mu.Unlock()
+		} else {
+			s.cfg.Logger.Printf("keeper: warn oracle fetch: %v", err)
+			s.mu.Lock()
+			prices = s.cachedPrices
+			s.mu.Unlock()
 		}
 	}
 
@@ -293,21 +319,19 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			}
 		}
 
-		// Collect liquidatable positions across ALL pages (offset += 100)
-		if m.TotalBorrowShares == 0 || m.LiquidationPaused {
+		// Collect borrower tracking & liquidatable positions across ALL pages (offset += 100)
+		// Track debtors even if LiquidationPaused so Self-Repaying harvests keep running.
+		if m.TotalBorrowShares == 0 {
 			continue
 		}
 		collPrice, collObs, okC := resolveFeed(m.CollFeedID, fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 		loanPrice, loanObs, okL := resolveFeed(m.LoanFeedID, fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
-		if !okC || !okL || collPrice == 0 || loanPrice == 0 {
-			continue
-		}
-
 		projBorrowAssets := projectBorrowAssets(m.TotalBorrowAssets, m.BorrowRatePerSecWad, m.LastUpdate, now.Unix())
 
 		for offset := 0; ; {
 			var posResp store.BorrowPositionsResponse
 			if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, %d, 100)`, s.cfg.CoreRealm, m.MarketID, offset), &posResp); err != nil {
+				s.cfg.Logger.Printf("keeper: warn ExportBorrowPositionsJSON(%s, %d): %v", m.MarketID, offset, err)
 				break
 			}
 			for _, pos := range posResp.Positions {
@@ -319,6 +343,9 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				}
 				if m.CollAsset == "stgnot" && pos.Collateral > 0 {
 					stGnotDebtors = append(stGnotDebtors, stGnotDebtor{marketID: m.MarketID, user: pos.User})
+				}
+				if m.LiquidationPaused || !okC || !okL || collPrice == 0 || loanPrice == 0 {
+					continue
 				}
 				hfWad, ok := HealthFactorWad(
 					pos.Collateral, collPrice, loanPrice,
@@ -357,6 +384,7 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	sort.Slice(liqQueue, func(i, j int) bool {
 		return liqQueue[i].debtUSD8 > liqQueue[j].debtUSD8
 	})
+	gnotGasUSD8, _, _ := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 	for _, cand := range liqQueue {
 		if txSent >= s.cfg.MaxTxPerTick {
 			break
@@ -369,7 +397,10 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		seizedArg := "0"
 		repaySharesArg := strconv.FormatUint(pos.BorrowShares, 10)
 		repayBudget := (userDebt*101)/100 + 10
-		if okQ && seizeQuote >= pos.Collateral {
+		if pos.Collateral == 0 {
+			// Mode B bad-debt write-off (0 collateral): skip ERC20/GNOT repay transfer budget and profitability gate
+			repayBudget = 0
+		} else if okQ && seizeQuote >= pos.Collateral {
 			seizedArg = strconv.FormatUint(pos.Collateral, 10)
 			repaySharesArg = "0"
 			estRepay := quoteRepayFromSeize(pos.Collateral, cand.collPrice, cand.loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
@@ -377,15 +408,37 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				repayBudget = (estRepay*101)/100 + 10
 			}
 		}
+		if pos.Collateral > 0 && gnotGasUSD8 > 0 {
+			collValUSD8 := estimateDebtUSD8(pos.Collateral, m.CollDecimals, cand.collPrice)
+			seizedUSD8 := collValUSD8
+			if okQ && seizeQuote < pos.Collateral {
+				seizedUSD8 = estimateDebtUSD8(seizeQuote, m.CollDecimals, cand.collPrice)
+			}
+			expectedProfitUSD8 := uint64(0)
+			if seizedUSD8 > cand.debtUSD8 {
+				expectedProfitUSD8 = seizedUSD8 - cand.debtUSD8
+			} else if okQ && seizeQuote >= pos.Collateral {
+				estRepay := quoteRepayFromSeize(pos.Collateral, cand.collPrice, cand.loanPrice, m.CollDecimals, m.LoanDecimals, m.LLTVBps)
+				estRepayUSD8 := estimateDebtUSD8(estRepay, m.LoanDecimals, cand.loanPrice)
+				if collValUSD8 > estRepayUSD8 {
+					expectedProfitUSD8 = collValUSD8 - estRepayUSD8
+				}
+			}
+			if !isProfitable(expectedProfitUSD8, GasLiquidate, gnotGasUSD8) {
+				continue
+			}
+		}
 
 		var approveErr error
 		sendCoins := ""
-		if m.LoanKind == 1 && m.LoanTokenKey != "" {
-			if tokRealm := realmPathFromTokenKey(m.LoanTokenKey); tokRealm != "" {
-				approveErr = s.execCall(ctx, tokRealm, "Approve", []string{coreAddr, strconv.FormatUint(repayBudget, 10)}, "", GasAccrueInterest)
+		if repayBudget > 0 {
+			if m.LoanKind == 1 && m.LoanTokenKey != "" {
+				if tokRealm := realmPathFromTokenKey(m.LoanTokenKey); tokRealm != "" {
+					approveErr = s.execCall(ctx, tokRealm, "Approve", []string{coreAddr, strconv.FormatUint(repayBudget, 10)}, "", GasAccrueInterest)
+				}
+			} else if m.LoanKind == 0 {
+				sendCoins = fmt.Sprintf("%dugnot", repayBudget)
 			}
-		} else if m.LoanKind == 0 {
-			sendCoins = fmt.Sprintf("%dugnot", repayBudget)
 		}
 		if approveErr != nil {
 			s.recordFailure(cand.key, now)
@@ -497,6 +550,15 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				if lease.BountyPerItemAusd == 0 || lease.MaxBountySweepAusd == 0 || estBounty < s.cfg.MinSweepBountyAusd {
 					continue
 				}
+				if lease.AusdBalance > 0 && lease.AusdBalance < (estBounty*160)/100 {
+					continue
+				}
+				if hasGnot && ausdPrice > 0 {
+					estUSD8 := estimateDebtUSD8(estBounty, 6, ausdPrice)
+					if !isProfitable(estUSD8, GasSweepTTL, gnotPrice) {
+						continue
+					}
+				}
 				key := fmt.Sprintf("sweep:%d", lease.LeaseID)
 				if !s.shouldSweepLease(lease.LeaseID, now) || !s.shouldAttempt(key, now) {
 					continue
@@ -585,6 +647,15 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 				if netBounty < s.cfg.MinSweepBountyAusd {
 					continue
 				}
+				if lease.AusdBalance > 0 && lease.AusdBalance < (grossBounty*160)/100 {
+					continue
+				}
+				if hasGnot && ausdPrice > 0 {
+					netUSD8 := estimateDebtUSD8(netBounty, 6, ausdPrice)
+					if !isProfitable(netUSD8, GasSweepTTL, gnotPrice) {
+						continue
+					}
+				}
 				swKey := fmt.Sprintf("sv_sweep:%d", lease.LeaseID)
 				if !s.shouldSweepLease(1_000_000+lease.LeaseID, now) || !s.shouldAttempt(swKey, now) {
 					continue
@@ -606,8 +677,10 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 		}
 	}
 
-	// 7. Self-Repaying stGNOT Collateral Yield Harvester (adp_stgnot_v1)
+	// 7. Self-Repaying stGNOT Collateral Yield Harvester (adp_stgnot_v2)
 	if s.cfg.AdpStgnotRealm != "" && !stgnotSnap.Paused && len(stGnotDebtors) > 0 {
+		gnotP, _, hasG := resolveFeed("GNOT/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
+		ausdP, _, hasA := resolveFeed("AUSD/USD", fixedFeeds, fixedGuards, perpNav, usePerpAdapter, prices)
 		for _, db := range stGnotDebtors {
 			if txSent >= s.cfg.MaxTxPerTick {
 				break
@@ -624,6 +697,13 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 			if !okP || pendingAusd < s.cfg.MinStGnotHarvestAusd {
 				continue
 			}
+			expectedCut := pendingAusd
+			if stgnotSnap.KeeperBountyBps > 0 {
+				expectedCut = (pendingAusd * stgnotSnap.KeeperBountyBps) / bpsScale
+			}
+			if hasG && hasA && !isProfitable(estimateDebtUSD8(expectedCut, 6, ausdP), GasHarvestRepay, gnotP) {
+				continue
+			}
 			txSent++
 			if err := s.execCall(ctx, s.cfg.AdpStgnotRealm, "HarvestAndRepay", []string{db.marketID, db.user}, "", GasHarvestRepay); err != nil {
 				s.recordFailure(hKey, now)
@@ -637,7 +717,7 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	}
 
 	s.ticksOK.Add(1)
-	s.setReport(rep)
+	s.setSuccessReport(rep, now)
 	return rep, nil
 }
 
@@ -737,6 +817,22 @@ func (s *Service) fetchStorageLeasesFrom(ctx context.Context, realmPath string) 
 	return all, nil
 }
 
+func isActorConflict(addr string, lease store.StorageLeaseSummary) bool {
+	if addr == "" {
+		return false
+	}
+	return addr == lease.Tenant || addr == lease.Sponsor || (lease.RefundRecipient != "" && addr == lease.RefundRecipient)
+}
+
+func isProfitable(expectedProfitUSD8, gasWanted, gnotPriceUSD8 uint64) bool {
+	if gnotPriceUSD8 == 0 {
+		return true
+	}
+	gasUgnot := (gasWanted*12 + 9999) / 10000
+	gasCostUSD8 := estimateDebtUSD8(gasUgnot, 6, gnotPriceUSD8)
+	return expectedProfitUSD8 > (gasCostUSD8*150)/100
+}
+
 func (s *Service) handleLeaseHealth(
 	ctx context.Context,
 	realmPath string,
@@ -749,14 +845,17 @@ func (s *Service) handleLeaseHealth(
 	txSent *int,
 	rep *TickReport,
 ) bool {
-	if !lease.Active || lease.LeasedUgnot == 0 || liqRatioBps == 0 || lease.HealthBps == 0 || lease.HealthBps >= liqRatioBps {
+	if !lease.Active || lease.LeasedUgnot == 0 || liqRatioBps == 0 {
+		return false
+	}
+	if !hasGnot {
 		return false
 	}
 	liqKey := fmt.Sprintf("liq:%s:%d", realmPath, lease.LeaseID)
-	if !s.shouldAttempt(liqKey, now) || !hasGnot {
-		return false
-	}
 	if lease.AusdBalance == 0 {
+		if !s.shouldAttempt(liqKey, now) {
+			return false
+		}
 		*txSent++
 		if err := s.execCall(ctx, realmPath, "WriteOffBadDebt", []string{
 			strconv.FormatUint(lease.LeaseID, 10), obsPair,
@@ -769,10 +868,32 @@ func (s *Service) handleLeaseHealth(
 		}
 		return true
 	}
-	if hasAusd && gnotPrice > 0 && ausdPrice > 0 && s.cfg.ReceiverAddress != lease.Tenant && s.cfg.ReceiverAddress != lease.Sponsor {
+	if lease.HealthBps == 0 || lease.HealthBps >= liqRatioBps {
+		return false
+	}
+	if !s.shouldAttempt(liqKey, now) {
+		return false
+	}
+	if isActorConflict(s.cfg.ReceiverAddress, lease) || isActorConflict(s.cfg.SignerAddress, lease) {
+		return false
+	}
+	if hasAusd && gnotPrice > 0 && ausdPrice > 0 {
+		ausdValUSD8 := estimateDebtUSD8(lease.AusdBalance, 6, ausdPrice)
+		gnotValUSD8 := estimateDebtUSD8(lease.LeasedUgnot, 6, gnotPrice)
+		if ausdValUSD8 <= gnotValUSD8 {
+			return false
+		}
+		profitUSD8 := ausdValUSD8 - gnotValUSD8
+		if !isProfitable(profitUSD8, GasLiquidateLease, gnotPrice) {
+			return false
+		}
+		minSeizedAusd := (lease.AusdBalance * 95) / 100
+		if minSeizedAusd == 0 {
+			minSeizedAusd = lease.AusdBalance
+		}
 		*txSent++
 		if err := s.execCall(ctx, realmPath, "LiquidateLease", []string{
-			strconv.FormatUint(lease.LeaseID, 10), "1", obsPair,
+			strconv.FormatUint(lease.LeaseID, 10), strconv.FormatUint(minSeizedAusd, 10), obsPair,
 		}, fmt.Sprintf("%dugnot", lease.LeasedUgnot), GasLiquidateLease); err != nil {
 			s.recordFailure(liqKey, now)
 		} else {
@@ -847,10 +968,19 @@ func (s *Service) clearFailure(key string) {
 	delete(s.backoff, key)
 }
 
-func (s *Service) setReport(rep TickReport) {
+func (s *Service) setSuccessReport(rep TickReport, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastReport = rep
+	s.lastSuccessAt = now
+	s.consecutiveFailures = 0
+}
+
+func (s *Service) setFailureReport(rep TickReport) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastReport = rep
+	s.consecutiveFailures++
 }
 
 func (s *Service) Run(ctx context.Context) {
@@ -876,11 +1006,13 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		rep := s.lastReport
+		lastSucc := s.lastSuccessAt
+		consecFail := s.consecutiveFailures
 		s.mu.Unlock()
 		okTicks := s.ticksOK.Load()
 		failTicks := s.ticksFail.Load()
-		stale := !rep.Timestamp.IsZero() && time.Since(rep.Timestamp) > max(5*s.cfg.TickInterval, 2*time.Minute)
-		healthy := !(okTicks == 0 && failTicks > 0) && !stale
+		stale := !lastSucc.IsZero() && time.Since(lastSucc) > max(5*s.cfg.TickInterval, 2*time.Minute)
+		healthy := !(okTicks == 0 && failTicks > 0) && consecFail < 3 && !stale
 		statusStr := "ok"
 		code := http.StatusOK
 		if !healthy {
@@ -890,16 +1022,18 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":      statusStr,
-			"dry_run":     s.cfg.DryRun,
-			"last_tick":   rep,
-			"ticks_ok":    okTicks,
-			"ticks_fail":  failTicks,
-			"accruals_ok": s.accrualsOK.Load(),
-			"harvests_ok": s.harvestsOK.Load(),
-			"sweeps_ok":   s.sweepsOK.Load(),
-			"liqs_ok":     s.liqsOK.Load(),
-			"liqs_fail":   s.liqsFail.Load(),
+			"status":               statusStr,
+			"dry_run":              s.cfg.DryRun,
+			"last_tick":            rep,
+			"last_success_at":      lastSucc,
+			"consecutive_failures": consecFail,
+			"ticks_ok":             okTicks,
+			"ticks_fail":           failTicks,
+			"accruals_ok":          s.accrualsOK.Load(),
+			"harvests_ok":          s.harvestsOK.Load(),
+			"sweeps_ok":            s.sweepsOK.Load(),
+			"liqs_ok":              s.liqsOK.Load(),
+			"liqs_fail":            s.liqsFail.Load(),
 		})
 	})
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
@@ -926,12 +1060,16 @@ func resolveFeed(feedID string, fixed map[string]uint64, guards map[string]strin
 	k := strings.ToUpper(strings.TrimSpace(feedID))
 	if f, ok := fixed[k]; ok && f > 0 {
 		obs := ""
+		eff := f
 		if gf := guards[k]; gf != "" {
-			if gb, gOk := prices[gf]; gOk {
+			if gb, gOk := prices[gf]; gOk && gb.MedianPrice > 0 {
 				obs = gb.PackedObservations
+				if gb.MedianPrice < eff {
+					eff = gb.MedianPrice
+				}
 			}
 		}
-		return f, obs, true
+		return eff, obs, true
 	}
 	if k == "STGNOT/USD" {
 		if nav := perpNav[k]; nav > 0 {
@@ -954,18 +1092,18 @@ func resolveFeed(feedID string, fixed map[string]uint64, guards map[string]strin
 		return 0, "", false
 	}
 	if k == "SALP/USD" || k == "ALP/USD" {
+		if !usePerpAdapter {
+			return 0, "", false
+		}
 		gb, gOk := prices["USDC/USD"]
 		if !gOk || gb.MedianPrice == 0 {
 			return 0, "", false
 		}
-		if usePerpAdapter {
-			nav := perpNav[k]
-			if nav == 0 {
-				return 0, "", false
-			}
-			return nav, gb.PackedObservations, true
+		nav := perpNav[k]
+		if nav == 0 {
+			return 0, "", false
 		}
-		return 100_000_000, gb.PackedObservations, true
+		return nav, gb.PackedObservations, true
 	}
 	if b, ok := prices[k]; ok && b.MedianPrice > 0 {
 		return b.MedianPrice, b.PackedObservations, true
@@ -1065,6 +1203,9 @@ func quoteRepayFromSeize(seizedColl, collUSD8, loanUSD8 uint64, collDec, loanDec
 }
 
 func buildPackedObs(collObs, loanObs string) string {
+	if collObs == "" {
+		return loanObs
+	}
 	if loanObs == "" || loanObs == collObs {
 		return collObs
 	}

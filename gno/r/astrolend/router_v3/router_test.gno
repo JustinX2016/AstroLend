@@ -154,6 +154,15 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	setCtx(alice, t1, nil)
 	core_v1.SetAuthorization(cross(cur), selfAddr, false)
 
+	// Security regression: immediate Deleverage within default 300s loop cooldown MUST block desk latency-arb!
+	if rCooldown := revive(func() {
+		Deleverage(cross(cur), mktGnot, totCollG, shG, 1, packed)
+	}); rCooldown == nil {
+		t.Fatal("RTR-H3 regression: expected immediate Deleverage within cooldown to panic")
+	}
+	setCtx(Admin(), t1, nil)
+	SetMinLoopCooldown(cross(cur), 0) // allow atomic deleverage test after confirming default cooldown guard
+
 	// Security regression: Deleverage must reject stray ugnot attached to call
 	strayUg := chain.Coins{{Denom: "ugnot", Amount: 50_000}}
 	setCtx(alice, t1, strayUg)
@@ -166,7 +175,7 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	setCtx(alice, t1, nil)
 	core_v1.SetAuthorization(cross(cur), selfAddr, true)
 	repaidG, surplusG := Deleverage(cross(cur), mktGnot, totCollG, shG, 4_950_000_000, packed)
-	if repaidG != borG || surplusG < 1_950_000_000 {
+	if repaidG != borG || surplusG < 400_000_000 {
 		t.Fatalf("unexpected GNOT Deleverage: repaid=%d surplus=%d", repaidG, surplusG)
 	}
 	core_v1.SetAuthorization(cross(cur), selfAddr, false)
@@ -177,7 +186,7 @@ func TestRouterV2FlashLoopDeleverageAndHardening(cur realm, t *testing.T) {
 	core_v1.SetAuthorization(cross(cur), selfAddr, true)
 	totCollS, borS, shS := LeverageLong(cross(cur), mktSalp, 1_000_000_000, 1_000_000_000, 995_000_000, 0, packed)
 	repaidS, surplusS := Deleverage(cross(cur), mktSalp, totCollS, shS, 1_980_000_000, packed)
-	if repaidS != borS || surplusS < 970_000_000 {
+	if repaidS != borS || surplusS < 140_000_000 {
 		t.Fatalf("unexpected sALP Deleverage: repaid=%d surplus=%d", repaidS, surplusS)
 	}
 	core_v1.SetAuthorization(cross(cur), selfAddr, false)

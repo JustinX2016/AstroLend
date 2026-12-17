@@ -51,6 +51,7 @@ func TestSolvencyReport(t *testing.T) {
 	defer rpc.Close()
 
 	gnoCl, _ := gno.NewClient([]string{rpc.URL}, 2*time.Second)
+	fixedNow := time.Unix(1760000010, 0)
 	svc, err := New(Config{
 		GnoClient:          gnoCl,
 		CoreRealm:          "gno.land/r/astrolend/core_v1",
@@ -61,6 +62,7 @@ func TestSolvencyReport(t *testing.T) {
 		AdpStgnotRealm:     "gno.land/r/astrolend/adp_stgnot_v1",
 		StorageGrantsRealm: "gno.land/r/astrolend/storage_grants_v1",
 		PoRRealm:           "gno.land/r/astrooracle/por_v2",
+		Now:                func() time.Time { return fixedNow },
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -75,5 +77,23 @@ func TestSolvencyReport(t *testing.T) {
 		rep.StorageGrantsInvariant == nil || !rep.StorageGrantsInvariant.OK ||
 		len(rep.Alerts) != 0 || len(rep.AttestationHex) != 64 {
 		t.Fatalf("unexpected solvency report: %+v", rep)
+	}
+
+	// Verify /healthz stays 200 even if protocol becomes unhealthy, while /solvency returns 503
+	fixedNow = fixedNow.Add(10 * time.Hour)
+	badRep, _ := svc.CheckOnce(context.Background())
+	if badRep.Healthy {
+		t.Fatal("expected unhealthy solvency report when block time & PoR exceed wall-clock freshness")
+	}
+	h := svc.Handler()
+	recHealthz := httptest.NewRecorder()
+	h.ServeHTTP(recHealthz, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recHealthz.Code != http.StatusOK {
+		t.Fatalf("expected /healthz 200, got %d", recHealthz.Code)
+	}
+	recSolv := httptest.NewRecorder()
+	h.ServeHTTP(recSolv, httptest.NewRequest(http.MethodGet, "/solvency", nil))
+	if recSolv.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected /solvency 503 when unhealthy, got %d", recSolv.Code)
 	}
 }

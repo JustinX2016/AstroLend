@@ -15,7 +15,6 @@ export function RiskMonitorPage() {
     vault,
     solvency,
     degradedSubsystems,
-    pricesUsd8,
     bridgeHealthFor,
     astroLockAdapter,
     storagePool,
@@ -35,36 +34,8 @@ export function RiskMonitorPage() {
     }
   };
 
-  const reserveList = por?.reserves?.length
-    ? por.reserves
-    : [
-        {
-          reserveId: "WETH_BRIDGE",
-          assetSymbol: "wETH",
-          custodian: "Astro Bridge Escrow",
-          backingRatioBps: 10_000n,
-          minBackingBps: 10_000n,
-          hasAttestation: true,
-        },
-        {
-          reserveId: "IBCUSDC_BRIDGE",
-          assetSymbol: "ibcUSDC",
-          custodian: "Astro Bridge Escrow",
-          backingRatioBps: 10_000n,
-          minBackingBps: 10_000n,
-          hasAttestation: true,
-        },
-      ];
-
-  const feedRows =
-    oracleAdapter?.feeds?.length
-      ? oracleAdapter.feeds
-      : [
-          { feedId: "ETH/USD", fixedUsd8: 0n, latestPriceUsd8: pricesUsd8["ETH/USD"] ?? 0n, isSafeMode: false },
-          { feedId: "GNOT/USD", fixedUsd8: 0n, latestPriceUsd8: pricesUsd8["GNOT/USD"] ?? 0n, isSafeMode: false },
-          { feedId: "USDC/USD", fixedUsd8: 0n, latestPriceUsd8: pricesUsd8["USDC/USD"] ?? 0n, isSafeMode: false },
-          { feedId: "AUSD/USD", fixedUsd8: 100_000_000n, latestPriceUsd8: 100_000_000n, isSafeMode: false },
-        ];
+  const reserveList = por?.reserves ?? [];
+  const feedRows = oracleAdapter?.feeds ?? [];
 
   const hasPending =
     Boolean(vault?.pendingTimelock?.pending) ||
@@ -281,44 +252,51 @@ export function RiskMonitorPage() {
         <h2 className="text-lg font-bold text-slate-900">{t.risk.porTitle}</h2>
         <p className="mt-1 text-xs text-slate-500">{t.risk.porSubtitle}</p>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          {reserveList.map((r) => {
-            const h = por ? bridgeHealthFor(r.reserveId) : null;
-            return (
-              <div key={r.reserveId} className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="font-bold text-slate-900">{r.reserveId}</div>
-                    <div className="text-xs text-slate-500">
-                      {r.assetSymbol} · {r.custodian}
+        {reserveList.length === 0 ? (
+          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+            <ShieldAlert size={18} className="shrink-0 text-amber-600" />
+            <span>Proof-of-Reserve data unavailable or degraded</span>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {reserveList.map((r) => {
+              const h = por ? bridgeHealthFor(r.reserveId) : null;
+              return (
+                <div key={r.reserveId} className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-bold text-slate-900">{r.reserveId}</div>
+                      <div className="text-xs text-slate-500">
+                        {r.assetSymbol} · {r.custodian}
+                      </div>
+                    </div>
+                    {!h ? (
+                      <Badge tone="muted">{t.common.syncing}</Badge>
+                    ) : (
+                      <Badge tone={h.healthy ? "ok" : "danger"}>
+                        {h.healthy ? t.common.healthy : h.reason}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-500">{t.risk.backingRatio}</span>
+                      <div className="num text-base font-bold text-slate-900">
+                        {(Number(r.backingRatioBps) / 100).toFixed(2)}%
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">{t.risk.minRequired}</span>
+                      <div className="num text-base font-bold text-slate-900">
+                        {(Number(r.minBackingBps) / 100).toFixed(2)}%
+                      </div>
                     </div>
                   </div>
-                  {!h ? (
-                    <Badge tone="muted">{t.common.syncing}</Badge>
-                  ) : (
-                    <Badge tone={h.healthy ? "ok" : "danger"}>
-                      {h.healthy ? t.common.healthy : h.reason}
-                    </Badge>
-                  )}
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-slate-500">{t.risk.backingRatio}</span>
-                    <div className="num text-base font-bold text-slate-900">
-                      {(Number(r.backingRatioBps) / 100).toFixed(2)}%
-                    </div>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">{t.risk.minRequired}</span>
-                    <div className="num text-base font-bold text-slate-900">
-                      {(Number(r.minBackingBps) / 100).toFixed(2)}%
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </Card>
 
       {/* Oracle Policies */}
@@ -327,36 +305,43 @@ export function RiskMonitorPage() {
           <Radio size={18} className="text-[#0B63F6]" />
           <h2 className="text-lg font-bold text-slate-900">{t.risk.oracleTitle}</h2>
         </div>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              <tr>
-                <th className="py-3 pr-4">{t.risk.feed}</th>
-                <th className="py-3 pr-4">{t.risk.policy}</th>
-                <th className="py-3 pr-4">{t.risk.latestPrice}</th>
-                <th className="py-3">{t.risk.status}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {feedRows.map((f) => (
-                <tr key={f.feedId}>
-                  <td className="num py-3.5 pr-4 font-semibold text-slate-900">{f.feedId}</td>
-                  <td className="py-3.5 pr-4 text-xs text-slate-600">
-                    {f.fixedUsd8 > 0n ? t.risk.fixedPeg : "Ed25519 Signed Pull"}
-                  </td>
-                  <td className="num py-3.5 pr-4 font-semibold">
-                    {f.latestPriceUsd8 > 0n ? formatUsd8(f.latestPriceUsd8) : "—"}
-                  </td>
-                  <td className="py-3.5">
-                    <Badge tone={f.isSafeMode ? "danger" : "ok"}>
-                      {f.isSafeMode ? t.common.paused : t.common.active}
-                    </Badge>
-                  </td>
+        {feedRows.length === 0 ? (
+          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+            <ShieldAlert size={18} className="shrink-0 text-amber-600" />
+            <span>Oracle adapter policy telemetry unavailable or degraded</span>
+          </div>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="py-3 pr-4">{t.risk.feed}</th>
+                  <th className="py-3 pr-4">{t.risk.policy}</th>
+                  <th className="py-3 pr-4">{t.risk.latestPrice}</th>
+                  <th className="py-3">{t.risk.status}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {feedRows.map((f) => (
+                  <tr key={f.feedId}>
+                    <td className="num py-3.5 pr-4 font-semibold text-slate-900">{f.feedId}</td>
+                    <td className="py-3.5 pr-4 text-xs text-slate-600">
+                      {f.fixedUsd8 > 0n ? t.risk.fixedPeg : "Ed25519 Signed Pull"}
+                    </td>
+                    <td className="num py-3.5 pr-4 font-semibold">
+                      {f.latestPriceUsd8 > 0n ? formatUsd8(f.latestPriceUsd8) : "—"}
+                    </td>
+                    <td className="py-3.5">
+                      <Badge tone={f.isSafeMode ? "danger" : "ok"}>
+                        {f.isSafeMode ? t.common.paused : t.common.active}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
 
       {/* Timelock Queue */}
@@ -372,6 +357,16 @@ export function RiskMonitorPage() {
             {vault?.pendingTimelock?.pending && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
                 Pending Timelock Change → {vault.pendingTimelock.value.toString()}s
+              </div>
+            )}
+            {vault?.pendingMgmtFee?.pending && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                Pending Management Fee → {vault.pendingMgmtFee.value.toString()} bps
+              </div>
+            )}
+            {vault?.pendingPerfFee?.pending && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                Pending Performance Fee → {vault.pendingPerfFee.value.toString()} bps
               </div>
             )}
             {vault?.pendingCaps?.map((c) => (

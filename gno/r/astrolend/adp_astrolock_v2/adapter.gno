@@ -12,6 +12,7 @@ package adp_astrolock_v2
 
 import (
 	"chain"
+	"chain/runtime/unsafe"
 	"errors"
 	"strconv"
 	"strings"
@@ -33,21 +34,26 @@ import (
 )
 
 const (
-	DefaultInitialAdmin    = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	AdapterID              = "allp_v2"
-	OracleID               = "astrolock_nav_v2"
-	FeedID                 = "ALLP/USD"
-	AusdFeedID             = "AUSD/USD"
-	ReceiptDecimals        = uint8(6)
-	MaxPledgedLocks        = 64
-	MinPledgeUSD6          = uint64(10_000_000) // $10.00 minimum pledge value
-	MaxHaircutBps          = uint64(5_000)      // 50.00% max haircut
-	DefaultHaircutBps      = uint64(1_500)      // 15.00% default haircut
-	DefaultHarvestFeeBps   = uint64(1_000)      // 10.00% protocol sweep fee on harvested aUSD
-	DefaultKeeperBountyBps = uint64(100)        // 1.00% keeper bounty on harvested aUSD
-	MaxHarvestFeeBps       = uint64(2_000)      // 20.00% max protocol fee
-	MaxKeeperBountyBps     = uint64(500)        // 5.00% max keeper bounty
-	maxInt64               = uint64(1<<63 - 1)
+	DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
+	AdapterID                = "allp_v2"
+	OracleID                 = "astrolock_nav_v2"
+	FeedID                   = "ALLP/USD"
+	AusdFeedID               = "AUSD/USD"
+	ReceiptDecimals          = uint8(6)
+	MaxPledgedLocks          = 64
+	DefaultMinPledgeUSD6     = uint64(100_000_000) // $100.00 default minimum pledge value
+	MinPledgeUSD6            = DefaultMinPledgeUSD6
+	MaxHaircutBps            = uint64(5_000)       // 50.00% max haircut
+	DefaultHaircutBps        = uint64(1_500)       // 15.00% default haircut
+	DefaultHarvestFeeBps     = uint64(1_000)       // 10.00% protocol sweep fee on harvested aUSD
+	DefaultKeeperBountyBps   = uint64(100)         // 1.00% keeper bounty on harvested aUSD
+	DefaultHarvestCooldown   = int64(900)          // 15m default cooldown
+	DefaultBuyoutAuctionSec  = int64(3_600)        // 1h Dutch buyout auction
+	DefaultGovTimelockSec    = int64(86_400)       // 24h governance timelock
+	MaxRemainingLockSec      = int64(4 * 365 * 86_400)
+	MaxHarvestFeeBps         = uint64(2_000)       // 20.00% max protocol fee
+	MaxKeeperBountyBps       = uint64(500)         // 5.00% max keeper bounty
+	maxInt64                 = uint64(1<<63 - 1)
 )
 
 var (
@@ -59,6 +65,11 @@ var (
 	ErrTooManyLocks    = errors.New("adp_astrolock: active pledged locks cap reached")
 	ErrPledgeCap       = errors.New("adp_astrolock: pool credit cap exceeded")
 	ErrBorrowerSolvent = errors.New("adp_astrolock: depositor still owns full receipt shares")
+	ErrHarvestCooldown = errors.New("adp_astrolock: harvest cooldown active")
+	ErrSubDustHarvest  = errors.New("adp_astrolock: harvest below 1 borrow share")
+	ErrBurnedLock      = errors.New("adp_astrolock: underlying LP position is burned")
+	ErrExcessLockDur   = errors.New("adp_astrolock: lock duration exceeds 4y maximum")
+	ErrNoEscrowFees    = errors.New("adp_astrolock: no escrowed fees for lock")
 )
 
 type PoolConfig struct {
@@ -78,17 +89,19 @@ type PoolConfig struct {
 }
 
 type PledgedLock struct {
-	LockID             uint64
-	PoolKey            string
-	TokenID            string
-	Liquidity          uint64
-	Depositor          address
-	Shares             uint64
-	PledgedAt          int64
-	HarvestCount       uint64
-	LastHarvestAt      int64
+	LockID              uint64
+	PoolKey             string
+	TokenID             string
+	Liquidity           uint64
+	Depositor           address
+	Shares              uint64
+	PledgedAt           int64
+	Seized              bool
+	SeizedAt            int64
+	HarvestCount        uint64
+	LastHarvestAt       int64
 	TotalFeesRepaidAusd uint64
-	Active             bool
+	Active              bool
 }
 
 type poolSnapshot struct {
@@ -112,28 +125,47 @@ var (
 	paused          bool
 	reentrancyDepth int
 
-	harvestFeeBps    uint64
-	keeperBountyBps  uint64
-	totalSupply      uint64
-	buyoutPoolAusd   uint64
-	buyoutPoolShares uint64
-	totalRepaidAusd  uint64
-	totalHarvests    uint64
+	harvestFeeBps        uint64
+	keeperBountyBps      uint64
+	harvestCooldownSec   int64
+	minPledgeUSD6        uint64
+	totalSupply          uint64
+	totalActiveLiquidity uint64
+	buyoutPoolAusd       uint64
+	buyoutPoolShares     uint64
+	totalRepaidAusd      uint64
+	totalHarvests        uint64
 
-	poolConfigs       avl.Tree // poolKey -> *PoolConfig
-	poolOrder         []string
-	pendingPledgers   avl.Tree // padLockID(lockID) -> address
-	pledgedLocks      avl.Tree // padID(lockID) -> *PledgedLock
-	activeLockIDs     []uint64
-	balances          avl.Tree // addr -> uint64
-	userPledgedShares avl.Tree // depositor addr -> uint64
+	hasPendingCore       bool
+	pendingCoreAddr      address
+	pendingCoreValidAt   int64
+	hasPendingMarket     bool
+	pendingMarketID      string
+	pendingMarketValidAt int64
+	hasPendingHaircut    bool
+	pendingHaircutPool   string
+	pendingHaircutBps    uint64
+	pendingHaircutValid  int64
+
+	poolConfigs            avl.Tree // poolKey -> *PoolConfig
+	poolOrder              []string
+	pendingPledgers        avl.Tree // padLockID(lockID) -> address
+	pledgedLocks           avl.Tree // padID(lockID) -> *PledgedLock
+	activeLockIDs          []uint64
+	balances               avl.Tree // addr -> uint64
+	userPledgedShares      avl.Tree // depositor addr -> uint64
+	activeDepositors       avl.Tree // depositor addr -> address
+	seizedDeficit          avl.Tree // depositor addr -> uint64
+	seizedHolderBal        avl.Tree // addr -> uint64
+	redeemableBuyoutShares avl.Tree // depositor addr -> uint64
+	lockEscrowedFees       avl.Tree // padLockID(lockID)+":"+tokKey -> uint64
 )
 
 func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
-	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+	if !deployer.IsValid() || deployer == selfAddr {
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	guardian = deployer
@@ -141,6 +173,14 @@ func init(cur realm) {
 	coreAddr = core_v1.Address()
 	harvestFeeBps = DefaultHarvestFeeBps
 	keeperBountyBps = DefaultKeeperBountyBps
+	harvestCooldownSec = DefaultHarvestCooldown
+	minPledgeUSD6 = DefaultMinPledgeUSD6
+}
+
+func rejectUnexpectedSend(cur realm) {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
+		panic(types.ErrInvalidAmount)
+	}
 }
 
 func assertAdmin(cur realm) {
@@ -187,6 +227,7 @@ func TotalRepaidAusd() uint64 { return totalRepaidAusd }
 
 func ProposeAdmin(cur realm, candidate address) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if !candidate.IsValid() || candidate == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
@@ -195,6 +236,7 @@ func ProposeAdmin(cur realm, candidate address) {
 }
 
 func AcceptAdmin(cur realm) {
+	rejectUnexpectedSend(cur)
 	if !pendingAdmin.IsValid() || cur.Previous().Address() != pendingAdmin {
 		panic(types.ErrUnauthorized)
 	}
@@ -206,18 +248,21 @@ func AcceptAdmin(cur realm) {
 
 func CancelPendingAdmin(cur realm) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	pendingAdmin = address("")
 }
 
 func SetGuardian(cur realm, g address) {
 	assertAdmin(cur)
-	if !g.IsValid() {
+	rejectUnexpectedSend(cur)
+	if !g.IsValid() || g == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	guardian = g
 }
 
 func SetPaused(cur realm, p bool) {
+	rejectUnexpectedSend(cur)
 	if !p {
 		assertAdmin(cur)
 	} else {
@@ -227,28 +272,112 @@ func SetPaused(cur realm, p bool) {
 	chain.Emit("AstroLockAdapterPaused", "paused", strconv.FormatBool(p))
 }
 
-func SetCoreAddress(cur realm, addr address) {
+func SetMinPledgeUSD6(cur realm, v uint64) {
 	assertAdmin(cur)
-	if !addr.IsValid() {
+	rejectUnexpectedSend(cur)
+	if v < 1_000_000 || v > 100_000_000_000 {
 		panic(types.ErrInvalidConfig)
 	}
-	coreAddr = addr
+	minPledgeUSD6 = v
+}
+
+func SetHarvestCooldownSec(cur realm, sec int64) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if sec < 0 || sec > 86_400 {
+		panic(types.ErrInvalidConfig)
+	}
+	harvestCooldownSec = sec
+}
+
+func SetCoreAddress(cur realm, addr address) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !addr.IsValid() || addr == selfAddr || totalSupply > 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	if addr != coreAddr {
+		panic(types.ErrTimelockNotElapsed)
+	}
+}
+
+func ProposeCoreAddress(cur realm, addr address) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !addr.IsValid() || addr == selfAddr || totalSupply > 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	hasPendingCore = true
+	pendingCoreAddr = addr
+	pendingCoreValidAt = time.Now().Unix() + DefaultGovTimelockSec
+}
+
+func AcceptCoreAddress(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if totalSupply > 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	if !hasPendingCore || time.Now().Unix() < pendingCoreValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	coreAddr = pendingCoreAddr
+	hasPendingCore = false
+	pendingCoreAddr = address("")
+}
+
+func CancelPendingCoreAddress(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	hasPendingCore = false
+	pendingCoreAddr = address("")
+}
+
+func validateBoundMarket(marketID string) {
+	if marketID == "" {
+		return
+	}
+	mParams, _, ok := core_v1.GetMarket(marketID)
+	if !ok || mParams.CollKind != types.AssetCustomAdapter || mParams.CollTokenKey != AdapterID ||
+		mParams.LoanKind != types.AssetGRC20 || mParams.LoanTokenKey != ausd.RegistryKey {
+		panic(types.ErrInvalidConfig)
+	}
 }
 
 func SetBoundMarket(cur realm, marketID string) {
 	assertAdmin(cur)
-	if marketID != "" {
-		mParams, _, ok := core_v1.GetMarket(marketID)
-		if !ok || mParams.CollAssetID != AdapterID || mParams.LoanTokenKey != ausd.RegistryKey {
-			panic(types.ErrInvalidConfig)
-		}
+	rejectUnexpectedSend(cur)
+	if totalSupply > 0 {
+		panic(types.ErrTimelockNotElapsed)
 	}
+	validateBoundMarket(marketID)
 	boundMarketID = marketID
 	chain.Emit("AstroLockBoundMarketSet", "market_id", marketID)
 }
 
+func ProposeBoundMarket(cur realm, marketID string) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	validateBoundMarket(marketID)
+	hasPendingMarket = true
+	pendingMarketID = marketID
+	pendingMarketValidAt = time.Now().Unix() + DefaultGovTimelockSec
+}
+
+func AcceptBoundMarket(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !hasPendingMarket || time.Now().Unix() < pendingMarketValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	boundMarketID = pendingMarketID
+	hasPendingMarket = false
+	chain.Emit("AstroLockBoundMarketSet", "market_id", boundMarketID)
+}
+
 func SetHarvestFees(cur realm, feeBps, bountyBps uint64, recipient address) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if feeBps > MaxHarvestFeeBps || bountyBps > MaxKeeperBountyBps || feeBps+bountyBps > 2_500 {
 		panic(types.ErrInvalidConfig)
 	}
@@ -277,14 +406,23 @@ func ConfigurePool(
 	enabled bool,
 ) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if poolKey == "" || t0Key == "" || t1Key == "" || haircutBps > MaxHaircutBps {
 		panic(types.ErrInvalidConfig)
 	}
 	if t0FeedID == "" || t1FeedID == "" {
 		panic(types.ErrInvalidConfig)
 	}
-	if grc20reg.Get(t0Key) == nil || grc20reg.Get(t1Key) == nil {
+	tok0 := grc20reg.Get(t0Key)
+	tok1 := grc20reg.Get(t1Key)
+	if tok0 == nil || tok1 == nil || uint8(tok0.GetDecimals()) != t0Dec || uint8(tok1.GetDecimals()) != t1Dec {
 		panic(types.ErrInvalidConfig)
+	}
+	if prev := poolConfigs.Get(poolKey); prev != nil && totalSupply > 0 {
+		pc := prev.(*PoolConfig)
+		if pc.HaircutBps != haircutBps || pc.Token0Key != t0Key || pc.Token1Key != t1Key || pc.Token0FeedID != t0FeedID || pc.Token1FeedID != t1FeedID {
+			panic(types.ErrTimelockNotElapsed)
+		}
 	}
 	// P0-4 Single-pool isolation: an adapter instance cannot pool heterogeneous LP tokens under one fungible receipt.
 	if enabled {
@@ -316,8 +454,39 @@ func ConfigurePool(
 	chain.Emit("AstroLockPoolConfigured", "pool_key", poolKey, "haircut_bps", strconv.FormatUint(haircutBps, 10), "enabled", strconv.FormatBool(enabled))
 }
 
+func ProposePoolHaircut(cur realm, poolKey string, newHaircutBps uint64) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if poolConfigs.Get(poolKey) == nil || newHaircutBps > MaxHaircutBps {
+		panic(types.ErrInvalidConfig)
+	}
+	hasPendingHaircut = true
+	pendingHaircutPool = poolKey
+	pendingHaircutBps = newHaircutBps
+	pendingHaircutValid = time.Now().Unix() + DefaultGovTimelockSec
+}
+
+func AcceptPoolHaircut(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !hasPendingHaircut || time.Now().Unix() < pendingHaircutValid {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	if cv := poolConfigs.Get(pendingHaircutPool); cv != nil {
+		cv.(*PoolConfig).HaircutBps = pendingHaircutBps
+	}
+	hasPendingHaircut = false
+}
+
+func CancelPendingPoolHaircut(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	hasPendingHaircut = false
+}
+
 func SetPoolPledgeEnabled(cur realm, poolKey string, pEnabled bool) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	cv := poolConfigs.Get(poolKey)
 	if cv == nil {
 		panic(ErrPoolNotEnabled)
@@ -335,6 +504,7 @@ func OracleHandle() interfaces.PriceOracle   { return &astroLockNavOracle{} }
 
 func RegisterInCore(cur realm) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	core_v1.RegisterAssetAdapter(cross(cur), AdapterID, AdapterHandle())
 	core_v1.RegisterOracle(cross(cur), OracleID, OracleHandle())
 }
@@ -377,19 +547,63 @@ func getUserPledged(owner address) uint64 {
 func setUserPledged(owner address, val uint64) {
 	if val == 0 {
 		userPledgedShares.Remove(owner.String())
+		activeDepositors.Remove(owner.String())
 		return
 	}
 	userPledgedShares.Set(owner.String(), val)
+	activeDepositors.Set(owner.String(), owner)
+}
+
+func getTreeU64(tree *avl.Tree, k string) uint64 {
+	v := tree.Get(k)
+	if v == nil {
+		return 0
+	}
+	return v.(uint64)
+}
+
+func setTreeU64(tree *avl.Tree, k string, val uint64) {
+	if val == 0 {
+		tree.Remove(k)
+		return
+	}
+	tree.Set(k, val)
+}
+
+func getSeizedDeficit(dep address) uint64   { return getTreeU64(&seizedDeficit, dep.String()) }
+func setSeizedDeficit(dep address, v uint64) { setTreeU64(&seizedDeficit, dep.String(), v) }
+func getSeizedHolder(u address) uint64     { return getTreeU64(&seizedHolderBal, u.String()) }
+func setSeizedHolder(u address, v uint64)  { setTreeU64(&seizedHolderBal, u.String(), v) }
+func getRedeemableBuyout(u address) uint64 { return getTreeU64(&redeemableBuyoutShares, u.String()) }
+func setRedeemableBuyout(u address, v uint64) {
+	setTreeU64(&redeemableBuyoutShares, u.String(), v)
+}
+
+func escrowFeeKey(lockID uint64, tokKey string) string {
+	return padLockID(lockID) + ":" + tokKey
+}
+
+func addLockEscrowedFee(lockID uint64, tokKey string, amt uint64) {
+	if amt == 0 {
+		return
+	}
+	k := escrowFeeKey(lockID, tokKey)
+	next, ok := fp.AddU64(getTreeU64(&lockEscrowedFees, k), amt)
+	if !ok {
+		panic(types.ErrInvalidAmount)
+	}
+	lockEscrowedFees.Set(k, next)
 }
 
 func BalanceOf(owner address) uint64 {
 	return getBal(owner)
 }
 
-// TransferReceipt transfers allp receipt units between addresses directly (e.g. liquidator consolidation).
+// TransferReceipt transfers unpledged allp_v2 receipt units between addresses (blocked while depositor has pledged shares: ALK-C3).
 func TransferReceipt(cur realm, to address, amount uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -399,6 +613,9 @@ func TransferReceipt(cur realm, to address, amount uint64) {
 	}
 	if amount == 0 {
 		panic(types.ErrInvalidAmount)
+	}
+	if getUserPledged(caller) > 0 {
+		panic(types.ErrUnauthorized)
 	}
 	balFrom := getBal(caller)
 	if balFrom < amount {
@@ -410,6 +627,21 @@ func TransferReceipt(cur realm, to address, amount uint64) {
 	}
 	setBal(caller, balFrom-amount)
 	setBal(to, balTo)
+
+	// Transfer associated seized/redeemable buyout eligibility quotas alongside receipt shares.
+	rem := amount
+	if sCur := getSeizedHolder(caller); sCur > 0 && rem > 0 {
+		mv := fp.MinU64(rem, sCur)
+		setSeizedHolder(caller, sCur-mv)
+		setSeizedHolder(to, getSeizedHolder(to)+mv)
+		rem -= mv
+	}
+	if rCur := getRedeemableBuyout(caller); rCur > 0 && rem > 0 {
+		mv := fp.MinU64(rem, rCur)
+		setRedeemableBuyout(caller, rCur-mv)
+		setRedeemableBuyout(to, getRedeemableBuyout(to)+mv)
+	}
+
 	chain.Emit("AstroLockReceiptTransfer", "from", caller.String(), "to", to.String(), "amount", strconv.FormatUint(amount, 10))
 }
 
@@ -482,6 +714,18 @@ func jsonGetU64(src, field string) (uint64, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func jsonGetI64(src, field string) (int64, bool) {
+	v, ok := jsonGetRawValue(src, field)
+	if !ok || v == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		return 0, false
 	}
@@ -598,11 +842,12 @@ func resolveVerifiedFeed(cur realm, feedID, obs string, cache map[string]uint64)
 	return px, true
 }
 
-func computeFairLPValueUSD6(
+func computeFairLPWithHaircut(
 	cfg *PoolConfig,
 	pool poolSnapshot,
 	posLiquidity uint64,
 	px0USD8, px1USD8 uint64,
+	overrideHaircutBps uint64,
 ) (uint64, bool) {
 	if pool.TotalLiquidity == 0 || posLiquidity == 0 || posLiquidity > pool.TotalLiquidity {
 		return 0, false
@@ -645,16 +890,25 @@ func computeFairLPValueUSD6(
 		return 0, false
 	}
 
-	adj, okH := fp.MulDivDown(rawValUSD6, fp.BpsScale-cfg.HaircutBps, fp.BpsScale)
+	adj, okH := fp.MulDivDown(rawValUSD6, fp.BpsScale-overrideHaircutBps, fp.BpsScale)
 	return adj, okH && adj > 0
 }
 
-func sumPortfolioValueReadOnly() (uint64, bool) {
+func computeFairLPValueUSD6(
+	cfg *PoolConfig,
+	pool poolSnapshot,
+	posLiquidity uint64,
+	px0USD8, px1USD8 uint64,
+) (uint64, bool) {
+	return computeFairLPWithHaircut(cfg, pool, posLiquidity, px0USD8, px1USD8, cfg.HaircutBps)
+}
+
+func sumPortfolioSplitReadOnly() (uint64, uint64, bool) {
 	if len(activeLockIDs) == 0 && buyoutPoolAusd == 0 {
-		return 0, true
+		return 0, 0, true
 	}
 	cache := make(map[string]uint64)
-	var sum uint64
+	var activeSum uint64
 	if len(activeLockIDs) > 0 {
 		pools := parseAllAstroSwapPools(astroswap.GetPoolsJSON())
 		for _, id := range activeLockIDs {
@@ -668,53 +922,81 @@ func sumPortfolioValueReadOnly() (uint64, bool) {
 			}
 			cv := poolConfigs.Get(rec.PoolKey)
 			if cv == nil {
-				return 0, false
+				return 0, 0, false
 			}
 			cfg := cv.(*PoolConfig)
 			if !cfg.Enabled {
-				return 0, false
+				return 0, 0, false
 			}
 			ps, okP := pools[rec.PoolKey]
 			if !okP {
-				return 0, false
+				return 0, 0, false
 			}
 			px0, ok0 := resolveReadOnlyFeed(cfg.Token0FeedID, cache)
 			px1, ok1 := resolveReadOnlyFeed(cfg.Token1FeedID, cache)
 			if !ok0 || !ok1 {
-				return 0, false
+				return 0, 0, false
 			}
 			v, okV := computeFairLPValueUSD6(cfg, ps, rec.Liquidity, px0, px1)
 			if !okV {
-				return 0, false
+				return 0, 0, false
 			}
-			next, okA := fp.AddU64(sum, v)
+			next, okA := fp.AddU64(activeSum, v)
 			if !okA {
-				return 0, false
+				return 0, 0, false
 			}
-			sum = next
+			activeSum = next
 		}
 	}
+	sum := activeSum
 	if buyoutPoolAusd > 0 {
 		ausdPx, okA := resolveReadOnlyFeed(AusdFeedID, cache)
 		if !okA || ausdPx == 0 {
-			return 0, false
+			return 0, 0, false
 		}
 		bVal, okB := fp.MulDivDown(buyoutPoolAusd, ausdPx, fp.PriceScale)
 		if !okB {
-			return 0, false
+			return 0, 0, false
 		}
 		next, okAdd := fp.AddU64(sum, bVal)
 		if !okAdd {
-			return 0, false
+			return 0, 0, false
 		}
 		sum = next
 	}
-	return sum, true
+	return activeSum, sum, true
+}
+
+func sumPortfolioValueReadOnly() (uint64, bool) {
+	_, total, ok := sumPortfolioSplitReadOnly()
+	return total, ok
+}
+
+func lookupKeyedObs(packedObs, feedID string) (string, bool) {
+	if packedObs == "" || feedID == "" {
+		return "", false
+	}
+	parts := strings.Split(packedObs, ";")
+	prefix := feedID + "="
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, prefix) {
+			return strings.TrimSpace(part[len(prefix):]), true
+		}
+	}
+	return "", false
 }
 
 func resolvePoolFeedObs(cfg *PoolConfig, packedObs, fallbackAusdObs string) (string, string) {
 	first, second := splitObsPair(packedObs)
 	if cfg.Token0FeedID == AusdFeedID && cfg.Token1FeedID != AusdFeedID {
+		if obs1, ok := lookupKeyedObs(packedObs, cfg.Token1FeedID); ok {
+			ausdObs := fallbackAusdObs
+			if ao, okA := lookupKeyedObs(packedObs, AusdFeedID); okA {
+				ausdObs = ao
+			}
+			return ausdObs, obs1
+		}
 		ausdObs := second
 		if ausdObs == "" {
 			ausdObs = fallbackAusdObs
@@ -722,11 +1004,23 @@ func resolvePoolFeedObs(cfg *PoolConfig, packedObs, fallbackAusdObs string) (str
 		return ausdObs, first
 	}
 	if cfg.Token1FeedID == AusdFeedID && cfg.Token0FeedID != AusdFeedID {
+		if obs0, ok := lookupKeyedObs(packedObs, cfg.Token0FeedID); ok {
+			ausdObs := fallbackAusdObs
+			if ao, okA := lookupKeyedObs(packedObs, AusdFeedID); okA {
+				ausdObs = ao
+			}
+			return obs0, ausdObs
+		}
 		ausdObs := second
 		if ausdObs == "" {
 			ausdObs = fallbackAusdObs
 		}
 		return first, ausdObs
+	}
+	if obs0, ok0 := lookupKeyedObs(packedObs, cfg.Token0FeedID); ok0 {
+		if obs1, ok1 := lookupKeyedObs(packedObs, cfg.Token1FeedID); ok1 {
+			return obs0, obs1
+		}
 	}
 	if second == "" {
 		return first, first
@@ -734,75 +1028,95 @@ func resolvePoolFeedObs(cfg *PoolConfig, packedObs, fallbackAusdObs string) (str
 	return first, second
 }
 
-func sumPortfolioValueVerified(cur realm, packedObs, fallbackAusdObs string, cache map[string]uint64) (uint64, bool) {
-	if len(activeLockIDs) == 0 && buyoutPoolAusd == 0 {
+func sumActiveLocksValueVerified(cur realm, packedObs, fallbackAusdObs string, cache map[string]uint64) (uint64, bool) {
+	if len(activeLockIDs) == 0 {
 		return 0, true
 	}
 	if cache == nil {
 		cache = make(map[string]uint64)
 	}
 	var sum uint64
-	if len(activeLockIDs) > 0 {
-		pools := parseAllAstroSwapPools(astroswap.GetPoolsJSON())
-		for _, id := range activeLockIDs {
-			lv := pledgedLocks.Get(padLockID(id))
-			if lv == nil {
-				continue
-			}
-			rec := lv.(*PledgedLock)
-			if !rec.Active {
-				continue
-			}
-			cv := poolConfigs.Get(rec.PoolKey)
-			if cv == nil {
-				return 0, false
-			}
-			cfg := cv.(*PoolConfig)
-			if !cfg.Enabled {
-				return 0, false
-			}
-			ps, okP := pools[rec.PoolKey]
-			if !okP {
-				return 0, false
-			}
-			obs0, obs1 := resolvePoolFeedObs(cfg, packedObs, fallbackAusdObs)
-			px0, ok0 := resolveVerifiedFeed(cur, cfg.Token0FeedID, obs0, cache)
-			px1, ok1 := resolveVerifiedFeed(cur, cfg.Token1FeedID, obs1, cache)
-			if !ok0 || !ok1 {
-				return 0, false
-			}
-			v, okV := computeFairLPValueUSD6(cfg, ps, rec.Liquidity, px0, px1)
-			if !okV {
-				return 0, false
-			}
-			next, okA := fp.AddU64(sum, v)
-			if !okA {
-				return 0, false
-			}
-			sum = next
+	pools := parseAllAstroSwapPools(astroswap.GetPoolsJSON())
+	for _, id := range activeLockIDs {
+		lv := pledgedLocks.Get(padLockID(id))
+		if lv == nil {
+			continue
 		}
-	}
-	if buyoutPoolAusd > 0 {
-		ausdObs := fallbackAusdObs
-		if ausdObs == "" {
-			_, second := splitObsPair(packedObs)
-			ausdObs = second
+		rec := lv.(*PledgedLock)
+		if !rec.Active {
+			continue
 		}
-		ausdPx, okA := resolveVerifiedFeed(cur, AusdFeedID, ausdObs, cache)
-		if !okA || ausdPx == 0 {
+		cv := poolConfigs.Get(rec.PoolKey)
+		if cv == nil {
 			return 0, false
 		}
-		bVal, okB := fp.MulDivDown(buyoutPoolAusd, ausdPx, fp.PriceScale)
-		if !okB {
+		cfg := cv.(*PoolConfig)
+		if !cfg.Enabled {
 			return 0, false
 		}
-		next, okAdd := fp.AddU64(sum, bVal)
-		if !okAdd {
+		ps, okP := pools[rec.PoolKey]
+		if !okP {
+			return 0, false
+		}
+		obs0, obs1 := resolvePoolFeedObs(cfg, packedObs, fallbackAusdObs)
+		px0, ok0 := resolveVerifiedFeed(cur, cfg.Token0FeedID, obs0, cache)
+		px1, ok1 := resolveVerifiedFeed(cur, cfg.Token1FeedID, obs1, cache)
+		if !ok0 || !ok1 {
+			return 0, false
+		}
+		v, okV := computeFairLPValueUSD6(cfg, ps, rec.Liquidity, px0, px1)
+		if !okV {
+			return 0, false
+		}
+		next, okA := fp.AddU64(sum, v)
+		if !okA {
 			return 0, false
 		}
 		sum = next
 	}
 	return sum, true
+}
+
+func sumPortfolioSplitVerified(cur realm, packedObs, fallbackAusdObs string, cache map[string]uint64) (uint64, uint64, bool) {
+	if len(activeLockIDs) == 0 && buyoutPoolAusd == 0 {
+		return 0, 0, true
+	}
+	if cache == nil {
+		cache = make(map[string]uint64)
+	}
+	activeSum, okLocks := sumActiveLocksValueVerified(cur, packedObs, fallbackAusdObs, cache)
+	if !okLocks {
+		return 0, 0, false
+	}
+	sum := activeSum
+	if buyoutPoolAusd > 0 {
+		ausdObs := fallbackAusdObs
+		if ao, okA := lookupKeyedObs(packedObs, AusdFeedID); okA {
+			ausdObs = ao
+		} else if ausdObs == "" {
+			_, second := splitObsPair(packedObs)
+			ausdObs = second
+		}
+		ausdPx, okA := resolveVerifiedFeed(cur, AusdFeedID, ausdObs, cache)
+		if !okA || ausdPx == 0 {
+			return 0, 0, false
+		}
+		bVal, okB := fp.MulDivDown(buyoutPoolAusd, ausdPx, fp.PriceScale)
+		if !okB {
+			return 0, 0, false
+		}
+		next, okAdd := fp.AddU64(sum, bVal)
+		if !okAdd {
+			return 0, 0, false
+		}
+		sum = next
+	}
+	return activeSum, sum, true
+}
+
+func sumPortfolioValueVerified(cur realm, packedObs, fallbackAusdObs string, cache map[string]uint64) (uint64, bool) {
+	_, total, ok := sumPortfolioSplitVerified(cur, packedObs, fallbackAusdObs, cache)
+	return total, ok
 }
 
 // ---------------------------------------------------------------- Lock Custody Lifecycle
@@ -812,6 +1126,7 @@ func sumPortfolioValueVerified(cur realm, packedObs, fallbackAusdObs string, cac
 func ReservePledge(cur realm, lockID uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -828,9 +1143,21 @@ func ReservePledge(cur realm, lockID uint64) {
 	}
 
 	lockJSON := astrolock.GetLockJSON(lockID)
+	if jsonGetBool(lockJSON, "burned") {
+		panic(ErrBurnedLock)
+	}
+	if jsonGetBool(lockJSON, "infiniteLock") || jsonGetString(lockJSON, "status") == "infinite" {
+		panic(ErrInvalidLock)
+	}
+	now := time.Now().Unix()
+	if unlockAt, okU := jsonGetI64(lockJSON, "unlockAt"); okU && unlockAt > now && unlockAt-now > MaxRemainingLockSec {
+		panic(ErrExcessLockDur)
+	}
+	if cooldown, okCd := jsonGetI64(lockJSON, "cooldownSeconds"); okCd && cooldown > MaxRemainingLockSec {
+		panic(ErrExcessLockDur)
+	}
 	if jsonGetString(lockJSON, "kind") != "lp_nft" ||
 		jsonGetBool(lockJSON, "withdrawn") ||
-		jsonGetString(lockJSON, "status") == "infinite" ||
 		jsonGetString(lockJSON, "owner") != caller.String() ||
 		jsonGetString(lockJSON, "adapterId") != "astroswap" {
 		panic(ErrInvalidLock)
@@ -843,6 +1170,7 @@ func ReservePledge(cur realm, lockID uint64) {
 func CancelReservePledge(cur realm, lockID uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	caller := cur.Previous().Address()
 	pkey := padLockID(lockID)
 	rv := pendingPledgers.Get(pkey)
@@ -866,6 +1194,7 @@ func CancelReservePledge(cur realm, lockID uint64) {
 func ReclaimUnpledgedLock(cur realm, lockID uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	caller := cur.Previous().Address()
 	pkey := padLockID(lockID)
 	if old := pledgedLocks.Get(pkey); old != nil && old.(*PledgedLock).Active {
@@ -896,11 +1225,15 @@ func RescueUnpledgedLock(cur realm, lockID uint64, to address) {
 	assertAdmin(cur)
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if !to.IsValid() || to == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	pkey := padLockID(lockID)
 	if old := pledgedLocks.Get(pkey); old != nil && old.(*PledgedLock).Active {
+		panic(ErrAlreadyPledged)
+	}
+	if pendingPledgers.Get(pkey) != nil {
 		panic(ErrAlreadyPledged)
 	}
 	lockJSON := astrolock.GetLockJSON(lockID)
@@ -918,6 +1251,7 @@ func RescueUnpledgedLock(cur realm, lockID uint64, to address) {
 func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -938,15 +1272,27 @@ func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
 	}
 
 	cache := make(map[string]uint64)
-	prePortfolioUSD6, okPre := sumPortfolioValueVerified(cur, packedObs, "", cache)
+	preActiveUSD6, okPre := sumActiveLocksValueVerified(cur, packedObs, "", cache)
 	if !okPre {
 		panic(types.ErrStalePrice)
 	}
 
 	lockJSON := astrolock.GetLockJSON(lockID)
+	if jsonGetBool(lockJSON, "burned") {
+		panic(ErrBurnedLock)
+	}
+	if jsonGetBool(lockJSON, "infiniteLock") || jsonGetString(lockJSON, "status") == "infinite" {
+		panic(ErrInvalidLock)
+	}
+	now := time.Now().Unix()
+	if unlockAt, okU := jsonGetI64(lockJSON, "unlockAt"); okU && unlockAt > now && unlockAt-now > MaxRemainingLockSec {
+		panic(ErrExcessLockDur)
+	}
+	if cooldown, okCd := jsonGetI64(lockJSON, "cooldownSeconds"); okCd && cooldown > MaxRemainingLockSec {
+		panic(ErrExcessLockDur)
+	}
 	if jsonGetString(lockJSON, "kind") != "lp_nft" ||
 		jsonGetBool(lockJSON, "withdrawn") ||
-		jsonGetString(lockJSON, "status") == "infinite" ||
 		jsonGetString(lockJSON, "owner") != selfAddr.String() ||
 		jsonGetString(lockJSON, "adapterId") != "astroswap" {
 		panic(ErrInvalidLock)
@@ -980,7 +1326,7 @@ func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
 		panic(types.ErrStalePrice)
 	}
 	lockValUSD6, okVal := computeFairLPValueUSD6(cfg, ps, liq, px0, px1)
-	if !okVal || lockValUSD6 < MinPledgeUSD6 {
+	if !okVal || lockValUSD6 < minPledgeUSD6 {
 		panic(types.ErrInvalidAmount)
 	}
 	if cfg.MaxCreditUSD6 > 0 {
@@ -1005,12 +1351,13 @@ func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
 	}
 	pendingPledgers.Remove(pkey)
 
+	activeShares := fp.SatSubU64(totalSupply, buyoutPoolShares)
 	var mintedShares uint64
-	if totalSupply == 0 || prePortfolioUSD6 == 0 {
+	if activeShares == 0 || preActiveUSD6 == 0 {
 		mintedShares = lockValUSD6
 	} else {
 		var okM bool
-		mintedShares, okM = fp.MulDivDown(lockValUSD6, totalSupply, prePortfolioUSD6)
+		mintedShares, okM = fp.MulDivDown(lockValUSD6, activeShares, preActiveUSD6)
 		if !okM || mintedShares == 0 {
 			panic(types.ErrZeroShares)
 		}
@@ -1025,6 +1372,13 @@ func PledgeLock(cur realm, lockID uint64, packedObs string) uint64 {
 	totalSupply = nextSup
 	setBal(caller, nextBal)
 	setUserPledged(caller, nextPledged)
+	if poolKey == primaryPoolKey {
+		nextLiq, okL := fp.AddU64(totalActiveLiquidity, liq)
+		if !okL {
+			panic(types.ErrInvalidAmount)
+		}
+		totalActiveLiquidity = nextLiq
+	}
 
 	rec := &PledgedLock{
 		LockID:    lockID,
@@ -1072,7 +1426,10 @@ func ClaimLock(cur realm, lockID uint64) {
 	releaseLockInternal(cur, lockID)
 }
 
-func verifyLockSeized(rec *PledgedLock) {
+func verifyLockSeized(rec *PledgedLock, allowPartial bool) {
+	if allowPartial && rec.Seized {
+		return
+	}
 	if boundMarketID == "" {
 		panic(ErrBorrowerSolvent)
 	}
@@ -1086,6 +1443,10 @@ func verifyLockSeized(rec *PledgedLock) {
 		panic(ErrBorrowerSolvent)
 	} else if !okN {
 		panic(types.ErrInvalidAmount)
+	}
+	rec.Seized = true
+	if rec.SeizedAt == 0 {
+		rec.SeizedAt = time.Now().Unix()
 	}
 }
 
@@ -1111,6 +1472,7 @@ func sweepUnclaimedFeesToDepositor(cur realm, lockID uint64, poolKey string, dep
 func releaseLockInternal(cur realm, lockID uint64) {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -1137,7 +1499,7 @@ func releaseLockInternal(cur realm, lockID uint64) {
 	// P0-4 Security guard: another user may claim Depositor's lock ONLY after Depositor's
 	// aggregate allp_v2 footprint (wallet + core_v1 collateral) fell by at least this lock's full share count.
 	if caller != rec.Depositor {
-		verifyLockSeized(rec)
+		verifyLockSeized(rec, false)
 	}
 
 	// P0-4 Fee-theft protection: sweep any unclaimed LP trading fees directly to original rec.Depositor
@@ -1146,6 +1508,17 @@ func releaseLockInternal(cur realm, lockID uint64) {
 
 	setBal(caller, balCaller-rec.Shares)
 	totalSupply -= rec.Shares
+	if rec.PoolKey == primaryPoolKey {
+		totalActiveLiquidity = fp.SatSubU64(totalActiveLiquidity, rec.Liquidity)
+	}
+	if caller != rec.Depositor {
+		if sd := getSeizedDeficit(rec.Depositor); sd > 0 {
+			setSeizedDeficit(rec.Depositor, fp.SatSubU64(sd, rec.Shares))
+		}
+		if sh := getSeizedHolder(caller); sh > 0 {
+			setSeizedHolder(caller, fp.SatSubU64(sh, rec.Shares))
+		}
+	}
 	depPledged := getUserPledged(rec.Depositor)
 	setUserPledged(rec.Depositor, fp.SatSubU64(depPledged, rec.Shares))
 	rec.Active = false
@@ -1162,11 +1535,12 @@ func releaseLockInternal(cur realm, lockID uint64) {
 }
 
 // BuyoutSeizedLock solves partial-liquidation ClaimLock deadlocks when no single holder holds rec.Shares:
-// anyone buys a seized lock at verified Fair-LP USD value (paid in aUSD) and receives the lock NFT,
-// while the aUSD proceeds back RedeemBuyoutAusd pro-rata for all ALLP_V2 holders (including liquidators).
+// anyone buys a seized lock via Dutch auction between unhaircut and haircut Fair-LP USD value (paid in aUSD),
+// while the aUSD proceeds back RedeemBuyoutAusd pro-rata for seized liquidators and residual depositor shares.
 func BuyoutSeizedLock(cur realm, lockID uint64, maxAusdPay uint64, packedObs string) uint64 {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -1187,7 +1561,7 @@ func BuyoutSeizedLock(cur realm, lockID uint64, maxAusdPay uint64, packedObs str
 	if !rec.Active {
 		panic(ErrLockNotPledged)
 	}
-	verifyLockSeized(rec)
+	verifyLockSeized(rec, true)
 
 	cv := poolConfigs.Get(rec.PoolKey)
 	if cv == nil || !cv.(*PoolConfig).Enabled {
@@ -1207,16 +1581,34 @@ func BuyoutSeizedLock(cur realm, lockID uint64, maxAusdPay uint64, packedObs str
 	if !ok0 || !ok1 {
 		panic(types.ErrStalePrice)
 	}
-	_, ausdObs := splitObsPair(packedObs)
+	ausdObs, okKO := lookupKeyedObs(packedObs, AusdFeedID)
+	if !okKO {
+		_, ausdObs = splitObsPair(packedObs)
+	}
 	ausdPx, okA := resolveVerifiedFeed(cur, AusdFeedID, ausdObs, cache)
 	if !okA || ausdPx == 0 {
 		panic(types.ErrStalePrice)
 	}
 
-	lpValUSD6, okV := computeFairLPValueUSD6(cfg, ps, rec.Liquidity, px0, px1)
-	if !okV || lpValUSD6 == 0 {
+	floorUSD6, okF := computeFairLPValueUSD6(cfg, ps, rec.Liquidity, px0, px1)
+	unhaircutUSD6, okU := computeFairLPWithHaircut(cfg, ps, rec.Liquidity, px0, px1, 0)
+	if !okF || floorUSD6 == 0 || !okU || unhaircutUSD6 < floorUSD6 {
 		panic(types.ErrInvalidAmount)
 	}
+	now := time.Now().Unix()
+	elapsed := uint64(0)
+	if rec.SeizedAt > 0 && now > rec.SeizedAt {
+		elapsed = uint64(now - rec.SeizedAt)
+		if elapsed > uint64(DefaultBuyoutAuctionSec) {
+			elapsed = uint64(DefaultBuyoutAuctionSec)
+		}
+	}
+	discount, okDisc := fp.MulDivDown(unhaircutUSD6-floorUSD6, elapsed, uint64(DefaultBuyoutAuctionSec))
+	if !okDisc {
+		discount = 0
+	}
+	lpValUSD6 := unhaircutUSD6 - discount
+
 	ausdPay, okC := math.CollateralValueInLoanUp(lpValUSD6, fp.PriceScale, ausdPx, 6, 6)
 	if !okC || ausdPay == 0 || (maxAusdPay > 0 && ausdPay > maxAusdPay) {
 		panic(types.ErrSlippageExceeded)
@@ -1239,6 +1631,18 @@ func BuyoutSeizedLock(cur realm, lockID uint64, maxAusdPay uint64, packedObs str
 	}
 	buyoutPoolAusd = nextPoolAusd
 	buyoutPoolShares = nextPoolSh
+	if rec.PoolKey == primaryPoolKey {
+		totalActiveLiquidity = fp.SatSubU64(totalActiveLiquidity, rec.Liquidity)
+	}
+
+	curDef := getSeizedDeficit(rec.Depositor)
+	seizedPart := fp.MinU64(rec.Shares, curDef)
+	setSeizedDeficit(rec.Depositor, curDef-seizedPart)
+	residual := rec.Shares - seizedPart
+	if residual > 0 {
+		setRedeemableBuyout(rec.Depositor, getRedeemableBuyout(rec.Depositor)+residual)
+	}
+
 	depPledged := getUserPledged(rec.Depositor)
 	setUserPledged(rec.Depositor, fp.SatSubU64(depPledged, rec.Shares))
 	rec.Active = false
@@ -1257,9 +1661,11 @@ func BuyoutSeizedLock(cur realm, lockID uint64, maxAusdPay uint64, packedObs str
 }
 
 // RedeemBuyoutAusd burns ALLP_V2 receipt shares pro-rata against aUSD buyout proceeds.
+// Only holders with seizedHolderBal or redeemableBuyoutShares quota may redeem (ALK-C2).
 func RedeemBuyoutAusd(cur realm, shares uint64) uint64 {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -1270,6 +1676,10 @@ func RedeemBuyoutAusd(cur realm, shares uint64) uint64 {
 	if shares == 0 || buyoutPoolShares == 0 || buyoutPoolAusd == 0 || shares > buyoutPoolShares {
 		panic(types.ErrInvalidAmount)
 	}
+	allowed := getSeizedHolder(caller) + getRedeemableBuyout(caller)
+	if shares > allowed {
+		panic(types.ErrUnauthorized)
+	}
 	bal := getBal(caller)
 	if bal < shares {
 		panic(types.ErrInsufficientLiq)
@@ -1277,6 +1687,17 @@ func RedeemBuyoutAusd(cur realm, shares uint64) uint64 {
 	ausdOut, ok := fp.MulDivDown(shares, buyoutPoolAusd, buyoutPoolShares)
 	if !ok || ausdOut == 0 {
 		panic(types.ErrZeroAssets)
+	}
+
+	rem := shares
+	if sCur := getSeizedHolder(caller); sCur > 0 && rem > 0 {
+		d := fp.MinU64(rem, sCur)
+		setSeizedHolder(caller, sCur-d)
+		rem -= d
+	}
+	if rCur := getRedeemableBuyout(caller); rCur > 0 && rem > 0 {
+		d := fp.MinU64(rem, rCur)
+		setRedeemableBuyout(caller, rCur-d)
 	}
 
 	setBal(caller, bal-shares)
@@ -1310,11 +1731,11 @@ func safeTokBalance(tokKey string, addr address) uint64 {
 
 func routeCollectedLegToAusd(
 	cur realm,
+	lockID uint64,
 	tokKey string,
 	deskAssetID string,
 	feedID string,
 	amount uint64,
-	depositor address,
 	packedObs string,
 ) uint64 {
 	if amount == 0 {
@@ -1323,6 +1744,8 @@ func routeCollectedLegToAusd(
 	if tokKey == ausd.RegistryKey {
 		return amount
 	}
+	var swapped uint64
+	var out uint64
 	if deskAssetID != "" && !swap_desk_v2.IsPaused() && swap_desk_v2.IsCallerAuthorized(selfAddr) {
 		if strings.TrimSpace(packedObs) == "" {
 			panic(types.ErrStalePrice)
@@ -1331,17 +1754,64 @@ func routeCollectedLegToAusd(
 		if okQ && qOut > 0 {
 			deskAusd := safeTokBalance(ausd.RegistryKey, swap_desk_v2.Address())
 			feedOk := feedID == "" || !oracle_adapter.OracleHandle().IsSafeMode(feedID)
-			if feedOk && !oracle_adapter.OracleHandle().IsSafeMode(AusdFeedID) && deskAusd >= qOut {
-				minAusdOut := fp.MaxU64(1, qOut*95/100)
-				grc20reg.Approve(0, cur, tokKey, swap_desk_v2.Address(), mustInt64(amount))
-				out := swap_desk_v2.SwapAssetToAusd(cross(cur), deskAssetID, amount, minAusdOut, packedObs)
-				return out
+			if feedOk && !oracle_adapter.OracleHandle().IsSafeMode(AusdFeedID) && deskAusd > 0 {
+				swapAmt := amount
+				expectOut := qOut
+				if deskAusd < qOut {
+					scaled, okS := fp.MulDivDown(amount, deskAusd, qOut)
+					if okS && scaled > 0 {
+						swapAmt = scaled
+						expectOut = deskAusd
+					} else {
+						swapAmt = 0
+					}
+				}
+				if swapAmt > 0 {
+					minAusdOut := fp.MaxU64(1, expectOut*95/100)
+					grc20reg.Approve(0, cur, tokKey, swap_desk_v2.Address(), mustInt64(swapAmt))
+					out = swap_desk_v2.SwapAssetToAusd(cross(cur), deskAssetID, swapAmt, minAusdOut, packedObs)
+					grc20reg.Approve(0, cur, tokKey, swap_desk_v2.Address(), 0)
+					swapped = swapAmt
+				}
 			}
 		}
 	}
-	// If leg cannot be swapped into aUSD cleanly, forward raw tokens directly to depositor.
-	grc20reg.Transfer(0, cur, tokKey, depositor, mustInt64(amount))
-	return 0
+	if rem := fp.SatSubU64(amount, swapped); rem > 0 {
+		addLockEscrowedFee(lockID, tokKey, rem)
+	}
+	return out
+}
+
+// ClaimEscrowedFees lets a debt-free depositor claim non-swapped or surplus harvested fees held in escrow.
+func ClaimEscrowedFees(cur realm, lockID uint64, tokKey string) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
+	if paused {
+		panic(types.ErrPaused)
+	}
+	caller := cur.Previous().Address()
+	lv := pledgedLocks.Get(padLockID(lockID))
+	if lv == nil {
+		panic(ErrLockNotPledged)
+	}
+	rec := lv.(*PledgedLock)
+	if caller != rec.Depositor {
+		panic(types.ErrUnauthorized)
+	}
+	if boundMarketID != "" && rec.Active {
+		if pos := core_v1.GetPosition(boundMarketID, rec.Depositor); pos.BorrowShares > 0 {
+			panic(types.ErrUnauthorized)
+		}
+	}
+	k := escrowFeeKey(lockID, tokKey)
+	amt := getTreeU64(&lockEscrowedFees, k)
+	if amt == 0 {
+		panic(ErrNoEscrowFees)
+	}
+	lockEscrowedFees.Remove(k)
+	grc20reg.Transfer(0, cur, tokKey, rec.Depositor, mustInt64(amt))
+	return amt
 }
 
 // HarvestAndRepay collects real LP swap fees from AstroLock, swaps non-aUSD legs via swap_desk_v2,
@@ -1349,6 +1819,7 @@ func routeCollectedLegToAusd(
 func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string) uint64 {
 	enterNonReentrant()
 	defer exitNonReentrant()
+	rejectUnexpectedSend(cur)
 	if paused {
 		panic(types.ErrPaused)
 	}
@@ -1364,7 +1835,8 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 		panic(types.ErrMarketNotFound)
 	}
 	mParams, _, okM := core_v1.GetMarket(marketID)
-	if !okM || mParams.LoanTokenKey != ausd.RegistryKey || mParams.CollAssetID != AdapterID {
+	if !okM || mParams.LoanKind != types.AssetGRC20 || mParams.LoanTokenKey != ausd.RegistryKey ||
+		mParams.CollKind != types.AssetCustomAdapter || mParams.CollTokenKey != AdapterID {
 		panic(types.ErrInvalidConfig)
 	}
 
@@ -1375,6 +1847,10 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 	rec := v.(*PledgedLock)
 	if !rec.Active {
 		panic(ErrLockNotPledged)
+	}
+	now := time.Now().Unix()
+	if harvestCooldownSec > 0 && rec.LastHarvestAt > 0 && now < rec.LastHarvestAt+harvestCooldownSec {
+		panic(ErrHarvestCooldown)
 	}
 	if posCheck := core_v1.GetPosition(marketID, rec.Depositor); posCheck.BorrowShares == 0 {
 		panic(types.ErrInvalidConfig)
@@ -1393,10 +1869,10 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 
 	var harvestedAusd uint64
 	if cfg.Token0Key == cfg.Token1Key {
-		harvestedAusd += routeCollectedLegToAusd(cur, cfg.Token0Key, cfg.Token0DeskAssetID, cfg.Token0FeedID, delta0, rec.Depositor, packedObs)
+		harvestedAusd += routeCollectedLegToAusd(cur, lockID, cfg.Token0Key, cfg.Token0DeskAssetID, cfg.Token0FeedID, delta0, packedObs)
 	} else {
-		harvestedAusd += routeCollectedLegToAusd(cur, cfg.Token0Key, cfg.Token0DeskAssetID, cfg.Token0FeedID, delta0, rec.Depositor, packedObs)
-		harvestedAusd += routeCollectedLegToAusd(cur, cfg.Token1Key, cfg.Token1DeskAssetID, cfg.Token1FeedID, delta1, rec.Depositor, packedObs)
+		harvestedAusd += routeCollectedLegToAusd(cur, lockID, cfg.Token0Key, cfg.Token0DeskAssetID, cfg.Token0FeedID, delta0, packedObs)
+		harvestedAusd += routeCollectedLegToAusd(cur, lockID, cfg.Token1Key, cfg.Token1DeskAssetID, cfg.Token1FeedID, delta1, packedObs)
 	}
 
 	if harvestedAusd == 0 {
@@ -1408,10 +1884,14 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 	pos := core_v1.GetPosition(marketID, rec.Depositor)
 	var curDebt uint64
 	if pos.BorrowShares > 0 {
-		var okD bool
-		curDebt, okD = math.ToAssetsUp(pos.BorrowShares, mState.TotalBorrowAssets, mState.TotalBorrowShares)
-		if !okD {
-			curDebt = harvestedAusd
+		if pos.BorrowShares == mState.TotalBorrowShares {
+			curDebt = mState.TotalBorrowAssets
+		} else {
+			var okD bool
+			curDebt, okD = math.ToAssetsUp(pos.BorrowShares, mState.TotalBorrowAssets, mState.TotalBorrowShares)
+			if !okD {
+				curDebt = harvestedAusd
+			}
 		}
 	}
 	billableAusd := fp.MinU64(harvestedAusd, curDebt)
@@ -1419,18 +1899,30 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 	var protoCut, keeperCut uint64
 	if billableAusd > 0 && harvestFeeBps > 0 && feeRecipient.IsValid() && feeRecipient != selfAddr {
 		protoCut, _ = fp.MulDivDown(billableAusd, harvestFeeBps, fp.BpsScale)
-		if protoCut > 0 {
-			grc20reg.Transfer(0, cur, ausd.RegistryKey, feeRecipient, mustInt64(protoCut))
-		}
 	}
 	if billableAusd > 0 && keeperBountyBps > 0 && caller != rec.Depositor && caller != selfAddr {
 		keeperCut, _ = fp.MulDivDown(billableAusd, keeperBountyBps, fp.BpsScale)
-		if keeperCut > 0 {
-			grc20reg.Transfer(0, cur, ausd.RegistryKey, caller, mustInt64(keeperCut))
+	}
+	repayBudget := fp.SatSubU64(harvestedAusd, protoCut+keeperCut)
+	if pos.BorrowShares > 0 {
+		if repayBudget == 0 {
+			panic(ErrSubDustHarvest)
+		}
+		if repayBudget < curDebt {
+			repayShares, okSh := math.ToSharesDown(repayBudget, mState.TotalBorrowAssets, mState.TotalBorrowShares)
+			if !okSh || repayShares == 0 {
+				panic(ErrSubDustHarvest)
+			}
 		}
 	}
 
-	repayBudget := fp.SatSubU64(harvestedAusd, protoCut+keeperCut)
+	if protoCut > 0 {
+		grc20reg.Transfer(0, cur, ausd.RegistryKey, feeRecipient, mustInt64(protoCut))
+	}
+	if keeperCut > 0 {
+		grc20reg.Transfer(0, cur, ausd.RegistryKey, caller, mustInt64(keeperCut))
+	}
+
 	var repaid uint64
 	if repayBudget > 0 {
 		if pos.BorrowShares > 0 {
@@ -1441,16 +1933,21 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 				}
 				grc20reg.Approve(0, cur, ausd.RegistryKey, core_v1.Address(), mustInt64(approveCap))
 				rAssets, _ := core_v1.Repay(cross(cur), marketID, 0, pos.BorrowShares, rec.Depositor)
+				grc20reg.Approve(0, cur, ausd.RegistryKey, core_v1.Address(), 0)
 				repaid = rAssets
 				if surplus := fp.SatSubU64(repayBudget, repaid); surplus > 0 {
-					grc20reg.Transfer(0, cur, ausd.RegistryKey, rec.Depositor, mustInt64(surplus))
+					posAfter := core_v1.GetPosition(marketID, rec.Depositor)
+					if posAfter.BorrowShares == 0 {
+						grc20reg.Transfer(0, cur, ausd.RegistryKey, rec.Depositor, mustInt64(surplus))
+					} else {
+						addLockEscrowedFee(lockID, ausd.RegistryKey, surplus)
+					}
 				}
-			} else if repayShares, okSh := math.ToSharesDown(repayBudget, mState.TotalBorrowAssets, mState.TotalBorrowShares); okSh && repayShares > 0 {
+			} else {
 				grc20reg.Approve(0, cur, ausd.RegistryKey, core_v1.Address(), mustInt64(repayBudget))
 				rAssets, _ := core_v1.Repay(cross(cur), marketID, repayBudget, 0, rec.Depositor)
+				grc20reg.Approve(0, cur, ausd.RegistryKey, core_v1.Address(), 0)
 				repaid = rAssets
-			} else {
-				grc20reg.Transfer(0, cur, ausd.RegistryKey, rec.Depositor, mustInt64(repayBudget))
 			}
 		} else {
 			grc20reg.Transfer(0, cur, ausd.RegistryKey, rec.Depositor, mustInt64(repayBudget))
@@ -1458,7 +1955,7 @@ func HarvestAndRepay(cur realm, lockID uint64, marketID string, packedObs string
 	}
 
 	rec.HarvestCount++
-	rec.LastHarvestAt = time.Now().Unix()
+	rec.LastHarvestAt = now
 	rec.TotalFeesRepaidAusd += repaid
 	totalRepaidAusd += repaid
 	totalHarvests++
@@ -1517,9 +2014,6 @@ func (a *astroLockAdapter) TransferOut(cur realm, to address, amount uint64, _ s
 	if cur.Previous().Address() != coreAddr {
 		return types.ErrUnauthorized
 	}
-	if paused {
-		return types.ErrPaused
-	}
 	if amount == 0 || !to.IsValid() || to == selfAddr {
 		return types.ErrInvalidAmount
 	}
@@ -1533,6 +2027,60 @@ func (a *astroLockAdapter) TransferOut(cur realm, to address, amount uint64, _ s
 	}
 	setBal(coreAddr, balCore-amount)
 	setBal(to, balTo)
+
+	if boundMarketID != "" {
+		now := time.Now().Unix()
+		remAmt := amount
+		var credited uint64
+		var seizedDepositors []address
+		activeDepositors.Iterate("", "", func(_ string, v any) bool {
+			if remAmt == 0 {
+				return true
+			}
+			dep := v.(address)
+			pledged := getUserPledged(dep)
+			if pledged == 0 {
+				return false
+			}
+			fpSum := getBal(dep)
+			depPos := core_v1.GetPosition(boundMarketID, dep)
+			if added, okA := fp.AddU64(fpSum, depPos.Collateral); okA {
+				fpSum = added
+			}
+			deficit := fp.SatSubU64(pledged, fpSum)
+			prevDef := getSeizedDeficit(dep)
+			if deficit > prevDef {
+				assign := fp.MinU64(remAmt, deficit-prevDef)
+				setSeizedDeficit(dep, prevDef+assign)
+				remAmt -= assign
+				credited += assign
+				seizedDepositors = append(seizedDepositors, dep)
+			}
+			return false
+		})
+		if credited > 0 {
+			setSeizedHolder(to, getSeizedHolder(to)+credited)
+			for _, id := range activeLockIDs {
+				lv := pledgedLocks.Get(padLockID(id))
+				if lv == nil {
+					continue
+				}
+				rec := lv.(*PledgedLock)
+				if !rec.Active {
+					continue
+				}
+				for _, sd := range seizedDepositors {
+					if rec.Depositor == sd {
+						rec.Seized = true
+						if rec.SeizedAt == 0 {
+							rec.SeizedAt = now
+						}
+						break
+					}
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -1546,22 +2094,36 @@ func splitObsPair(packedObs string) (string, string) {
 	return packedObs[:idx], packedObs[idx+2:]
 }
 
+func computeCappedNavUSD8(activeUSD6, totalUSD6 uint64) (uint64, bool) {
+	if totalSupply == 0 || totalUSD6 == 0 {
+		return 0, false
+	}
+	blendedNav, okB := fp.MulDivDown(totalUSD6, fp.PriceScale, totalSupply)
+	if !okB || blendedNav == 0 {
+		return 0, false
+	}
+	activeShares := fp.SatSubU64(totalSupply, buyoutPoolShares)
+	if buyoutPoolShares > 0 && activeShares > 0 && activeUSD6 > 0 {
+		activeNav, okA := fp.MulDivDown(activeUSD6, fp.PriceScale, activeShares)
+		if okA && activeNav > 0 && activeNav < blendedNav {
+			return activeNav, true
+		}
+	}
+	return blendedNav, true
+}
+
 func QuoteShareNavUSD8() (uint64, bool) {
 	if totalSupply == 0 {
 		return fp.PriceScale, true // $1.00 baseline when empty
 	}
-	valUSD6, ok := sumPortfolioValueReadOnly()
+	activeUSD6, valUSD6, ok := sumPortfolioSplitReadOnly()
 	if !ok || valUSD6 == 0 {
 		return 0, false
 	}
-	nav, okN := fp.MulDivDown(valUSD6, fp.PriceScale, totalSupply)
-	return nav, okN && nav > 0
+	return computeCappedNavUSD8(activeUSD6, valUSD6)
 }
 
 func (o *astroLockNavOracle) GetPriceUSD8(cur realm, collFeedID, loanFeedID, packedObs string) (uint64, uint64, bool) {
-	if paused {
-		return 0, 0, false
-	}
 	base := oracle_adapter.OracleHandle()
 	if collFeedID != FeedID && loanFeedID != FeedID {
 		return base.GetPriceUSD8(cross(cur), collFeedID, loanFeedID, packedObs)
@@ -1573,11 +2135,11 @@ func (o *astroLockNavOracle) GetPriceUSD8(cur realm, collFeedID, loanFeedID, pac
 		if totalSupply == 0 {
 			collUSD8 = fp.PriceScale
 		} else {
-			valUSD6, okV := sumPortfolioValueVerified(cur, collObs, loanObs, nil)
+			activeUSD6, valUSD6, okV := sumPortfolioSplitVerified(cur, collObs, loanObs, nil)
 			if !okV || valUSD6 == 0 {
 				return 0, 0, false
 			}
-			nav, okN := fp.MulDivDown(valUSD6, fp.PriceScale, totalSupply)
+			nav, okN := computeCappedNavUSD8(activeUSD6, valUSD6)
 			if !okN || nav == 0 {
 				return 0, 0, false
 			}
@@ -1595,11 +2157,11 @@ func (o *astroLockNavOracle) GetPriceUSD8(cur realm, collFeedID, loanFeedID, pac
 		if totalSupply == 0 {
 			loanUSD8 = fp.PriceScale
 		} else {
-			valUSD6, okV := sumPortfolioValueVerified(cur, loanObs, collObs, nil)
+			activeUSD6, valUSD6, okV := sumPortfolioSplitVerified(cur, loanObs, collObs, nil)
 			if !okV || valUSD6 == 0 {
 				return 0, 0, false
 			}
-			nav, okN := fp.MulDivDown(valUSD6, fp.PriceScale, totalSupply)
+			nav, okN := computeCappedNavUSD8(activeUSD6, valUSD6)
 			if !okN || nav == 0 {
 				return 0, 0, false
 			}
@@ -1655,6 +2217,9 @@ func (o *astroLockNavOracle) IsSafeMode(feedID string) bool {
 	if feedID != FeedID {
 		return base.IsSafeMode(feedID)
 	}
+	if buyoutPoolAusd > 0 && base.IsSafeMode(AusdFeedID) {
+		return true
+	}
 	for _, id := range activeLockIDs {
 		rec := pledgedLocks.Get(padLockID(id)).(*PledgedLock)
 		if !rec.Active {
@@ -1665,6 +2230,9 @@ func (o *astroLockNavOracle) IsSafeMode(feedID string) bool {
 			return true
 		}
 		cfg := cv.(*PoolConfig)
+		if !cfg.Enabled {
+			return true
+		}
 		if (cfg.Token0FeedID != "" && base.IsSafeMode(cfg.Token0FeedID)) ||
 			(cfg.Token1FeedID != "" && base.IsSafeMode(cfg.Token1FeedID)) {
 			return true
@@ -1688,18 +2256,34 @@ func CheckInvariants() error {
 		return errors.New("adp_astrolock_v2 invariant: balance sum != totalSupply")
 	}
 	var lockShareSum uint64
+	var primaryLiqSum uint64
 	for _, id := range activeLockIDs {
 		lv := pledgedLocks.Get(padLockID(id))
 		if lv == nil || !lv.(*PledgedLock).Active {
 			return errors.New("adp_astrolock_v2 invariant: inactive lock in activeLockIDs")
 		}
-		lockShareSum += lv.(*PledgedLock).Shares
+		rec := lv.(*PledgedLock)
+		lockShareSum += rec.Shares
+		if rec.PoolKey == primaryPoolKey {
+			primaryLiqSum += rec.Liquidity
+		}
 	}
 	if lockShareSum+buyoutPoolShares != totalSupply {
 		return errors.New("adp_astrolock_v2 invariant: active lock + buyout shares != totalSupply")
 	}
-	if safeTokBalance(ausd.RegistryKey, selfAddr) < buyoutPoolAusd {
-		return errors.New("adp_astrolock_v2 invariant: physical aUSD < buyoutPoolAusd")
+	if primaryLiqSum != totalActiveLiquidity {
+		return errors.New("adp_astrolock_v2 invariant: primary active liquidity != totalActiveLiquidity")
+	}
+	var escrowAusd uint64
+	ausdSuffix := ":" + ausd.RegistryKey
+	lockEscrowedFees.Iterate("", "", func(k string, v any) bool {
+		if strings.HasSuffix(k, ausdSuffix) {
+			escrowAusd += v.(uint64)
+		}
+		return false
+	})
+	if safeTokBalance(ausd.RegistryKey, selfAddr) < buyoutPoolAusd+escrowAusd {
+		return errors.New("adp_astrolock_v2 invariant: physical aUSD < buyoutPoolAusd+escrowAusd")
 	}
 	return nil
 }

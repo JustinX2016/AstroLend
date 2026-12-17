@@ -27,10 +27,10 @@ import (
 )
 
 const (
-	DefaultInitialAdmin = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	DefaultSpreadBps    = uint64(20)  // 0.20% swap spread
-	MaxSpreadBps        = uint64(300) // 3.00% ceiling
-	maxInt64            = uint64(1<<63 - 1)
+	DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
+	DefaultSpreadBps         = uint64(50)  // 0.50% swap spread (RTR-H3 hardening)
+	MaxSpreadBps             = uint64(300) // 3.00% ceiling
+	maxInt64                 = uint64(1<<63 - 1)
 )
 
 type DeskAsset struct {
@@ -74,7 +74,7 @@ func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	guardian = deployer
@@ -408,7 +408,11 @@ func pullAssetFrom(cur realm, cfg *DeskAsset, from address, amount uint64) {
 		ro := banker.NewReadonlyBanker()
 		bal := uint64(ro.GetCoins(selfAddr).AmountOf("ugnot"))
 		if cur.Previous().IsUserCall() {
-			sent := unsafe.OriginSend().AmountOf("ugnot")
+			origSend := unsafe.OriginSend()
+			if len(origSend) != 1 || origSend[0].Denom != "ugnot" {
+				panic(types.ErrInvalidAmount)
+			}
+			sent := origSend[0].Amount
 			if sent < amt64 {
 				panic(types.ErrInvalidAmount)
 			}
@@ -547,6 +551,10 @@ func resolveVerifiedPrices(cur realm, cfg *DeskAsset, packedObs string, isSellTo
 	}
 
 	assetObs, loanObs := splitObsPair(packedObs)
+	// LOW-02: reject "||" splitting into an empty left-hand observation payload.
+	if strings.TrimSpace(assetObs) == "" {
+		panic(types.ErrStalePrice)
+	}
 	ausdUSD8, okA := oracle_adapter.VerifyFreshSingleFeed(cross(cur), ausdFeedID, loanObs, deskMaxAgeSec)
 	if !okA || ausdUSD8 == 0 {
 		panic(types.ErrStalePrice)
@@ -568,9 +576,9 @@ func resolveVerifiedPrices(cur realm, cfg *DeskAsset, packedObs string, isSellTo
 		var assetUSD8 uint64
 		var okN bool
 		if isSellToUser {
-			assetUSD8, okN = adp_perp_lp.QuoteTrancheRawNavUSD8(cfg.TokenKey == "salp", usdcUSD8)
+			assetUSD8, okN = adp_perp_lp.QuoteTrancheRawNavUSD8WithMaxAge(cfg.TokenKey == "salp", usdcUSD8, deskMaxAgeSec)
 		} else {
-			assetUSD8, okN = adp_perp_lp.QuoteTrancheNavUSD8(cfg.TokenKey == "salp", usdcUSD8)
+			assetUSD8, okN = adp_perp_lp.QuoteTrancheNavUSD8WithMaxAge(cfg.TokenKey == "salp", usdcUSD8, deskMaxAgeSec)
 		}
 		if !okN || assetUSD8 == 0 {
 			panic(types.ErrStalePrice)
@@ -792,6 +800,52 @@ func CheckInvariants() error {
 		}
 	}
 	return nil
+}
+
+// LOW-03: recover unsolicited native ugnot or GRC-20 coins above tracked inventory.
+func SweepSurplusUgnot(cur realm, to address) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !to.IsValid() || to == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	ro := banker.NewReadonlyBanker()
+	bal := ro.GetCoins(selfAddr).AmountOf("ugnot")
+	if bal <= 0 || uint64(bal) <= expectedUgnot {
+		return 0
+	}
+	surplus := uint64(bal) - expectedUgnot
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(selfAddr, to, chain.Coins{{Denom: "ugnot", Amount: mustInt64(surplus)}})
+	return surplus
+}
+
+func SweepSurplusGRC20(cur realm, tokenKey, assetID string, to address) uint64 {
+	enterNonReentrant()
+	defer exitNonReentrant()
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if tokenKey == "" || !to.IsValid() || to == selfAddr {
+		panic(types.ErrInvalidConfig)
+	}
+	var tracked uint64
+	if tokenKey == ausd.RegistryKey {
+		tracked = expectedAusd
+	} else if assetID != "" {
+		tracked = getInv(assetID)
+	} else {
+		panic(types.ErrInvalidConfig)
+	}
+	tok := grc20reg.MustGet(tokenKey)
+	bal := tok.BalanceOf(selfAddr)
+	if bal <= 0 || uint64(bal) <= tracked {
+		return 0
+	}
+	surplus := uint64(bal) - tracked
+	grc20reg.Transfer(0, cur, tokenKey, to, mustInt64(surplus))
+	return surplus
 }
 
 func CheckInvariantsJSON() string {

@@ -618,6 +618,7 @@ export const CountUp: React.FC<CountUpProps> = ({
 const TOKEN_FILES: Record<string, { file: string; bg: string; ring: string }> = {
   AUSD: { file: "assets/ausd.svg", bg: "#eff6ff", ring: "rgba(8, 71, 247, 0.35)" },
   GNOT: { file: "assets/tokens/gnot.svg", bg: "#0f172a", ring: "rgba(8, 71, 247, 0.45)" },
+  STGNOT: { file: "assets/tokens/gnot.svg", bg: "#ecfdf5", ring: "rgba(5, 150, 105, 0.50)" },
   WETH: { file: "assets/tokens/eth.svg", bg: "#eef2ff", ring: "rgba(79, 70, 229, 0.35)" },
   USDC: { file: "assets/tokens/usdc.svg", bg: "#ecfdf5", ring: "rgba(5, 150, 105, 0.35)" },
   SALP: { file: "assets/astrolend-logo.svg", bg: "#eff6ff", ring: "rgba(2, 132, 199, 0.40)" },

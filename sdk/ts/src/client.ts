@@ -109,7 +109,25 @@ function assertCleanText(value: string, name: string, maxBytes: number, allowEmp
   if (!allowEmpty && v.length === 0) throw new Error(`${name} is required`);
   if (utf8Encode(v).length > maxBytes) throw new Error(`${name} exceeds ${maxBytes} UTF-8 bytes`);
   if (BIDI_CTRL_RE.test(v)) throw new Error(`invalid control characters in ${name}`);
+  if (/["\\]/.test(v)) throw new Error(`invalid quotes or backslash in ${name}`);
   return v;
+}
+
+function assertSafeInt(value: number, name: string, min: number, max: number): number {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(`${name} must be a safe integer in [${min}, ${max}]`);
+  }
+  return value;
+}
+
+export function isLeverageSupportedMarket(
+  market: Pick<MarketOverview, "collKind" | "collAsset" | "collTokenKey">
+): boolean {
+  const asset = (market.collAsset || "").toLowerCase();
+  const key = (market.collTokenKey || "").toLowerCase();
+  if (asset.startsWith("stgnot") || key.startsWith("stgnot")) return false;
+  if (asset.startsWith("allp") || key.startsWith("allp")) return false;
+  return true;
 }
 
 function assertPkgPath(pkgPath: string, name = "pkgPath", allowEmpty = false): string {
@@ -623,8 +641,10 @@ export class AstroLendClient {
 
   async getBorrowPositions(marketId: string, offset = 0, limit = 100): Promise<{ total: number; positions: BorrowPositionRow[] }> {
     const id = assertSafeId(marketId, "marketId");
+    const safeOffset = assertSafeInt(offset, "offset", 0, 1_000_000);
+    const safeLimit = assertSafeInt(limit, "limit", 1, 200);
     const res = await this.qevalJSON<{ total?: unknown; positions?: JsonObj[] }>(
-      `${this.config.realms.coreV1}.ExportBorrowPositionsJSON(${quoteGno(id)}, ${Math.trunc(offset)}, ${Math.trunc(limit)})`
+      `${this.config.realms.coreV1}.ExportBorrowPositionsJSON(${quoteGno(id)}, ${safeOffset}, ${safeLimit})`
     );
     return {
       total: toNum(res.total),
@@ -637,8 +657,40 @@ export class AstroLendClient {
     };
   }
 
+  get vaultRealm(): string {
+    return this.config.realms.vault ?? this.config.realms.vaultV2 ?? this.config.realms.vaultV1;
+  }
+
+  get swapDeskRealm(): string | undefined {
+    return this.config.realms.swapDesk ?? this.config.realms.swapDeskV2 ?? this.config.realms.swapDeskV1;
+  }
+
+  get routerRealm(): string | undefined {
+    return this.config.realms.router ?? this.config.realms.routerV3 ?? this.config.realms.routerV2 ?? this.config.realms.routerV1;
+  }
+
+  get storageVaultRealm(): string | undefined {
+    return this.config.realms.storageVault ?? this.config.realms.storageVaultV2 ?? this.config.realms.storageVaultV1;
+  }
+
+  get stGnotAdapterRealm(): string | undefined {
+    return this.config.realms.adpStgnot ?? this.config.realms.adpStgnotV2 ?? this.config.realms.adpStgnotV1;
+  }
+
+  private get adpStgnotRealm(): string | undefined {
+    return this.stGnotAdapterRealm;
+  }
+
+  get storageGrantsRealm(): string | undefined {
+    return this.config.realms.storageGrants ?? this.config.realms.storageGrantsV2 ?? this.config.realms.storageGrantsV1;
+  }
+
+  get ttlShowcaseRealm(): string | undefined {
+    return this.config.realms.ttlShowcase ?? this.config.realms.ttlShowcaseV2 ?? this.config.realms.ttlShowcaseV1;
+  }
+
   async getVault(): Promise<VaultOverview> {
-    return decodeVault(await this.qevalJSON<JsonObj>(`${this.config.realms.vaultV1}.ExportVaultJSON()`));
+    return decodeVault(await this.qevalJSON<JsonObj>(`${this.vaultRealm}.ExportVaultJSON()`));
   }
 
   async getRegistry(): Promise<RegistryOverview> {
@@ -650,8 +702,9 @@ export class AstroLendClient {
   }
 
   async getSwapDesk(): Promise<SwapDeskOverview | null> {
-    if (!this.config.realms.swapDeskV1) return null;
-    return decodeSwapDesk(await this.qevalJSON<JsonObj>(`${this.config.realms.swapDeskV1}.ExportSwapDeskJSON()`));
+    const desk = this.swapDeskRealm;
+    if (!desk) return null;
+    return decodeSwapDesk(await this.qevalJSON<JsonObj>(`${desk}.ExportSwapDeskJSON()`));
   }
 
   async getAstroLockAdapter(): Promise<AstroLockAdapterOverview | null> {
@@ -665,32 +718,12 @@ export class AstroLendClient {
     return this.config.realms.storagePool ?? this.config.realms.storagePoolV2 ?? this.config.realms.storagePoolV1;
   }
 
-  private get routerRealm(): string | undefined {
-    return this.config.realms.router ?? this.config.realms.routerV2 ?? this.config.realms.routerV1;
-  }
-
   private get ttlDemoRealm(): string | undefined {
     return this.config.realms.ttlDemo ?? this.config.realms.ttlDemoV2 ?? this.config.realms.ttlDemoV1;
   }
 
-  private get storageVaultRealm(): string | undefined {
-    return this.config.realms.storageVaultV1;
-  }
-
-  private get adpStgnotRealm(): string | undefined {
-    return this.config.realms.adpStgnotV1;
-  }
-
-  private get storageGrantsRealm(): string | undefined {
-    return this.config.realms.storageGrantsV1;
-  }
-
   private get storageRegistryRealm(): string | undefined {
     return this.config.realms.storageRegistry;
-  }
-
-  private get ttlShowcaseRealm(): string | undefined {
-    return this.config.realms.ttlShowcaseV1;
   }
 
   async getAstroLockBalance(owner: string): Promise<bigint> {
@@ -734,6 +767,20 @@ export class AstroLendClient {
     const sv = this.storageVaultRealm;
     if (!sv) return null;
     return decodeStoragePool(await this.qevalJSON<JsonObj>(`${sv}.ExportStoragePoolJSON()`));
+  }
+
+  async getStorageLeases(offset = 0, limit = 50): Promise<{ total: number; leases: StorageLeaseView[] }> {
+    const sv = this.storageVaultRealm;
+    if (!sv) return { total: 0, leases: [] };
+    const safeOffset = assertSafeInt(offset, "offset", 0, 1_000_000);
+    const safeLimit = assertSafeInt(limit, "limit", 1, 100);
+    const res = await this.qevalJSON<{ total?: unknown; leases?: JsonObj[] }>(
+      `${sv}.ExportLeasesJSON(${safeOffset}, ${safeLimit})`
+    );
+    return {
+      total: toNum(res.total),
+      leases: (Array.isArray(res.leases) ? res.leases : []).map(decodeStorageLease),
+    };
   }
 
   async getStorageVaultLender(user: string): Promise<StorageLenderView | null> {
@@ -803,7 +850,7 @@ export class AstroLendClient {
   async checkInvariants(): Promise<{ core: InvariantResult; vault: InvariantResult }> {
     const [coreRaw, vaultRaw] = await Promise.all([
       this.qevalRaw(`${this.config.realms.coreV1}.CheckInvariants()`),
-      this.qevalRaw(`${this.config.realms.vaultV1}.CheckInvariants()`),
+      this.qevalRaw(`${this.vaultRealm}.CheckInvariants()`),
     ]);
     const cErr = qevalError(coreRaw);
     const vErr = qevalError(vaultRaw);
@@ -814,8 +861,9 @@ export class AstroLendClient {
   }
 
   async getTokenBalance(tokenRealm: string, owner: string): Promise<bigint> {
+    const realm = assertPkgPath(tokenRealm, "tokenRealm");
     const addr = assertAddress(owner, "owner");
-    const raw = await this.qevalRaw(`${tokenRealm}.BalanceOf(${quoteGno(addr)})`);
+    const raw = await this.qevalRaw(`${realm}.BalanceOf(${quoteGno(addr)})`);
     const v = raw.match(/\((-?\d+)\s+\w+\)/)?.[1];
     const bal = v ? BigInt(v) : 0n;
     if (bal < 0n) throw new Error("negative balance returned");
@@ -878,10 +926,10 @@ export class AstroLendClient {
       if (tokenKey === "allp" || tokenKey === "allp_v2") {
         return { pre: [], send: "" };
       }
-      if (tokenKey === "stgnot") {
+      if (tokenKey.toLowerCase().startsWith("stgnot")) {
         const sv = this.storageVaultRealm;
         const adpStgnot = this.adpStgnotRealm;
-        if (!sv || !adpStgnot) throw new Error("storageVaultV1 and adpStgnotV1 realms must be configured for stgnot");
+        if (!sv || !adpStgnot) throw new Error("storageVault and adpStgnot realms must be configured for stgnot");
         const effectiveSpender = spenderRealm === this.config.realms.coreV1 ? adpStgnot : spenderRealm;
         return {
           pre: [this.call(caller, sv, "ApproveShares", [derivePkgAddress(effectiveSpender), amount.toString()])],
@@ -960,10 +1008,20 @@ export class AstroLendClient {
     const amount = toU64(p.amount, "amount");
     if (amount === 0n) throw new RangeError("amount must be > 0");
     const mId = assertSafeId(p.market.marketId, "marketId");
+    let aux = (p.auxData ?? "").trim();
+    if (aux !== "" && aux !== `behalf:${onBehalf}`) {
+      throw new Error(`invalid auxData: expected "" or "behalf:${onBehalf}"`);
+    }
+    const isStGnot =
+      p.market.collAsset.toLowerCase().startsWith("stgnot") ||
+      p.market.collTokenKey.toLowerCase().startsWith("stgnot");
+    if (isStGnot && onBehalf !== caller && aux === "") {
+      aux = `behalf:${onBehalf}`;
+    }
     const { pre, send } = this.pullMessagesForAsset(caller, p.market.collKind, p.market.collTokenKey, this.config.realms.coreV1, amount);
     return this.manifest(
       `Deposit ${p.market.collAsset} collateral`,
-      [...pre, this.call(caller, this.config.realms.coreV1, "SupplyCollateral", [mId, amount.toString(), onBehalf, p.auxData ?? ""], send)],
+      [...pre, this.call(caller, this.config.realms.coreV1, "SupplyCollateral", [mId, amount.toString(), onBehalf, aux], send)],
       GAS_PRESETS.supplyCollateral
     );
   }
@@ -1099,11 +1157,12 @@ export class AstroLendClient {
     const assets = toU64(p.assets, "assets");
     if (assets === 0n) throw new RangeError("assets must be > 0");
     const minSh = toU64(p.minShares ?? 0n, "minShares");
+    const vRealm = this.vaultRealm;
     return this.manifest(
       "Deposit to Prime aUSD Vault",
       [
-        this.approve(caller, this.config.realms.ausd, this.config.realms.vaultV1, assets),
-        this.call(caller, this.config.realms.vaultV1, "Deposit", [assets.toString(), minSh.toString(), receiver]),
+        this.approve(caller, this.config.realms.ausd, vRealm, assets),
+        this.call(caller, vRealm, "Deposit", [assets.toString(), minSh.toString(), receiver]),
       ],
       GAS_PRESETS.vaultDeposit
     );
@@ -1124,15 +1183,15 @@ export class AstroLendClient {
     if ((assets === 0n) === (shares === 0n)) throw new RangeError("specify exactly one of assets or shares");
     return this.manifest(
       "Withdraw from Prime aUSD Vault",
-      [this.call(caller, this.config.realms.vaultV1, "Withdraw", [assets.toString(), shares.toString(), owner, receiver])],
+      [this.call(caller, this.vaultRealm, "Withdraw", [assets.toString(), shares.toString(), owner, receiver])],
       GAS_PRESETS.vaultWithdraw
     );
   }
 
   buildTestnetFaucetTx(p: { caller: string; tokenRealm: string }): TxManifest {
     const caller = assertAddress(p.caller, "caller");
-    if (!p.tokenRealm) throw new Error("tokenRealm is required");
-    return this.manifest("Testnet Faucet", [this.call(caller, p.tokenRealm, "Faucet", [])], GAS_PRESETS.faucet);
+    const tokenRealm = assertPkgPath(p.tokenRealm ?? "", "tokenRealm");
+    return this.manifest("Testnet Faucet", [this.call(caller, tokenRealm, "Faucet", [])], GAS_PRESETS.faucet);
   }
 
   /** Builds a 1-popup atomic Flash-Loop tx: SetAuthorization(router, true) + [Approve coll] + router_v1.LeverageLong + SetAuthorization(router, false). */
@@ -1145,6 +1204,9 @@ export class AstroLendClient {
     maxBorrowShares?: Amount;
     packedObs: string;
   }): TxManifest {
+    if (!isLeverageSupportedMarket(p.market)) {
+      throw new Error(`leverage looping is not supported for ${p.market.collAsset} (${p.market.marketId})`);
+    }
     const router = this.routerRealm;
     if (!router) throw new Error("router realm is not configured");
     const caller = assertAddress(p.caller, "caller");
@@ -1152,6 +1214,7 @@ export class AstroLendClient {
     const flashAusd = toU64(p.flashAusdAmt, "flashAusdAmt");
     if (flashAusd === 0n) throw new RangeError("flashAusdAmt must be > 0");
     const minColl = toU64(p.minCollSwapped ?? 0n, "minCollSwapped");
+    if (minColl === 0n) throw new RangeError("minCollSwapped must be > 0");
     const maxSh = toU64(p.maxBorrowShares ?? 0n, "maxBorrowShares");
     const mId = assertSafeId(p.market.marketId, "marketId");
     const routerAddr = derivePkgAddress(router);
@@ -1183,11 +1246,15 @@ export class AstroLendClient {
   buildDeleverageTx(p: {
     caller: string;
     marketId: string;
+    market?: Pick<MarketOverview, "collKind" | "collAsset" | "collTokenKey">;
     collToSwap: Amount;
     repayShares: Amount;
     minAusdOut?: Amount;
     packedObs: string;
   }): TxManifest {
+    if (p.market && !isLeverageSupportedMarket(p.market)) {
+      throw new Error(`deleverage unwind is not supported for ${p.market.collAsset}`);
+    }
     const router = this.routerRealm;
     if (!router) throw new Error("router realm is not configured");
     const caller = assertAddress(p.caller, "caller");
@@ -1491,7 +1558,7 @@ export class AstroLendClient {
     if (!pool) throw new Error("storagePool realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const leaseId = toU64(p.leaseId, "leaseId");
-    const maxItems = Math.max(1, Math.min(100, Math.trunc(p.maxItems ?? 25)));
+    const maxItems = assertSafeInt(p.maxItems ?? 25, "maxItems", 1, 100);
     const minBounty = toU64(p.minBountyAusd ?? 0n, "minBountyAusd");
     const ret = toU64(p.returnUgnot ?? 0n, "returnUgnot");
     const send = ret > 0n ? `${ret}ugnot` : "";
@@ -1519,7 +1586,7 @@ export class AstroLendClient {
     const cat = assertCleanText(p.category, "category", 32, false);
     const title = assertCleanText(p.title, "title", 80, false);
     const payload = assertCleanText(p.payload, "payload", 2048, true);
-    const ttlSec = Math.max(60, Math.trunc(p.ttlSec));
+    const ttlSec = assertSafeInt(p.ttlSec, "ttlSec", 60, 365 * 86_400);
     const defaultFee = demo.endsWith("_v1") ? 0n : 200_000n;
     const fee = toU64(p.postFeeAusd ?? defaultFee, "postFeeAusd");
     const msgs: AdenaMessage[] = [];
@@ -1681,7 +1748,7 @@ export class AstroLendClient {
     if (!sv) throw new Error("storageVaultV1 realm is not configured");
     const caller = assertAddress(p.caller, "caller");
     const leaseId = toU64(p.leaseId, "leaseId");
-    const maxItems = Math.max(1, Math.min(100, Math.trunc(p.maxItems ?? 25)));
+    const maxItems = assertSafeInt(p.maxItems ?? 25, "maxItems", 1, 100);
     const minBounty = toU64(p.minBountyAusd ?? 0n, "minBountyAusd");
     return this.manifest(
       `Dutch-Auction Sweep #${leaseId}`,
@@ -1852,7 +1919,7 @@ export class AstroLendClient {
     const caller = assertAddress(p.caller, "caller");
     const itemId = assertCleanText(p.itemId, "itemId", 64, false);
     const payload = assertCleanText(p.payload, "payload", 2048, false);
-    const ttlSec = Math.max(30, Math.trunc(p.ttlSec));
+    const ttlSec = assertSafeInt(p.ttlSec, "ttlSec", 60, 365 * 86_400);
     const fee = toU64(p.feeAusd ?? 0n, "feeAusd");
     const msgs: AdenaMessage[] = [];
     if (fee > 0n) {
@@ -1940,6 +2007,9 @@ export async function executeManifest(
   if (!Number.isSafeInteger(manifest.gasWanted) || manifest.gasWanted <= 0 || manifest.gasWanted > 1_000_000_000) {
     throw new Error(`invalid gasWanted in manifest: ${manifest.gasWanted}`);
   }
+  if (!Number.isSafeInteger(manifest.gasFee) || manifest.gasFee < 0 || manifest.gasFee > 100_000_000) {
+    throw new Error(`invalid gasFee in manifest: ${manifest.gasFee}`);
+  }
   if (opts.expectedChainId || opts.expectedCaller) {
     const acc = await adena.GetAccount();
     if (!acc.data?.address) throw new Error(acc.message || "unable to read active Adena account");
@@ -1959,6 +2029,9 @@ export async function executeManifest(
     }
     if (opts.expectedCaller && m.value.caller !== opts.expectedCaller) {
       throw new Error("manifest caller does not match connected account");
+    }
+    if (m.value.send && !/^[0-9]+[a-z][a-z0-9/:._\-]*$/.test(m.value.send)) {
+      throw new Error(`invalid manifest send coins: ${m.value.send}`);
     }
   }
   const res = await adena.DoContract({

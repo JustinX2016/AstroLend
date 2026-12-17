@@ -308,6 +308,22 @@ func (s *Store) TotalStoredBytes() uint64 { return s.totalStoredBytes }
 func (s *Store) TotalPrunedCount() uint64 { return s.totalPrunedCount }
 func (s *Store) TotalFreedBytes() uint64  { return s.totalFreedBytes }
 
+// OldestExpiredAt returns the expiration timestamp of the oldest expired entry (<= now),
+// or 0 if no entries are currently expired, in O(log N) using expiryIndex.
+func (s *Store) OldestExpiredAt(now int64) int64 {
+	var oldest int64
+	limitKey := expiryUpperBound(now)
+	s.expiryIndex.Iterate("", limitKey, func(expK string, _ any) bool {
+		if len(expK) >= 20 {
+			if ts, err := strconv.ParseInt(expK[:20], 10, 64); err == nil {
+				oldest = ts
+			}
+		}
+		return true // stop after very first (oldest) entry
+	})
+	return oldest
+}
+
 // ListEntries returns entries in bounded descending order (most recent keys first).
 func (s *Store) ListEntries(offset, limit int) []Entry {
 	if limit <= 0 || limit > 100 {
@@ -331,7 +347,8 @@ func (s *Store) ListEntries(offset, limit int) []Entry {
 	return out
 }
 
-// ListActiveEntries returns only unexpired entries (now < ExpiresAt) in bounded order.
+// ListActiveEntries returns only unexpired entries (now < ExpiresAt) in bounded order
+// via O(log N + K) lower-bounded expiryIndex traversal (immune to expiry backlog DoS, M-6).
 func (s *Store) ListActiveEntries(offset, limit int, now int64) []Entry {
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -341,11 +358,22 @@ func (s *Store) ListActiveEntries(offset, limit int, now int64) []Entry {
 	}
 	out := make([]Entry, 0, limit)
 	skipped := 0
-	s.entries.ReverseIterate("", "", func(_ string, val any) bool {
+	scanned := 0
+	startKey := expiryUpperBound(now)
+	s.expiryIndex.Iterate(startKey, "", func(_ string, val any) bool {
+		scanned++
+		if scanned > int(MaxScanCap) {
+			return true
+		}
 		if val == nil {
 			return false
 		}
-		e := val.(*Entry)
+		k := val.(string)
+		ev := s.entries.Get(k)
+		if ev == nil {
+			return false
+		}
+		e := ev.(*Entry)
 		if now >= e.ExpiresAt {
 			return false
 		}

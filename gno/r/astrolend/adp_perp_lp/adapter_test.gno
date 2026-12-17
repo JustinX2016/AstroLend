@@ -80,7 +80,7 @@ func TestPerpLPAdapterCustodyCooldownNAVAndCoreMarket(cur realm, t *testing.T) {
 	irm_adaptive.RegisterInCore(cross(cur), "adaptive_v1")
 
 	setCtx(oracle_adapter.Admin(), t0)
-	oracle_adapter.ConfigureFeed(cross(cur), "GNOT/USD", 3600, 7200, 0)
+	oracle_adapter.ConfigureFeed(cross(cur), "GNOT/USD", 200_000, 300_000, 0)
 	oracle_adapter.ConfigureFixedPegFeed(cross(cur), "AUSD/USD", 100_000_000, "GNOT/USD", 100_000_000)
 	oracle_adapter.RegisterInCore(cross(cur), "astro_oracle_v2")
 
@@ -163,10 +163,18 @@ func TestPerpLPAdapterCustodyCooldownNAVAndCoreMarket(cur realm, t *testing.T) {
 		t.Fatal("expected withdrawn sALP returned to alice")
 	}
 
-	// 8. Verify Liquidate works smoothly with 0 cooldown trap on adp_perp_lp!
+	// 8. Verify direct SetHaircuts is timelocked while escrowed, then ProposeHaircuts + 24h AcceptHaircuts + Liquidate works!
 	setCtx(Admin(), t1)
-	SetHaircuts(cross(cur), 0, 2_000, 3_600) // ALP NAV drops 20% (~$0.80 -> maxBorrow=$480 < $500 debt)
-	setCtx(liq, t1)
+	if r := revive(func() {
+		SetHaircuts(cross(cur), 0, 2_000, 3_600)
+	}); r == nil {
+		t.Fatal("expected SetHaircuts to panic ErrTimelockNotElapsed when escrowed")
+	}
+	ProposeHaircuts(cross(cur), 0, 2_000, 200_000)
+	t2 := t1 + 86_400
+	setCtx(Admin(), t2)
+	AcceptHaircuts(cross(cur)) // ALP NAV drops 20% (~$0.80 -> maxBorrow=$480 < $500 debt)
+	setCtx(liq, t2)
 	ausd.Approve(cross(cur), core_v1.Address(), 2_000_000_000)
 	seized, repaid := core_v1.Liquidate(cross(cur), mktAlp, alice, 0, 200_000_000, liq, "")
 	if seized == 0 || repaid == 0 {
@@ -178,9 +186,88 @@ func TestPerpLPAdapterCustodyCooldownNAVAndCoreMarket(cur realm, t *testing.T) {
 	if err := core_v1.CheckInvariants(); err != nil {
 		t.Fatalf("final core_v1.CheckInvariants after sALP/ALP liquidation failed: %v", err)
 	}
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("adp_perp_lp CheckInvariants failed: %v", err)
+	}
 	j := ExportPerpAdapterJSON()
 	if !strings.Contains(j, `"salp_valid":true`) || !strings.Contains(j, `"alp_valid":true`) {
 		t.Fatalf("unexpected ExportPerpAdapterJSON: %s", j)
 	}
 	_ = types_v2.PriceData{}
+}
+
+func TestPerpLPAdapterSecurityRegressions(cur realm, t *testing.T) {
+	t2 := int64(1700000105) + 950 + 86_400
+	o := &perpNavOracle{}
+	adm := Admin()
+	setCtx(adm, t2)
+
+	// PRP-C2: keyed feed observation accepted cleanly, malformed keyed obs fails closed
+	cPx, lPx, ok := o.GetPriceUSD8(cross(cur), "SALP/USD", "AUSD/USD", testGnot200+";GNOT/USD="+testGnot200)
+	if !ok || cPx == 0 || lPx == 0 {
+		t.Fatalf("PRP-C2 expected keyed feed observation to verify cleanly: ok=%v c=%d l=%d", ok, cPx, lPx)
+	}
+	_, _, badOk := o.GetPriceUSD8(cross(cur), "SALP/USD", "AUSD/USD", testGnot200+";GNOT/USD=1,2,bad,sig")
+	if badOk {
+		t.Fatal("PRP-C2 expected invalid keyed feed observation to fail closed")
+	}
+
+	// PRP-H5: governance validation checks
+	setCtx(adm, t2)
+	if r := revive(func() { SetDepegGuard(cross(cur), "", 100_000_000) }); r == nil {
+		t.Fatal("PRP-H5 expected empty depeg feed rejected")
+	}
+	if r := revive(func() { SetDepegGuard(cross(cur), "GNOT/USD", 200_000_000) }); r == nil {
+		t.Fatal("PRP-H5 expected minGuardUSD8 > $1.00 rejected")
+	}
+	if r := revive(func() { SetTrackedMarketsCSV(cross(cur), "UNKNOWN-MKT") }); r == nil {
+		t.Fatal("PRP-H5 expected unknown perp market rejected")
+	}
+	if r := revive(func() { SetTrackedMarketsCSV(cross(cur), "") }); r == nil {
+		t.Fatal("PRP-H5 expected empty perp markets CSV rejected")
+	}
+	if r := revive(func() { SetCoreAddress(cross(cur), chain.PackageAddress("gno.land/r/test/other")) }); r == nil {
+		t.Fatal("PRP-H5 expected SetCoreAddress blocked while shares escrowed")
+	}
+
+	// PRP-H5: When adapter is paused, IsSafeMode==true & ValidateTransferable fails,
+	// while GetPriceUSD8 remains live!
+	SetPaused(cross(cur), true)
+	if !o.IsSafeMode("SALP/USD") {
+		t.Fatal("expected IsSafeMode true when adapter paused")
+	}
+	if err := SeniorAdapterHandle().ValidateTransferable(adm, 1_000_000); err == nil {
+		t.Fatal("expected ValidateTransferable error when adapter paused")
+	}
+	cPx2, _, ok2 := o.GetPriceUSD8(cross(cur), "SALP/USD", "AUSD/USD", testGnot200)
+	if !ok2 || cPx2 == 0 {
+		t.Fatal("PRP-H5 expected GetPriceUSD8 to stay live during adapter pause")
+	}
+	SetPaused(cross(cur), false)
+
+	// Register 1 perpetual market in engine so Engine.MarketCount() == 1
+	setCtx(engine.Admin(), t2)
+	engine.RegisterMarket(
+		cross(cur), "GNOT-USD", "GNOT/USD",
+		50_000, 500, 10, 50, 1_000_000_000_000, 10_000, 10_000,
+		1_000_000_000_000, 1_000_000_000_000, 1_000_000, 1, 10, 300,
+	)
+
+	// PRP-C1: When lp_vault is paused AND perp mark check fails (!oracleOk because market list incomplete),
+	// GetPriceUSD8 MUST return ok=false (NEVER 1, true!).
+	savedMarkets := trackedPerpMarkets
+	trackedPerpMarkets = nil
+	setCtx(lp_vault.Admin(), t2)
+	lp_vault.SetPaused(cross(cur), true)
+	_, _, spoofingOk := o.GetPriceUSD8(cross(cur), "SALP/USD", "AUSD/USD", testGnot200)
+	if spoofingOk {
+		t.Fatal("PRP-C1 EXPLOIT: returned (1, true) instead of failing closed when oracleOk == false")
+	}
+	lp_vault.SetPaused(cross(cur), false)
+	trackedPerpMarkets = savedMarkets
+	setCtx(adm, t2)
+	SetTrackedMarketsCSV(cross(cur), "GNOT-USD")
+	if err := CheckInvariants(); err != nil {
+		t.Fatalf("final CheckInvariants failed: %v", err)
+	}
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, Eye, ShieldCheck, Zap } from "lucide-react";
+import { Activity, AlertTriangle, ChevronDown, ChevronUp, Eye, HelpCircle, ShieldCheck, TrendingUp, Zap } from "lucide-react";
 import {
   WAD,
   adaptiveCurveAprBps,
@@ -9,6 +9,7 @@ import {
   formatUnits,
   formatUsd8,
   healthFactorWad,
+  isLeverageSupportedMarket,
   liquidationIncentiveWad,
   liquidationPriceUsd8,
   parseUnits,
@@ -20,8 +21,11 @@ import {
   utilizationBps,
   type DeleverageMode,
 } from "@astrolend/sdk";
+import { ProductGuideModal } from "../components/ProductGuides";
 import { Badge, Card, cx, shortAddr } from "../components/ui";
 import { useI18n } from "../lib/i18n";
+import { DAPP_METRICS_COPY } from "../lib/i18n/dappMetricsCopy";
+import { USER_GUIDES } from "../lib/i18n/userGuidesData";
 import { useApp } from "../lib/useProtocolData";
 
 export type ActionTab =
@@ -38,12 +42,16 @@ export function MarketsPage({
   initialMarketId,
   initialTab,
   onConsumedIntent,
+  onOpenGuides,
 }: {
   initialMarketId?: string;
   initialTab?: ActionTab;
   onConsumedIntent?: () => void;
+  onOpenGuides?: () => void;
 } = {}) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const copy = DAPP_METRICS_COPY[locale] ?? DAPP_METRICS_COPY.en;
+  const guideCopy = USER_GUIDES[locale] ?? USER_GUIDES.en;
   const {
     markets,
     positions,
@@ -54,12 +62,17 @@ export function MarketsPage({
     requestTx,
     bridgeHealthFor,
     adena,
+    net,
     routerActive,
     swapDesk,
     astroLockAdapter,
+    stGnotAdapter,
   } = useApp();
 
   const [selectedId, setSelectedId] = useState<string>(initialMarketId ?? "");
+  const [actionMode, setActionMode] = useState<"borrow" | "lend">(
+    initialTab === "supply" || initialTab === "withdraw" ? "lend" : "borrow"
+  );
   const [actionTab, setActionTab] = useState<ActionTab>(initialTab ?? "collateral");
   const [amountStr, setAmountStr] = useState("1");
   const [lockIdStr, setLockIdStr] = useState("1");
@@ -68,12 +81,17 @@ export function MarketsPage({
   const [unwindMode, setUnwindMode] = useState<DeleverageMode>("close_to_ausd");
   const [unwindPct, setUnwindPct] = useState(100);
   const [slippageBps, setSlippageBps] = useState(100);
+  const [curveOpen, setCurveOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!initialMarketId && !initialTab) return;
     if (initialMarketId) setSelectedId(initialMarketId);
-    if (initialTab) setActionTab(initialTab);
+    if (initialTab) {
+      setActionMode(initialTab === "supply" || initialTab === "withdraw" ? "lend" : "borrow");
+      setActionTab(initialTab);
+    }
     setIsMax(false);
     setErrMsg(null);
     onConsumedIntent?.();
@@ -96,6 +114,20 @@ export function MarketsPage({
     [markets, visibleMarkets, selectedId]
   );
 
+  const selectedLevSupported = Boolean(
+    selected && selected.loanAsset === "ausd" && isLeverageSupportedMarket(selected)
+  );
+  const selectedBorrowShares = selected ? (positions[selected.marketId]?.borrowShares ?? 0n) : 0n;
+
+  useEffect(() => {
+    if (!selected || actionMode !== "borrow") return;
+    if (actionTab === "leverage" && !selectedLevSupported) {
+      setActionTab("collateral");
+    } else if (actionTab === "deleverage" && (!selectedLevSupported || selectedBorrowShares === 0n)) {
+      setActionTab("collateral");
+    }
+  }, [selected, actionMode, actionTab, selectedLevSupported, selectedBorrowShares]);
+
   if (!selected) {
     return <div className="py-12 text-center text-sm text-slate-500">{t.common.syncing}</div>;
   }
@@ -108,11 +140,26 @@ export function MarketsPage({
     collateral: 0n,
   };
 
-  const rawCollPrice = pricesUsd8[selected.collFeedId];
-  const rawLoanPrice = pricesUsd8[selected.loanFeedId];
-  const pricesReady = rawCollPrice !== undefined && rawLoanPrice !== undefined && rawCollPrice > 0n && rawLoanPrice > 0n;
+  const rawCollPrice =
+    (pricesUsd8[selected.collFeedId] && pricesUsd8[selected.collFeedId] > 0n
+      ? pricesUsd8[selected.collFeedId]
+      : undefined) ??
+    (selected.collFeedId === "STGNOT/USD"
+      ? stGnotAdapter?.discountedNavUsd8 && stGnotAdapter.discountedNavUsd8 > 0n
+        ? stGnotAdapter.discountedNavUsd8
+        : pricesUsd8["GNOT/USD"] && pricesUsd8["GNOT/USD"] > 0n
+          ? (pricesUsd8["GNOT/USD"] * 97n) / 100n
+          : undefined
+      : selected.collFeedId.includes("AUSD")
+        ? 100_000_000n
+        : undefined);
+  const rawLoanPrice =
+    (pricesUsd8[selected.loanFeedId] && pricesUsd8[selected.loanFeedId] > 0n
+      ? pricesUsd8[selected.loanFeedId]
+      : undefined) ?? (selected.loanFeedId.includes("AUSD") ? 100_000_000n : undefined);
   const collPrice = rawCollPrice ?? 0n;
   const loanPrice = rawLoanPrice ?? 0n;
+  const pricesReady = collPrice > 0n && loanPrice > 0n;
 
   const isLoanAction = actionTab === "supply" || actionTab === "withdraw" || actionTab === "borrow" || actionTab === "repay";
   const activeDec = isLoanAction ? selected.loanDecimals : selected.collDecimals;
@@ -131,11 +178,29 @@ export function MarketsPage({
   const curCollVal = pricesReady
     ? collateralValueInLoan(pos.collateral, collPrice, loanPrice, selected.collDecimals, selected.loanDecimals)
     : 0n;
+  const curCollUsd8 =
+    collPrice > 0n ? collateralValueInLoan(pos.collateral, collPrice, 100_000_000n, selected.collDecimals, 8) : 0n;
   const curMaxBorrow = (curCollVal * BigInt(selected.lltvBps)) / 10_000n;
 
   const lifBps = Number(((liquidationIncentiveWad(selected.lltvBps) - WAD) * 10_000n) / WAD);
   const curUtil = utilizationBps(selected.totalSupplyAssets, selected.totalBorrowAssets);
   const curBorrowApr = borrowRateToAprBps(selected.borrowRatePerSecWad);
+  const curSupplyApr = supplyAprBps(curBorrowApr, curUtil, selected.feeBps);
+  const curSupplyUsd8 =
+    loanPrice > 0n ? collateralValueInLoan(curSupplied, loanPrice, 100_000_000n, selected.loanDecimals, 8) : 0n;
+  const curDebtUsd8 =
+    loanPrice > 0n ? collateralValueInLoan(curDebt, loanPrice, 100_000_000n, selected.loanDecimals, 8) : 0n;
+  const curSupplyAnnual = (curSupplied * BigInt(curSupplyApr)) / 10_000n;
+  const curDebtAnnualUsd8 = (curDebtUsd8 * BigInt(curBorrowApr)) / 10_000n;
+
+  const effectiveAddr = watchAddr ?? (adena.connected ? adena.address : null);
+  const hasAnyMarketPos = Boolean(
+    effectiveAddr &&
+      visibleMarkets.some((m) => {
+        const p = positions[m.marketId];
+        return Boolean(p && (p.supplyShares > 0n || p.borrowShares > 0n || p.collateral > 0n));
+      })
+  );
 
   const maxLevBps = Math.max(
     12_000,
@@ -143,7 +208,7 @@ export function MarketsPage({
   );
   const effectiveLevBps = Math.min(maxLevBps, Math.max(12_000, leverageBps));
   const isAstroLockAsset = (a: string) => a === "allp" || a === "allp_v2";
-  const isLeverageSupported = selected.loanAsset === "ausd" && !isAstroLockAsset(selected.collAsset);
+  const isLeverageSupported = selected.loanAsset === "ausd" && isLeverageSupportedMarket(selected);
   const deskAsset = swapDesk?.assets.find((a) => a.assetId === selected.collAsset);
   const deskSpreadBps = deskAsset?.spreadBps ?? 20;
 
@@ -276,10 +341,49 @@ export function MarketsPage({
     : walletAvailFor(selected.collKind, selected.collTokenKey);
 
   const handleTabChange = (tb: ActionTab) => {
+    setActionMode(tb === "supply" || tb === "withdraw" ? "lend" : "borrow");
     setActionTab(tb);
     setIsMax(false);
     setErrMsg(null);
   };
+
+  const handleModeChange = (mode: "borrow" | "lend") => {
+    setActionMode(mode);
+    setIsMax(false);
+    setErrMsg(null);
+    if (mode === "lend") {
+      setActionTab("supply");
+    } else if (actionTab === "supply" || actionTab === "withdraw") {
+      setActionTab(pos.collateral > 0n ? "borrow" : "collateral");
+    }
+  };
+
+  const borrowTabs: ActionTab[] = ["collateral", "borrow", "repay"];
+  if (pos.collateral > 0n || actionTab === "withdrawColl") {
+    borrowTabs.push("withdrawColl");
+  }
+  if (isLeverageSupported) {
+    borrowTabs.push("leverage");
+    if (pos.borrowShares > 0n || actionTab === "deleverage") {
+      borrowTabs.push("deleverage");
+    }
+  }
+  const lendTabs: ActionTab[] = curSupplied > 0n || actionTab === "withdraw" ? ["supply", "withdraw"] : ["supply"];
+  const visibleActionTabs = actionMode === "lend" ? lendTabs : borrowTabs;
+
+  const simSupplyAssets =
+    actionTab === "supply" && validAmt && parsedAmt > 0n
+      ? curSupplied + parsedAmt
+      : actionTab === "withdraw" && validAmt && parsedAmt > 0n
+        ? parsedAmt >= curSupplied
+          ? 0n
+          : curSupplied - parsedAmt
+        : curSupplied;
+  const simSupplyAnnualAssets = (simSupplyAssets * BigInt(curSupplyApr)) / 10_000n;
+  const simSupplyAnnualUsd8 =
+    loanPrice > 0n
+      ? collateralValueInLoan(simSupplyAnnualAssets, loanPrice, 100_000_000n, selected.loanDecimals, 8)
+      : 0n;
 
   const onActionSubmit = () => {
     setErrMsg(null);
@@ -498,22 +602,31 @@ export function MarketsPage({
           <h1 className="text-3xl font-extrabold text-slate-900">{t.markets.title}</h1>
           <p className="mt-1.5 text-sm text-slate-600">{t.markets.subtitle}</p>
         </div>
-        {adena.connected && client.config.realms.mockWeth && (
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
+            onClick={() => setGuideOpen(true)}
             className="btn-ghost text-xs"
-            onClick={() =>
-              requestTx({
-                title: "Mint Testnet wETH",
-                summary: [{ label: "Asset", value: "wETH (Testnet Faucet)" }],
-                build: (caller) =>
-                  client.buildTestnetFaucetTx({ caller, tokenRealm: client.config.realms.mockWeth! }),
-              })
-            }
           >
-            {t.common.testFaucet} (wETH)
+            <HelpCircle size={14} className="text-[#0B63F6]" /> {guideCopy.guideBtnLabel}
           </button>
-        )}
+          {adena.connected && net.id !== "mainnet" && client.config.realms.mockWeth && (
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              onClick={() =>
+                requestTx({
+                  title: "Mint Testnet wETH",
+                  summary: [{ label: "Asset", value: "wETH (Testnet Faucet)" }],
+                  build: (caller) =>
+                    client.buildTestnetFaucetTx({ caller, tokenRealm: client.config.realms.mockWeth! }),
+                })
+              }
+            >
+              {t.common.testFaucet} (wETH)
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Markets Table */}
@@ -523,13 +636,11 @@ export function MarketsPage({
             <thead className="border-b border-slate-200 bg-[#F8FAFF] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-5 py-3.5">{t.markets.pair}</th>
-                <th className="px-5 py-3.5">{t.markets.lltv}</th>
-                <th className="px-5 py-3.5">{t.markets.totalSupply}</th>
-                <th className="px-5 py-3.5">{t.markets.totalBorrow}</th>
-                <th className="px-5 py-3.5">{t.markets.utilization}</th>
-                <th className="px-5 py-3.5">{t.markets.supplyApr}</th>
-                <th className="px-5 py-3.5">{t.markets.borrowApr}</th>
-                <th className="px-5 py-3.5">{t.markets.bridgeGuard}</th>
+                <th className="px-4 py-3.5">{t.markets.lltv}</th>
+                <th className="px-4 py-3.5">{t.markets.totalSupply}</th>
+                <th className="px-4 py-3.5">{t.markets.supplyApr}</th>
+                <th className="px-4 py-3.5">{t.markets.borrowApr}</th>
+                {hasAnyMarketPos && <th className="px-5 py-3.5">{copy.myPositionCol}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -540,6 +651,15 @@ export function MarketsPage({
                 const activeRow = m.marketId === selected.marketId;
                 const reserveId = m.collPorReserveId || m.loanPorReserveId;
                 const bh = bridgeHealthFor(reserveId);
+                const isStGnot = m.collAsset === "stgnot";
+                const rowPos = positions[m.marketId];
+                const rowSup = rowPos && rowPos.supplyShares > 0n
+                  ? toAssetsDown(rowPos.supplyShares, m.totalSupplyAssets, m.totalSupplyShares)
+                  : 0n;
+                const rowDebt = rowPos && rowPos.borrowShares > 0n
+                  ? toAssetsUp(rowPos.borrowShares, m.totalBorrowAssets, m.totalBorrowShares)
+                  : 0n;
+                const rowColl = rowPos?.collateral ?? 0n;
 
                 return (
                   <tr
@@ -547,43 +667,74 @@ export function MarketsPage({
                     onClick={() => {
                       setSelectedId(m.marketId);
                       setIsMax(false);
+                      setErrMsg(null);
                     }}
                     className={cx(
                       "cursor-pointer transition",
                       activeRow ? "bg-[#EFF6FF]" : "hover:bg-[#F4F8FF]/60"
                     )}
                   >
-                    <td className="px-5 py-4 font-bold text-slate-900">
-                      <div className="flex items-center gap-2">
+                    <td className="px-5 py-3.5 font-bold text-slate-900">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
                         <span>
                           {m.collAsset.toUpperCase()} / {m.loanAsset.toUpperCase()}
                         </span>
                         {m.collKind === 2 && (
-                          <Badge tone={isAstroLockAsset(m.collAsset) ? "ok" : "info"}>
-                            {isAstroLockAsset(m.collAsset) ? t.markets.selfRepayBadge : t.markets.perpBadge}
+                          <Badge tone={isStGnot || isAstroLockAsset(m.collAsset) ? "ok" : "info"}>
+                            {isStGnot
+                              ? "stGNOT"
+                              : isAstroLockAsset(m.collAsset)
+                                ? t.markets.selfRepayBadge
+                                : t.markets.perpBadge}
+                          </Badge>
+                        )}
+                        {reserveId && (
+                          <Badge tone={bh.healthy ? "ok" : "danger"}>
+                            {bh.healthy ? <ShieldCheck size={11} /> : <AlertTriangle size={11} />}
+                            {bh.healthy ? "PoR" : t.markets.guardHalted}
                           </Badge>
                         )}
                       </div>
                     </td>
-                    <td className="num px-5 py-4">{(m.lltvBps / 100).toFixed(0)}%</td>
-                    <td className="num px-5 py-4">
-                      {formatUnits(m.totalSupplyAssets, m.loanDecimals, 2)} {m.loanAsset.toUpperCase()}
+                    <td className="num px-4 py-3.5 font-semibold text-slate-700">{(m.lltvBps / 100).toFixed(0)}%</td>
+                    <td className="px-4 py-3.5">
+                      <div className="num font-semibold text-slate-800">
+                        {formatUnits(m.totalSupplyAssets, m.loanDecimals, 2)} {m.loanAsset.toUpperCase()}
+                      </div>
+                      <div className="num text-[11px] text-slate-500">
+                        {formatBpsPct(util, 1)} util
+                        {m.totalBorrowAssets > 0n
+                          ? ` · ${formatUnits(m.totalBorrowAssets, m.loanDecimals, 0)} borrowed`
+                          : ""}
+                      </div>
                     </td>
-                    <td className="num px-5 py-4">
-                      {formatUnits(m.totalBorrowAssets, m.loanDecimals, 2)} {m.loanAsset.toUpperCase()}
-                    </td>
-                    <td className="num px-5 py-4">{formatBpsPct(util, 1)}</td>
-                    <td className="num px-5 py-4 font-semibold text-emerald-600">{formatBpsPct(sApr)}</td>
-                    <td className="num px-5 py-4 text-[#1D4ED8]">{formatBpsPct(bApr)}</td>
-                    <td className="px-5 py-4">
-                      {!reserveId ? (
-                        <Badge tone="muted">{t.markets.guardNone}</Badge>
-                      ) : bh.healthy ? (
-                        <Badge tone="ok">{t.markets.guardOk}</Badge>
-                      ) : (
-                        <Badge tone="danger">{t.markets.guardHalted}</Badge>
-                      )}
-                    </td>
+                    <td className="num px-4 py-3.5 font-extrabold text-emerald-600">{formatBpsPct(sApr)}</td>
+                    <td className="num px-4 py-3.5 font-bold text-[#0B63F6]">{formatBpsPct(bApr)}</td>
+                    {hasAnyMarketPos && (
+                      <td className="px-5 py-3.5">
+                        {rowSup === 0n && rowDebt === 0n && rowColl === 0n ? (
+                          <span className="text-xs text-slate-400">—</span>
+                        ) : (
+                          <div className="space-y-0.5 text-xs leading-snug whitespace-nowrap">
+                            {rowSup > 0n && (
+                              <div className="num font-bold text-emerald-700">
+                                {copy.suppliedShort} {formatUnits(rowSup, m.loanDecimals, 2)} {m.loanAsset.toUpperCase()}
+                              </div>
+                            )}
+                            {rowDebt > 0n && (
+                              <div className="num font-bold text-rose-600">
+                                {copy.debtShort} {formatUnits(rowDebt, m.loanDecimals, 2)} {m.loanAsset.toUpperCase()}
+                              </div>
+                            )}
+                            {rowSup === 0n && rowDebt === 0n && rowColl > 0n && (
+                              <div className="num font-semibold text-slate-600">
+                                {copy.collateralShort} {formatUnits(rowColl, m.collDecimals, m.collDecimals === 8 ? 4 : 2)} {m.collAsset.toUpperCase()}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -605,26 +756,43 @@ export function MarketsPage({
             </Badge>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
-            {(
-              [
-                "collateral",
-                "withdrawColl",
-                "borrow",
-                "repay",
-                "supply",
-                "withdraw",
-                "leverage",
-                "deleverage",
-              ] as ActionTab[]
-            ).map((tb) => (
+          {/* 2-Mode Switcher: Borrow vs Supply */}
+          <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => handleModeChange("borrow")}
+              className={cx(
+                "rounded-lg py-2 text-xs font-bold transition",
+                actionMode === "borrow" ? "bg-white text-[#0B63F6] shadow-xs" : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              {copy.borrowMode}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeChange("lend")}
+              className={cx(
+                "rounded-lg py-2 text-xs font-bold transition",
+                actionMode === "lend" ? "bg-white text-emerald-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              {copy.lendMode}
+            </button>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFF] p-1">
+            {visibleActionTabs.map((tb) => (
               <button
                 key={tb}
                 type="button"
                 onClick={() => handleTabChange(tb)}
                 className={cx(
-                  "flex-1 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition",
-                  actionTab === tb ? "bg-white text-[#0B63F6] shadow-xs" : "text-slate-600 hover:text-slate-900"
+                  "flex-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition",
+                  actionTab === tb
+                    ? actionMode === "lend"
+                      ? "bg-emerald-600 text-white shadow-xs"
+                      : "bg-[#0B63F6] text-white shadow-xs"
+                    : "text-slate-600 hover:bg-white hover:text-slate-900"
                 )}
               >
                 {t.markets.tabs[tb]}
@@ -906,64 +1074,96 @@ export function MarketsPage({
               </div>
             )}
 
-            {/* Simulated Health Factor Strip */}
-            <div className="rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600">{t.markets.healthFactor}</span>
-                <span
-                  className={cx(
-                    "num text-base font-bold",
-                    simDebt > 0n && !pricesReady
-                      ? "text-slate-500"
-                      : simHf === Infinity || simHf >= 1.35
-                      ? "text-emerald-600"
-                      : simHf >= 1.05
-                      ? "text-amber-600"
-                      : "text-rose-600"
-                  )}
-                >
-                  {simDebt > 0n && !pricesReady ? "—" : Number.isFinite(simHf) ? simHf.toFixed(2) : "∞"}
-                </span>
+            {/* Simulated Health Factor Strip (Borrow Mode) vs Earnings Preview (Supply Mode) */}
+            {actionMode === "lend" ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                    <TrendingUp size={14} className="text-emerald-600" /> {copy.estEarningsPreview}
+                  </span>
+                  <span className="num text-sm font-extrabold text-emerald-700">
+                    {formatBpsPct(curSupplyApr)} APR
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-500">{t.markets.mySupplied}</span>
+                    <div className="num font-bold text-slate-900">
+                      {formatUnits(simSupplyAssets, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">{copy.projectedTotalYield}</span>
+                    <div className="num font-extrabold text-emerald-700">
+                      +{formatUnits(simSupplyAnnualAssets, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()} {copy.perYear}
+                    </div>
+                    {simSupplyAnnualUsd8 > 0n && (
+                      <div className="num text-[11px] font-semibold text-emerald-600">
+                        +{formatUsd8(simSupplyAnnualUsd8)} {copy.perYear}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-white">
-                <div
-                  className={cx(
-                    "h-full transition-all",
-                    simDebt > 0n && !pricesReady
-                      ? "bg-slate-300"
-                      : simHf === Infinity || simHf >= 1.35
-                      ? "bg-emerald-500"
-                      : simHf >= 1.05
-                      ? "bg-amber-500"
-                      : "bg-rose-500"
-                  )}
-                  style={{
-                    width:
+            ) : (
+              <div className="rounded-xl border border-[#DBEAFE] bg-[#F4F8FF] p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-600">{t.markets.healthFactor}</span>
+                  <span
+                    className={cx(
+                      "num text-base font-bold",
                       simDebt > 0n && !pricesReady
-                        ? "30%"
-                        : Number.isFinite(simHf)
-                        ? `${Math.min(100, (1 / Math.max(simHf, 0.5)) * 65)}%`
-                        : "12%",
-                  }}
-                />
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-slate-500">{t.markets.maxBorrow}</span>
-                  <div className="num font-semibold text-slate-900">
-                    {formatUnits(simMaxBorrow, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
+                        ? "text-slate-500"
+                        : simHf === Infinity || simHf >= 1.35
+                        ? "text-emerald-600"
+                        : simHf >= 1.05
+                        ? "text-amber-600"
+                        : "text-rose-600"
+                    )}
+                  >
+                    {simDebt > 0n && !pricesReady ? "—" : Number.isFinite(simHf) ? simHf.toFixed(2) : "∞"}
+                  </span>
+                </div>
+                <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-white">
+                  <div
+                    className={cx(
+                      "h-full transition-all",
+                      simDebt > 0n && !pricesReady
+                        ? "bg-slate-300"
+                        : simHf === Infinity || simHf >= 1.35
+                        ? "bg-emerald-500"
+                        : simHf >= 1.05
+                        ? "bg-amber-500"
+                        : "bg-rose-500"
+                    )}
+                    style={{
+                      width:
+                        simDebt > 0n && !pricesReady
+                          ? "30%"
+                          : Number.isFinite(simHf)
+                          ? `${Math.min(100, (1 / Math.max(simHf, 0.5)) * 65)}%`
+                          : "12%",
+                    }}
+                  />
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <span className="text-slate-500">{t.markets.maxBorrow}</span>
+                    <div className="num font-semibold text-slate-900">
+                      {formatUnits(simMaxBorrow, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">{t.markets.liqPrice}</span>
+                    <div className="num font-semibold text-slate-900">
+                      {estLiqPx > 0n ? formatUsd8(estLiqPx) : "—"}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <span className="text-slate-500">{t.markets.liqPrice}</span>
-                  <div className="num font-semibold text-slate-900">
-                    {estLiqPx > 0n ? formatUsd8(estLiqPx) : "—"}
-                  </div>
-                </div>
               </div>
-            </div>
+            )}
 
-            {pricesReady && simHf < 1.0 && (
+            {actionMode === "borrow" && pricesReady && simHf < 1.0 && (
               <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 <AlertTriangle size={14} /> Health Factor below 1.00 will reject on-chain.
               </div>
@@ -1004,9 +1204,6 @@ export function MarketsPage({
                 )}
               </div>
               <div className="flex items-center gap-3">
-                <span className="num text-xs text-slate-500">
-                  {t.markets.lifBonus}: +{(lifBps / 100).toFixed(2)}%
-                </span>
                 {pos.borrowShares > 0n && isLeverageSupported && (
                   <button
                     type="button"
@@ -1021,32 +1218,83 @@ export function MarketsPage({
               </div>
             </div>
 
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="label">{t.markets.mySupplied}</div>
-                <div className="num mt-1.5 text-xl font-bold text-slate-900">
-                  {formatUnits(curSupplied, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
-                </div>
+            {curSupplied === 0n && pos.collateral === 0n && curDebt === 0n ? (
+              <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                {copy.noPositionInMarket}
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="label">{t.markets.myCollateral}</div>
-                <div className="num mt-1.5 text-xl font-bold text-slate-900">
-                  {formatUnits(pos.collateral, selected.collDecimals, 4)} {selected.collAsset.toUpperCase()}
-                </div>
-                <div className="num mt-0.5 text-xs text-slate-500">
-                  Max borrow: {formatUnits(curMaxBorrow, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
-                </div>
+            ) : (
+              <div
+                className={cx(
+                  "mt-4 grid divide-y divide-slate-200/80 rounded-xl border border-slate-200/90 bg-[#FAFCFF] sm:divide-x sm:divide-y-0",
+                  curSupplied > 0n && pos.collateral > 0n && curDebt > 0n
+                    ? "sm:grid-cols-3"
+                    : (curSupplied > 0n ? 1 : 0) + (pos.collateral > 0n ? 1 : 0) + (curDebt > 0n ? 1 : 0) === 2
+                      ? "sm:grid-cols-2"
+                      : "sm:grid-cols-1"
+                )}
+              >
+                {curSupplied > 0n && (
+                  <div className="p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="label">{t.markets.mySupplied}</span>
+                      <span className="num text-[11px] font-bold text-emerald-700">
+                        {formatBpsPct(curSupplyApr)} APR
+                      </span>
+                    </div>
+                    <div className="num mt-1.5 text-xl font-extrabold tracking-tight text-emerald-700">
+                      {formatUnits(curSupplied, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
+                    </div>
+                    <div className="num mt-1 text-xs text-slate-500">
+                      {formatUsd8(curSupplyUsd8)}
+                      {curSupplyAnnual > 0n
+                        ? ` · +${formatUnits(curSupplyAnnual, selected.loanDecimals, 2)}/yr`
+                        : ""}
+                    </div>
+                  </div>
+                )}
+
+                {pos.collateral > 0n && (
+                  <div className="p-4">
+                    <div className="label">{t.markets.myCollateral}</div>
+                    <div className="num mt-1.5 text-xl font-extrabold tracking-tight text-slate-900">
+                      {formatUnits(pos.collateral, selected.collDecimals, 4)} {selected.collAsset.toUpperCase()}
+                    </div>
+                    <div className="num mt-1 text-xs text-slate-500">
+                      {curCollUsd8 > 0n ? `${formatUsd8(curCollUsd8)} · ` : ""}
+                      Max {curCollVal > 0n ? `${formatUnits(curMaxBorrow, selected.loanDecimals, 0)} ${selected.loanAsset.toUpperCase()}` : "—"}
+                    </div>
+                  </div>
+                )}
+
+                {curDebt > 0n && (
+                  <div className="p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="label">{t.markets.myDebt}</span>
+                      <Badge
+                        tone={
+                          !pricesReady
+                            ? "muted"
+                            : Number(curHfObj.hfWad) / 1e18 >= 1.35
+                              ? "ok"
+                              : Number(curHfObj.hfWad) / 1e18 >= 1.05
+                                ? "warn"
+                                : "danger"
+                        }
+                      >
+                        HF {!pricesReady ? "—" : (Number(curHfObj.hfWad) / 1e18).toFixed(2)}
+                      </Badge>
+                    </div>
+                    <div className="num mt-1.5 text-xl font-extrabold tracking-tight text-rose-700">
+                      {formatUnits(curDebt, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
+                    </div>
+                    <div className="num mt-1 text-xs text-rose-600">
+                      {formatBpsPct(curBorrowApr)} APR
+                      {curDebtAnnualUsd8 > 0n ? ` · -${formatUsd8(curDebtAnnualUsd8)}/yr` : ""}
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="label">{t.markets.myDebt}</div>
-                <div className="num mt-1.5 text-xl font-bold text-slate-900">
-                  {formatUnits(curDebt, selected.loanDecimals, 2)} {selected.loanAsset.toUpperCase()}
-                </div>
-                <div className="num mt-0.5 text-xs text-slate-500">
-                  HF: {pos.borrowShares === 0n ? "∞" : !pricesReady ? "—" : (Number(curHfObj.hfWad) / 1e18).toFixed(2)}
-                </div>
-              </div>
-            </div>
+            )}
           </Card>
 
           {isAstroLockAsset(selected.collAsset) && (
@@ -1174,30 +1422,56 @@ export function MarketsPage({
           )}
 
           <Card>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCurveOpen((v) => !v)}
+              className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+            >
+              <div className="flex flex-wrap items-center gap-2">
                 <Activity size={18} className="text-[#0B63F6]" />
-                <h2 className="text-lg font-bold text-slate-900">{t.markets.irmCurveTitle}</h2>
+                <h2 className="text-base font-bold text-slate-900">{t.markets.irmCurveTitle}</h2>
+                <Badge tone="info">
+                  Util {formatBpsPct(curUtil, 1)} · {formatBpsPct(curBorrowApr)} APR
+                </Badge>
               </div>
-              <Badge tone="info">Target 90% · Current {formatBpsPct(curUtil, 1)}</Badge>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">{t.markets.irmCurveSub}</p>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B63F6]">
+                {curveOpen ? copy.hideCurve : copy.showCurve}
+                {curveOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </span>
+            </button>
 
-            <div className="mt-4 rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
-              <svg viewBox="0 0 320 125" className="h-36 w-full overflow-visible">
-                {/* 90% Target dashed line */}
-                <line x1="280" y1="10" x2="280" y2="112" stroke="#93C5FD" strokeDasharray="4 4" strokeWidth="1.5" />
-                <text x="275" y="122" fontSize="9" fill="#1D4ED8" textAnchor="end">
-                  90% Target
-                </text>
-                <line x1="10" y1="112" x2="310" y2="112" stroke="#CBD5E1" strokeWidth="1" />
-                <polyline fill="none" stroke="#0B63F6" strokeWidth="2.5" strokeLinecap="round" points={curvePts.join(" ")} />
-                <circle cx={curX} cy={curY} r="5" fill="#1D4ED8" stroke="#FFFFFF" strokeWidth="2" />
-              </svg>
-            </div>
+            {curveOpen && (
+              <div className="mt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>{t.markets.irmCurveSub}</span>
+                  <span className="num font-semibold text-slate-600">
+                    {t.markets.lifBonus}: +{(lifBps / 100).toFixed(2)}%
+                  </span>
+                </div>
+                <div className="mt-3 rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
+                  <svg viewBox="0 0 320 125" className="h-36 w-full overflow-visible">
+                    {/* 90% Target dashed line */}
+                    <line x1="280" y1="10" x2="280" y2="112" stroke="#93C5FD" strokeDasharray="4 4" strokeWidth="1.5" />
+                    <text x="275" y="122" fontSize="9" fill="#1D4ED8" textAnchor="end">
+                      90% Target
+                    </text>
+                    <line x1="10" y1="112" x2="310" y2="112" stroke="#CBD5E1" strokeWidth="1" />
+                    <polyline fill="none" stroke="#0B63F6" strokeWidth="2.5" strokeLinecap="round" points={curvePts.join(" ")} />
+                    <circle cx={curX} cy={curY} r="5" fill="#1D4ED8" stroke="#FFFFFF" strokeWidth="2" />
+                  </svg>
+                </div>
+              </div>
+            )}
           </Card>
         </div>
       </div>
+
+      <ProductGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        initialProduct={actionTab === "leverage" || actionTab === "deleverage" ? "leverage" : "markets"}
+        onOpenFullGuides={onOpenGuides}
+      />
     </div>
   );
 }

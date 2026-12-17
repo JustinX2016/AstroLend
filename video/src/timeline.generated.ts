@@ -32,2010 +32,2144 @@ export const FPS = 30 as const;
 export const WIDTH = 1920 as const;
 export const HEIGHT = 1080 as const;
 export const TRANSITION_FRAMES = 14 as const;
-export const TOTAL_FRAMES = 5638 as const;
+export const TOTAL_FRAMES = 5296 as const;
 
 export const SCENES: SceneTiming[] = [
   {
     "id": "intro",
     "act": 1,
     "actLabel": "01 / INTRO",
-    "title": "AstroLend · Gno.land",
+    "title": "AstroLend · Gno Storage Market",
     "startFrame": 0,
-    "endFrame": 412,
+    "endFrame": 417,
     "renderFrom": 0,
-    "renderDuration": 412,
+    "renderDuration": 417,
     "voStartFrame": 34,
-    "voEndFrame": 386,
-    "voDurationSec": 11.736
+    "voEndFrame": 391,
+    "voDurationSec": 11.904
   },
   {
     "id": "problem-scale",
     "act": 1,
-    "actLabel": "01 / PROBLEM & IMPACT",
-    "title": "Built for Gno.land Scale",
-    "startFrame": 412,
-    "endFrame": 1157,
-    "renderFrom": 398,
-    "renderDuration": 759,
-    "voStartFrame": 428,
-    "voEndFrame": 1133,
-    "voDurationSec": 23.496
+    "actLabel": "01 / PROBLEM & SCALE",
+    "title": "The Gno Storage Bottleneck",
+    "startFrame": 417,
+    "endFrame": 1173,
+    "renderFrom": 403,
+    "renderDuration": 770,
+    "voStartFrame": 433,
+    "voEndFrame": 1149,
+    "voDurationSec": 23.856
   },
   {
-    "id": "highlight-3layer-vault",
+    "id": "highlight-storage-vault",
     "act": 2,
     "actLabel": "02 / HIGHLIGHTS · 1/4",
-    "title": "Isolated Core & Prime Vault",
-    "startFrame": 1157,
-    "endFrame": 1924,
-    "renderFrom": 1143,
-    "renderDuration": 781,
-    "voStartFrame": 1173,
-    "voEndFrame": 1900,
-    "voDurationSec": 24.24
+    "title": "Liquid Storage Vault & Grants",
+    "startFrame": 1173,
+    "endFrame": 1848,
+    "renderFrom": 1159,
+    "renderDuration": 689,
+    "voStartFrame": 1189,
+    "voEndFrame": 1824,
+    "voDurationSec": 21.168
   },
   {
-    "id": "highlight-flash-loop",
+    "id": "highlight-ttl-sweeper",
     "act": 2,
     "actLabel": "02 / HIGHLIGHTS · 2/4",
-    "title": "1-Click Loop & Reverse Unwind",
-    "startFrame": 1924,
-    "endFrame": 2640,
-    "renderFrom": 1910,
-    "renderDuration": 730,
-    "voStartFrame": 1940,
-    "voEndFrame": 2614,
-    "voDurationSec": 22.464
+    "title": "Expiring State & Dutch Sweepers",
+    "startFrame": 1848,
+    "endFrame": 2587,
+    "renderFrom": 1834,
+    "renderDuration": 753,
+    "voStartFrame": 1864,
+    "voEndFrame": 2561,
+    "voDurationSec": 23.232
   },
   {
-    "id": "highlight-self-repay-lp",
+    "id": "highlight-stgnot-lending",
     "act": 2,
     "actLabel": "02 / HIGHLIGHTS · 3/4",
-    "title": "Self-Repaying Locked LP Loans",
-    "startFrame": 2640,
-    "endFrame": 3391,
-    "renderFrom": 2626,
-    "renderDuration": 765,
-    "voStartFrame": 2656,
-    "voEndFrame": 3367,
-    "voDurationSec": 23.712
+    "title": "Self-Repaying Credit & Prime Vault",
+    "startFrame": 2587,
+    "endFrame": 3289,
+    "renderFrom": 2573,
+    "renderDuration": 716,
+    "voStartFrame": 2603,
+    "voEndFrame": 3265,
+    "voDurationSec": 22.08
   },
   {
-    "id": "highlight-por-ops",
+    "id": "highlight-router-por",
     "act": 2,
     "actLabel": "02 / HIGHLIGHTS · 4/4",
-    "title": "PoR Shield & 24/7 Live Keeper",
-    "startFrame": 3391,
-    "endFrame": 4217,
-    "renderFrom": 3377,
-    "renderDuration": 840,
-    "voStartFrame": 3407,
-    "voEndFrame": 4191,
-    "voDurationSec": 26.136
+    "title": "1-Click Router & PoR Shield",
+    "startFrame": 3289,
+    "endFrame": 3978,
+    "renderFrom": 3275,
+    "renderDuration": 703,
+    "voStartFrame": 3305,
+    "voEndFrame": 3952,
+    "voDurationSec": 21.552
   },
   {
     "id": "dev-guide",
     "act": 3,
     "actLabel": "03 / DEVELOPER GUIDE",
-    "title": "Integrate in 3 Steps",
-    "startFrame": 4217,
-    "endFrame": 4862,
-    "renderFrom": 4203,
-    "renderDuration": 659,
-    "voStartFrame": 4233,
-    "voEndFrame": 4836,
-    "voDurationSec": 20.112
+    "title": "Integrate TTL & SDK in Minutes",
+    "startFrame": 3978,
+    "endFrame": 4590,
+    "renderFrom": 3964,
+    "renderDuration": 626,
+    "voStartFrame": 3994,
+    "voEndFrame": 4564,
+    "voDurationSec": 18.984
   },
   {
     "id": "roadmap-outro",
     "act": 4,
     "actLabel": "04 / ROADMAP & LAUNCH",
-    "title": "Onyx Live · Mainnet Ready",
-    "startFrame": 4862,
-    "endFrame": 5638,
-    "renderFrom": 4848,
-    "renderDuration": 790,
-    "voStartFrame": 4878,
-    "voEndFrame": 5536,
-    "voDurationSec": 21.936
+    "title": "gnoland-1 Mainnet & Scale",
+    "startFrame": 4590,
+    "endFrame": 5296,
+    "renderFrom": 4576,
+    "renderDuration": 720,
+    "voStartFrame": 4606,
+    "voEndFrame": 5194,
+    "voDurationSec": 19.608
   }
 ];
 
 export const CAPTIONS: CaptionCue[] = [
   {
-    "text": "Meet AstroLend",
+    "text": "Meet AstroLend Gno.land's first Liquid Storage",
     "startFrame": 37,
-    "endFrame": 77,
-    "startSec": 1.23,
-    "endSec": 2.555,
+    "endFrame": 120,
+    "startSec": 1.233,
+    "endSec": 4.014,
     "words": [
       {
         "text": "Meet",
         "startFrame": 37,
-        "endFrame": 46
+        "endFrame": 45
       },
       {
         "text": "AstroLend",
-        "startFrame": 51,
-        "endFrame": 74
-      }
-    ]
-  },
-  {
-    "text": "the 3-Layer modular money market curated",
-    "startFrame": 85,
-    "endFrame": 163,
-    "startSec": 2.84,
-    "endSec": 5.452,
-    "words": [
+        "startFrame": 46,
+        "endFrame": 65
+      },
       {
-        "text": "the",
-        "startFrame": 85,
+        "text": "Gno.land's",
+        "startFrame": 72,
         "endFrame": 88
       },
       {
-        "text": "3-Layer",
-        "startFrame": 88,
-        "endFrame": 106
+        "text": "first",
+        "startFrame": 89,
+        "endFrame": 98
+      },
+      {
+        "text": "Liquid",
+        "startFrame": 98,
+        "endFrame": 107
+      },
+      {
+        "text": "Storage",
+        "startFrame": 107,
+        "endFrame": 120
+      }
+    ]
+  },
+  {
+    "text": "Deposit Market automated state sweeper network",
+    "startFrame": 121,
+    "endFrame": 205,
+    "startSec": 4.034,
+    "endSec": 6.838,
+    "words": [
+      {
+        "text": "Deposit",
+        "startFrame": 121,
+        "endFrame": 136
+      },
+      {
+        "text": "Market",
+        "startFrame": 137,
+        "endFrame": 148
+      },
+      {
+        "text": "automated",
+        "startFrame": 154,
+        "endFrame": 167
+      },
+      {
+        "text": "state",
+        "startFrame": 167,
+        "endFrame": 177
+      },
+      {
+        "text": "sweeper",
+        "startFrame": 177,
+        "endFrame": 190
+      },
+      {
+        "text": "network",
+        "startFrame": 190,
+        "endFrame": 204
+      }
+    ]
+  },
+  {
+    "text": "and modular isolated lending protocol",
+    "startFrame": 206,
+    "endFrame": 266,
+    "startSec": 6.858,
+    "endSec": 8.881,
+    "words": [
+      {
+        "text": "and",
+        "startFrame": 206,
+        "endFrame": 208
       },
       {
         "text": "modular",
-        "startFrame": 106,
-        "endFrame": 119
-      },
-      {
-        "text": "money",
-        "startFrame": 119,
-        "endFrame": 127
-      },
-      {
-        "text": "market",
-        "startFrame": 127,
-        "endFrame": 140
-      },
-      {
-        "text": "curated",
-        "startFrame": 142,
-        "endFrame": 161
-      }
-    ]
-  },
-  {
-    "text": "Real-Yield vault",
-    "startFrame": 164,
-    "endFrame": 195,
-    "startSec": 5.472,
-    "endSec": 6.498,
-    "words": [
-      {
-        "text": "Real-Yield",
-        "startFrame": 164,
-        "endFrame": 181
-      },
-      {
-        "text": "vault",
-        "startFrame": 181,
-        "endFrame": 192
-      }
-    ]
-  },
-  {
-    "text": "and Self-Repaying credit engine built natively",
-    "startFrame": 203,
-    "endFrame": 281,
-    "startSec": 6.77,
-    "endSec": 9.371,
-    "words": [
-      {
-        "text": "and",
-        "startFrame": 203,
-        "endFrame": 206
-      },
-      {
-        "text": "Self-Repaying",
-        "startFrame": 206,
-        "endFrame": 227
-      },
-      {
-        "text": "credit",
-        "startFrame": 228,
-        "endFrame": 238
-      },
-      {
-        "text": "engine",
-        "startFrame": 238,
-        "endFrame": 248
-      },
-      {
-        "text": "built",
-        "startFrame": 254,
-        "endFrame": 262
-      },
-      {
-        "text": "natively",
-        "startFrame": 263,
-        "endFrame": 279
-      }
-    ]
-  },
-  {
-    "text": "on Gno.land",
-    "startFrame": 282,
-    "endFrame": 310,
-    "startSec": 9.391,
-    "endSec": 10.344,
-    "words": [
-      {
-        "text": "on",
-        "startFrame": 282,
-        "endFrame": 288
-      },
-      {
-        "text": "Gno.land",
-        "startFrame": 288,
-        "endFrame": 307
-      }
-    ]
-  },
-  {
-    "text": "Live today on Onyx testnet",
-    "startFrame": 319,
-    "endFrame": 378,
-    "startSec": 10.641,
-    "endSec": 12.616,
-    "words": [
-      {
-        "text": "Live",
-        "startFrame": 319,
-        "endFrame": 325
-      },
-      {
-        "text": "today",
-        "startFrame": 325,
-        "endFrame": 339
-      },
-      {
-        "text": "on",
-        "startFrame": 344,
-        "endFrame": 348
-      },
-      {
-        "text": "Onyx",
-        "startFrame": 348,
-        "endFrame": 358
-      },
-      {
-        "text": "testnet",
-        "startFrame": 358,
-        "endFrame": 375
-      }
-    ]
-  },
-  {
-    "text": "Legacy lending pools bundle every asset into one",
-    "startFrame": 431,
-    "endFrame": 531,
-    "startSec": 14.363,
-    "endSec": 17.708,
-    "words": [
-      {
-        "text": "Legacy",
-        "startFrame": 431,
-        "endFrame": 444
-      },
-      {
-        "text": "lending",
-        "startFrame": 444,
-        "endFrame": 455
-      },
-      {
-        "text": "pools",
-        "startFrame": 455,
-        "endFrame": 465
-      },
-      {
-        "text": "bundle",
-        "startFrame": 465,
-        "endFrame": 479
-      },
-      {
-        "text": "every",
-        "startFrame": 484,
-        "endFrame": 494
-      },
-      {
-        "text": "asset",
-        "startFrame": 494,
-        "endFrame": 511
-      },
-      {
-        "text": "into",
-        "startFrame": 511,
-        "endFrame": 520
-      },
-      {
-        "text": "one",
-        "startFrame": 520,
-        "endFrame": 531
-      }
-    ]
-  },
-  {
-    "text": "fragile silo",
-    "startFrame": 532,
-    "endFrame": 571,
-    "startSec": 17.728,
-    "endSec": 19.018,
-    "words": [
-      {
-        "text": "fragile",
-        "startFrame": 532,
-        "endFrame": 550
-      },
-      {
-        "text": "silo",
-        "startFrame": 550,
-        "endFrame": 568
-      }
-    ]
-  },
-  {
-    "text": "when a single collateral token crashes or a",
-    "startFrame": 581,
-    "endFrame": 646,
-    "startSec": 19.375,
-    "endSec": 21.554,
-    "words": [
-      {
-        "text": "when",
-        "startFrame": 581,
-        "endFrame": 584
-      },
-      {
-        "text": "a",
-        "startFrame": 584,
-        "endFrame": 585
-      },
-      {
-        "text": "single",
-        "startFrame": 585,
-        "endFrame": 596
-      },
-      {
-        "text": "collateral",
-        "startFrame": 596,
-        "endFrame": 612
-      },
-      {
-        "text": "token",
-        "startFrame": 612,
-        "endFrame": 622
-      },
-      {
-        "text": "crashes",
-        "startFrame": 622,
-        "endFrame": 641
-      },
-      {
-        "text": "or",
-        "startFrame": 641,
-        "endFrame": 645
-      },
-      {
-        "text": "a",
-        "startFrame": 645,
-        "endFrame": 646
-      }
-    ]
-  },
-  {
-    "text": "bridge stalls bad debt hits everyone",
-    "startFrame": 647,
-    "endFrame": 735,
-    "startSec": 21.574,
-    "endSec": 24.499,
-    "words": [
-      {
-        "text": "bridge",
-        "startFrame": 647,
-        "endFrame": 658
-      },
-      {
-        "text": "stalls",
-        "startFrame": 658,
-        "endFrame": 672
-      },
-      {
-        "text": "bad",
-        "startFrame": 680,
-        "endFrame": 690
-      },
-      {
-        "text": "debt",
-        "startFrame": 690,
-        "endFrame": 698
-      },
-      {
-        "text": "hits",
-        "startFrame": 703,
-        "endFrame": 713
-      },
-      {
-        "text": "everyone",
-        "startFrame": 718,
-        "endFrame": 732
-      }
-    ]
-  },
-  {
-    "text": "AstroLend eliminates contagion with 13 active",
-    "startFrame": 744,
-    "endFrame": 832,
-    "startSec": 24.795,
-    "endSec": 27.756,
-    "words": [
-      {
-        "text": "AstroLend",
-        "startFrame": 744,
-        "endFrame": 760
-      },
-      {
-        "text": "eliminates",
-        "startFrame": 760,
-        "endFrame": 775
-      },
-      {
-        "text": "contagion",
-        "startFrame": 776,
-        "endFrame": 795
-      },
-      {
-        "text": "with",
-        "startFrame": 795,
-        "endFrame": 799
-      },
-      {
-        "text": "13",
-        "startFrame": 800,
-        "endFrame": 820
-      },
-      {
-        "text": "active",
-        "startFrame": 820,
-        "endFrame": 832
-      }
-    ]
-  },
-  {
-    "text": "GnoVM realms",
-    "startFrame": 833,
-    "endFrame": 884,
-    "startSec": 27.776,
-    "endSec": 29.451,
-    "words": [
-      {
-        "text": "GnoVM",
-        "startFrame": 833,
-        "endFrame": 863
-      },
-      {
-        "text": "realms",
-        "startFrame": 863,
-        "endFrame": 881
-      }
-    ]
-  },
-  {
-    "text": "6 isolated live markets",
-    "startFrame": 891,
-    "endFrame": 950,
-    "startSec": 29.711,
-    "endSec": 31.65,
-    "words": [
-      {
-        "text": "6",
-        "startFrame": 891,
-        "endFrame": 902
+        "startFrame": 208,
+        "endFrame": 223
       },
       {
         "text": "isolated",
-        "startFrame": 906,
-        "endFrame": 922
+        "startFrame": 224,
+        "endFrame": 239
+      },
+      {
+        "text": "lending",
+        "startFrame": 239,
+        "endFrame": 247
+      },
+      {
+        "text": "protocol",
+        "startFrame": 248,
+        "endFrame": 263
+      }
+    ]
+  },
+  {
+    "text": "Deployed on Gno.land mainnet and live today on",
+    "startFrame": 274,
+    "endFrame": 357,
+    "startSec": 9.128,
+    "endSec": 11.921,
+    "words": [
+      {
+        "text": "Deployed",
+        "startFrame": 274,
+        "endFrame": 289
+      },
+      {
+        "text": "on",
+        "startFrame": 289,
+        "endFrame": 293
+      },
+      {
+        "text": "Gno.land",
+        "startFrame": 294,
+        "endFrame": 308
+      },
+      {
+        "text": "mainnet",
+        "startFrame": 309,
+        "endFrame": 323
+      },
+      {
+        "text": "and",
+        "startFrame": 324,
+        "endFrame": 328
       },
       {
         "text": "live",
-        "startFrame": 922,
-        "endFrame": 930
+        "startFrame": 328,
+        "endFrame": 337
       },
       {
-        "text": "markets",
-        "startFrame": 930,
-        "endFrame": 947
+        "text": "today",
+        "startFrame": 338,
+        "endFrame": 350
+      },
+      {
+        "text": "on",
+        "startFrame": 351,
+        "endFrame": 357
       }
     ]
   },
   {
-    "text": "$19,000+ in testnet liquidity and 4 continuous",
-    "startFrame": 957,
-    "endFrame": 1063,
-    "startSec": 31.899,
-    "endSec": 35.449,
+    "text": "Onyx testnet",
+    "startFrame": 358,
+    "endFrame": 383,
+    "startSec": 11.941,
+    "endSec": 12.774,
     "words": [
       {
-        "text": "$19,000+",
-        "startFrame": 957,
-        "endFrame": 992
-      },
-      {
-        "text": "in",
-        "startFrame": 992,
-        "endFrame": 995
+        "text": "Onyx",
+        "startFrame": 358,
+        "endFrame": 367
       },
       {
         "text": "testnet",
-        "startFrame": 995,
-        "endFrame": 1009
-      },
-      {
-        "text": "liquidity",
-        "startFrame": 1010,
-        "endFrame": 1026
-      },
-      {
-        "text": "and",
-        "startFrame": 1036,
-        "endFrame": 1040
-      },
-      {
-        "text": "4",
-        "startFrame": 1040,
-        "endFrame": 1047
-      },
-      {
-        "text": "continuous",
-        "startFrame": 1047,
-        "endFrame": 1063
+        "startFrame": 368,
+        "endFrame": 380
       }
     ]
   },
   {
-    "text": "on-chain solvency invariants",
-    "startFrame": 1064,
-    "endFrame": 1125,
-    "startSec": 35.469,
-    "endSec": 37.516,
+    "text": "On Gno.land every byte stored on-chain locks",
+    "startFrame": 436,
+    "endFrame": 514,
+    "startSec": 14.533,
+    "endSec": 17.158,
     "words": [
+      {
+        "text": "On",
+        "startFrame": 436,
+        "endFrame": 442
+      },
+      {
+        "text": "Gno.land",
+        "startFrame": 442,
+        "endFrame": 458
+      },
+      {
+        "text": "every",
+        "startFrame": 462,
+        "endFrame": 469
+      },
+      {
+        "text": "byte",
+        "startFrame": 469,
+        "endFrame": 476
+      },
+      {
+        "text": "stored",
+        "startFrame": 476,
+        "endFrame": 489
+      },
       {
         "text": "on-chain",
-        "startFrame": 1064,
-        "endFrame": 1084
+        "startFrame": 489,
+        "endFrame": 503
       },
       {
-        "text": "solvency",
-        "startFrame": 1087,
-        "endFrame": 1102
-      },
-      {
-        "text": "invariants",
-        "startFrame": 1103,
-        "endFrame": 1122
+        "text": "locks",
+        "startFrame": 504,
+        "endFrame": 514
       }
     ]
   },
   {
-    "text": "Highlight one",
-    "startFrame": 1176,
-    "endFrame": 1199,
-    "startSec": 39.208,
-    "endSec": 39.969,
+    "text": "GNOT as a Storage Deposit",
+    "startFrame": 515,
+    "endFrame": 567,
+    "startSec": 17.178,
+    "endSec": 18.912,
     "words": [
       {
-        "text": "Highlight",
-        "startFrame": 1176,
-        "endFrame": 1188
+        "text": "GNOT",
+        "startFrame": 515,
+        "endFrame": 531
       },
       {
-        "text": "one",
-        "startFrame": 1188,
-        "endFrame": 1196
+        "text": "as",
+        "startFrame": 532,
+        "endFrame": 534
+      },
+      {
+        "text": "a",
+        "startFrame": 535,
+        "endFrame": 536
+      },
+      {
+        "text": "Storage",
+        "startFrame": 537,
+        "endFrame": 549
+      },
+      {
+        "text": "Deposit",
+        "startFrame": 549,
+        "endFrame": 564
       }
     ]
   },
   {
-    "text": "Isolated Markets and the Prime Curated Vault",
-    "startFrame": 1215,
-    "endFrame": 1299,
-    "startSec": 40.494,
-    "endSec": 43.299,
+    "text": "Data-heavy dApps face heavy capital lockups",
+    "startFrame": 575,
+    "endFrame": 654,
+    "startSec": 19.159,
+    "endSec": 21.819,
     "words": [
       {
-        "text": "Isolated",
-        "startFrame": 1215,
-        "endFrame": 1229
+        "text": "Data-heavy",
+        "startFrame": 575,
+        "endFrame": 591
       },
       {
-        "text": "Markets",
-        "startFrame": 1229,
-        "endFrame": 1245
+        "text": "dApps",
+        "startFrame": 592,
+        "endFrame": 607
       },
       {
-        "text": "and",
-        "startFrame": 1252,
-        "endFrame": 1254
+        "text": "face",
+        "startFrame": 607,
+        "endFrame": 616
       },
       {
-        "text": "the",
-        "startFrame": 1254,
-        "endFrame": 1256
+        "text": "heavy",
+        "startFrame": 616,
+        "endFrame": 626
       },
       {
-        "text": "Prime",
-        "startFrame": 1256,
-        "endFrame": 1271
+        "text": "capital",
+        "startFrame": 626,
+        "endFrame": 640
       },
       {
-        "text": "Curated",
-        "startFrame": 1274,
-        "endFrame": 1285
-      },
-      {
-        "text": "Vault",
-        "startFrame": 1285,
-        "endFrame": 1296
+        "text": "lockups",
+        "startFrame": 640,
+        "endFrame": 654
       }
     ]
   },
   {
-    "text": "Every collateral pair operates in its own risk",
-    "startFrame": 1307,
-    "endFrame": 1390,
-    "startSec": 43.571,
-    "endSec": 46.352,
+    "text": "while expired records trap GNOT in bloated state",
+    "startFrame": 655,
+    "endFrame": 740,
+    "startSec": 21.839,
+    "endSec": 24.68,
     "words": [
       {
-        "text": "Every",
-        "startFrame": 1307,
-        "endFrame": 1315
+        "text": "while",
+        "startFrame": 655,
+        "endFrame": 662
       },
       {
-        "text": "collateral",
-        "startFrame": 1315,
-        "endFrame": 1330
+        "text": "expired",
+        "startFrame": 662,
+        "endFrame": 679
       },
       {
-        "text": "pair",
-        "startFrame": 1330,
-        "endFrame": 1342
+        "text": "records",
+        "startFrame": 680,
+        "endFrame": 692
       },
       {
-        "text": "operates",
-        "startFrame": 1345,
-        "endFrame": 1363
+        "text": "trap",
+        "startFrame": 692,
+        "endFrame": 701
+      },
+      {
+        "text": "GNOT",
+        "startFrame": 702,
+        "endFrame": 716
       },
       {
         "text": "in",
-        "startFrame": 1364,
-        "endFrame": 1368
+        "startFrame": 716,
+        "endFrame": 720
       },
       {
-        "text": "its",
-        "startFrame": 1368,
-        "endFrame": 1373
+        "text": "bloated",
+        "startFrame": 720,
+        "endFrame": 730
       },
       {
-        "text": "own",
-        "startFrame": 1376,
-        "endFrame": 1384
-      },
-      {
-        "text": "risk",
-        "startFrame": 1384,
-        "endFrame": 1390
+        "text": "state",
+        "startFrame": 731,
+        "endFrame": 740
       }
     ]
   },
   {
-    "text": "silo with an adaptive interest curve targeting",
-    "startFrame": 1391,
-    "endFrame": 1484,
-    "startSec": 46.372,
-    "endSec": 49.477,
+    "text": "forever",
+    "startFrame": 741,
+    "endFrame": 758,
+    "startSec": 24.7,
+    "endSec": 25.28,
     "words": [
       {
-        "text": "silo",
-        "startFrame": 1391,
-        "endFrame": 1408
+        "text": "forever",
+        "startFrame": 741,
+        "endFrame": 755
+      }
+    ]
+  },
+  {
+    "text": "AstroLend turns storage economics into a liquid",
+    "startFrame": 766,
+    "endFrame": 854,
+    "startSec": 25.529,
+    "endSec": 28.466,
+    "words": [
+      {
+        "text": "AstroLend",
+        "startFrame": 766,
+        "endFrame": 786
       },
       {
-        "text": "with",
-        "startFrame": 1413,
-        "endFrame": 1417
+        "text": "turns",
+        "startFrame": 787,
+        "endFrame": 798
       },
       {
-        "text": "an",
-        "startFrame": 1417,
-        "endFrame": 1420
+        "text": "storage",
+        "startFrame": 798,
+        "endFrame": 811
       },
       {
-        "text": "adaptive",
-        "startFrame": 1420,
-        "endFrame": 1436
+        "text": "economics",
+        "startFrame": 813,
+        "endFrame": 830
       },
       {
-        "text": "interest",
-        "startFrame": 1438,
-        "endFrame": 1449
+        "text": "into",
+        "startFrame": 830,
+        "endFrame": 841
       },
       {
-        "text": "curve",
-        "startFrame": 1449,
+        "text": "a",
+        "startFrame": 841,
+        "endFrame": 843
+      },
+      {
+        "text": "liquid",
+        "startFrame": 843,
+        "endFrame": 854
+      }
+    ]
+  },
+  {
+    "text": "market powered by 19 production mainnet",
+    "startFrame": 855,
+    "endFrame": 933,
+    "startSec": 28.486,
+    "endSec": 31.098,
+    "words": [
+      {
+        "text": "market",
+        "startFrame": 855,
+        "endFrame": 866
+      },
+      {
+        "text": "powered",
+        "startFrame": 868,
+        "endFrame": 881
+      },
+      {
+        "text": "by",
+        "startFrame": 882,
+        "endFrame": 885
+      },
+      {
+        "text": "19",
+        "startFrame": 886,
+        "endFrame": 903
+      },
+      {
+        "text": "production",
+        "startFrame": 904,
+        "endFrame": 919
+      },
+      {
+        "text": "mainnet",
+        "startFrame": 919,
+        "endFrame": 933
+      }
+    ]
+  },
+  {
+    "text": "contracts reusable expiring-state libraries",
+    "startFrame": 934,
+    "endFrame": 1023,
+    "startSec": 31.118,
+    "endSec": 34.091,
+    "words": [
+      {
+        "text": "contracts",
+        "startFrame": 934,
+        "endFrame": 954
+      },
+      {
+        "text": "reusable",
+        "startFrame": 957,
+        "endFrame": 973
+      },
+      {
+        "text": "expiring-state",
+        "startFrame": 973,
+        "endFrame": 1000
+      },
+      {
+        "text": "libraries",
+        "startFrame": 1000,
+        "endFrame": 1020
+      }
+    ]
+  },
+  {
+    "text": "isolated lending silos and 24/7 solvency",
+    "startFrame": 1025,
+    "endFrame": 1114,
+    "startSec": 34.171,
+    "endSec": 37.132,
+    "words": [
+      {
+        "text": "isolated",
+        "startFrame": 1025,
+        "endFrame": 1039
+      },
+      {
+        "text": "lending",
+        "startFrame": 1040,
+        "endFrame": 1049
+      },
+      {
+        "text": "silos",
+        "startFrame": 1049,
+        "endFrame": 1065
+      },
+      {
+        "text": "and",
+        "startFrame": 1066,
+        "endFrame": 1070
+      },
+      {
+        "text": "24/7",
+        "startFrame": 1071,
+        "endFrame": 1097
+      },
+      {
+        "text": "solvency",
+        "startFrame": 1098,
+        "endFrame": 1114
+      }
+    ]
+  },
+  {
+    "text": "verification",
+    "startFrame": 1115,
+    "endFrame": 1141,
+    "startSec": 37.152,
+    "endSec": 38.021,
+    "words": [
+      {
+        "text": "verification",
+        "startFrame": 1115,
+        "endFrame": 1138
+      }
+    ]
+  },
+  {
+    "text": "Highlight one the Liquid Storage Vault and dApp",
+    "startFrame": 1192,
+    "endFrame": 1267,
+    "startSec": 39.733,
+    "endSec": 42.261,
+    "words": [
+      {
+        "text": "Highlight",
+        "startFrame": 1192,
+        "endFrame": 1206
+      },
+      {
+        "text": "one",
+        "startFrame": 1206,
+        "endFrame": 1214
+      },
+      {
+        "text": "the",
+        "startFrame": 1217,
+        "endFrame": 1220
+      },
+      {
+        "text": "Liquid",
+        "startFrame": 1221,
+        "endFrame": 1229
+      },
+      {
+        "text": "Storage",
+        "startFrame": 1230,
+        "endFrame": 1242
+      },
+      {
+        "text": "Vault",
+        "startFrame": 1243,
+        "endFrame": 1253
+      },
+      {
+        "text": "and",
+        "startFrame": 1253,
+        "endFrame": 1257
+      },
+      {
+        "text": "dApp",
+        "startFrame": 1258,
+        "endFrame": 1267
+      }
+    ]
+  },
+  {
+    "text": "Storage Grants",
+    "startFrame": 1268,
+    "endFrame": 1297,
+    "startSec": 42.281,
+    "endSec": 43.235,
+    "words": [
+      {
+        "text": "Storage",
+        "startFrame": 1268,
+        "endFrame": 1280
+      },
+      {
+        "text": "Grants",
+        "startFrame": 1281,
+        "endFrame": 1294
+      }
+    ]
+  },
+  {
+    "text": "GNOT holders pool capital to sponsor storage",
+    "startFrame": 1304,
+    "endFrame": 1383,
+    "startSec": 43.481,
+    "endSec": 46.118,
+    "words": [
+      {
+        "text": "GNOT",
+        "startFrame": 1304,
+        "endFrame": 1318
+      },
+      {
+        "text": "holders",
+        "startFrame": 1318,
+        "endFrame": 1330
+      },
+      {
+        "text": "pool",
+        "startFrame": 1331,
+        "endFrame": 1338
+      },
+      {
+        "text": "capital",
+        "startFrame": 1339,
+        "endFrame": 1352
+      },
+      {
+        "text": "to",
+        "startFrame": 1352,
+        "endFrame": 1355
+      },
+      {
+        "text": "sponsor",
+        "startFrame": 1356,
+        "endFrame": 1370
+      },
+      {
+        "text": "storage",
+        "startFrame": 1370,
+        "endFrame": 1383
+      }
+    ]
+  },
+  {
+    "text": "deposits and receive stGNOT a liquid receipt",
+    "startFrame": 1384,
+    "endFrame": 1484,
+    "startSec": 46.138,
+    "endSec": 49.483,
+    "words": [
+      {
+        "text": "deposits",
+        "startFrame": 1384,
+        "endFrame": 1403
+      },
+      {
+        "text": "and",
+        "startFrame": 1403,
+        "endFrame": 1410
+      },
+      {
+        "text": "receive",
+        "startFrame": 1410,
+        "endFrame": 1423
+      },
+      {
+        "text": "stGNOT",
+        "startFrame": 1425,
+        "endFrame": 1458
+      },
+      {
+        "text": "a",
+        "startFrame": 1462,
         "endFrame": 1463
       },
       {
-        "text": "targeting",
-        "startFrame": 1469,
+        "text": "liquid",
+        "startFrame": 1463,
+        "endFrame": 1473
+      },
+      {
+        "text": "receipt",
+        "startFrame": 1473,
         "endFrame": 1484
       }
     ]
   },
   {
-    "text": "90% utilization",
+    "text": "token that accrues real yield from recurring",
     "startFrame": 1485,
-    "endFrame": 1535,
-    "startSec": 49.497,
-    "endSec": 51.159,
+    "endFrame": 1551,
+    "startSec": 49.503,
+    "endSec": 51.707,
     "words": [
       {
-        "text": "90%",
+        "text": "token",
         "startFrame": 1485,
-        "endFrame": 1511
+        "endFrame": 1498
       },
       {
-        "text": "utilization",
-        "startFrame": 1511,
-        "endFrame": 1532
-      }
-    ]
-  },
-  {
-    "text": "Passive lenders deposit aUSD once into the Prime",
-    "startFrame": 1543,
-    "endFrame": 1644,
-    "startSec": 51.444,
-    "endSec": 54.825,
-    "words": [
-      {
-        "text": "Passive",
-        "startFrame": 1543,
-        "endFrame": 1556
+        "text": "that",
+        "startFrame": 1498,
+        "endFrame": 1502
       },
       {
-        "text": "lenders",
-        "startFrame": 1556,
-        "endFrame": 1567
-      },
-      {
-        "text": "deposit",
-        "startFrame": 1567,
-        "endFrame": 1585
-      },
-      {
-        "text": "aUSD",
-        "startFrame": 1590,
-        "endFrame": 1615
-      },
-      {
-        "text": "once",
-        "startFrame": 1615,
-        "endFrame": 1629
-      },
-      {
-        "text": "into",
-        "startFrame": 1629,
-        "endFrame": 1633
-      },
-      {
-        "text": "the",
-        "startFrame": 1633,
-        "endFrame": 1635
-      },
-      {
-        "text": "Prime",
-        "startFrame": 1636,
-        "endFrame": 1644
-      }
-    ]
-  },
-  {
-    "text": "Vault for automated real yield",
-    "startFrame": 1645,
-    "endFrame": 1702,
-    "startSec": 54.845,
-    "endSec": 56.748,
-    "words": [
-      {
-        "text": "Vault",
-        "startFrame": 1645,
-        "endFrame": 1654
-      },
-      {
-        "text": "for",
-        "startFrame": 1654,
-        "endFrame": 1661
-      },
-      {
-        "text": "automated",
-        "startFrame": 1661,
-        "endFrame": 1677
+        "text": "accrues",
+        "startFrame": 1502,
+        "endFrame": 1516
       },
       {
         "text": "real",
-        "startFrame": 1677,
-        "endFrame": 1685
+        "startFrame": 1516,
+        "endFrame": 1524
       },
       {
         "text": "yield",
-        "startFrame": 1686,
-        "endFrame": 1699
+        "startFrame": 1524,
+        "endFrame": 1533
+      },
+      {
+        "text": "from",
+        "startFrame": 1533,
+        "endFrame": 1538
+      },
+      {
+        "text": "recurring",
+        "startFrame": 1538,
+        "endFrame": 1551
       }
     ]
   },
   {
-    "text": "guarded by an asymmetric 24-hour timelock where",
-    "startFrame": 1710,
-    "endFrame": 1793,
-    "startSec": 57.009,
-    "endSec": 59.789,
+    "text": "lease fees",
+    "startFrame": 1552,
+    "endFrame": 1574,
+    "startSec": 51.727,
+    "endSec": 52.464,
     "words": [
       {
-        "text": "guarded",
-        "startFrame": 1710,
+        "text": "lease",
+        "startFrame": 1552,
+        "endFrame": 1559
+      },
+      {
+        "text": "fees",
+        "startFrame": 1559,
+        "endFrame": 1571
+      }
+    ]
+  },
+  {
+    "text": "Builders scale games social realms and",
+    "startFrame": 1581,
+    "endFrame": 1648,
+    "startSec": 52.712,
+    "endSec": 54.94,
+    "words": [
+      {
+        "text": "Builders",
+        "startFrame": 1581,
+        "endFrame": 1594
+      },
+      {
+        "text": "scale",
+        "startFrame": 1594,
+        "endFrame": 1603
+      },
+      {
+        "text": "games",
+        "startFrame": 1603,
+        "endFrame": 1616
+      },
+      {
+        "text": "social",
+        "startFrame": 1619,
+        "endFrame": 1631
+      },
+      {
+        "text": "realms",
+        "startFrame": 1631,
+        "endFrame": 1643
+      },
+      {
+        "text": "and",
+        "startFrame": 1644,
+        "endFrame": 1648
+      }
+    ]
+  },
+  {
+    "text": "orderbooks with zero upfront GNOT lockup paying",
+    "startFrame": 1649,
+    "endFrame": 1728,
+    "startSec": 54.96,
+    "endSec": 57.62,
+    "words": [
+      {
+        "text": "orderbooks",
+        "startFrame": 1649,
+        "endFrame": 1663
+      },
+      {
+        "text": "with",
+        "startFrame": 1664,
+        "endFrame": 1668
+      },
+      {
+        "text": "zero",
+        "startFrame": 1668,
+        "endFrame": 1680
+      },
+      {
+        "text": "upfront",
+        "startFrame": 1680,
+        "endFrame": 1691
+      },
+      {
+        "text": "GNOT",
+        "startFrame": 1692,
+        "endFrame": 1706
+      },
+      {
+        "text": "lockup",
+        "startFrame": 1706,
         "endFrame": 1719
       },
       {
-        "text": "by",
-        "startFrame": 1719,
-        "endFrame": 1723
-      },
+        "text": "paying",
+        "startFrame": 1722,
+        "endFrame": 1728
+      }
+    ]
+  },
+  {
+    "text": "predictable fees in aUSD or GNOT",
+    "startFrame": 1729,
+    "endFrame": 1817,
+    "startSec": 57.64,
+    "endSec": 60.553,
+    "words": [
       {
-        "text": "an",
-        "startFrame": 1723,
-        "endFrame": 1726
-      },
-      {
-        "text": "asymmetric",
+        "text": "predictable",
         "startFrame": 1729,
-        "endFrame": 1746
+        "endFrame": 1743
       },
       {
-        "text": "24-hour",
-        "startFrame": 1746,
-        "endFrame": 1766
+        "text": "fees",
+        "startFrame": 1744,
+        "endFrame": 1754
       },
       {
-        "text": "timelock",
-        "startFrame": 1766,
-        "endFrame": 1781
+        "text": "in",
+        "startFrame": 1755,
+        "endFrame": 1762
       },
       {
-        "text": "where",
-        "startFrame": 1789,
-        "endFrame": 1793
-      }
-    ]
-  },
-  {
-    "text": "raising caps waits a day while cutting risk",
-    "startFrame": 1794,
-    "endFrame": 1872,
-    "startSec": 59.809,
-    "endSec": 62.385,
-    "words": [
+        "text": "aUSD",
+        "startFrame": 1763,
+        "endFrame": 1794
+      },
       {
-        "text": "raising",
+        "text": "or",
         "startFrame": 1794,
-        "endFrame": 1805
+        "endFrame": 1799
       },
       {
-        "text": "caps",
-        "startFrame": 1805,
-        "endFrame": 1816
-      },
-      {
-        "text": "waits",
-        "startFrame": 1816,
-        "endFrame": 1824
-      },
-      {
-        "text": "a",
-        "startFrame": 1824,
-        "endFrame": 1826
-      },
-      {
-        "text": "day",
-        "startFrame": 1826,
-        "endFrame": 1836
-      },
-      {
-        "text": "while",
-        "startFrame": 1843,
-        "endFrame": 1849
-      },
-      {
-        "text": "cutting",
-        "startFrame": 1849,
-        "endFrame": 1860
-      },
-      {
-        "text": "risk",
-        "startFrame": 1860,
-        "endFrame": 1869
-      }
-    ]
-  },
-  {
-    "text": "is instant",
-    "startFrame": 1874,
-    "endFrame": 1893,
-    "startSec": 62.465,
-    "endSec": 63.094,
-    "words": [
-      {
-        "text": "is",
-        "startFrame": 1874,
-        "endFrame": 1877
-      },
-      {
-        "text": "instant",
-        "startFrame": 1877,
-        "endFrame": 1890
+        "text": "GNOT",
+        "startFrame": 1800,
+        "endFrame": 1814
       }
     ]
   },
   {
     "text": "Highlight two",
-    "startFrame": 1943,
-    "endFrame": 1968,
-    "startSec": 64.775,
-    "endSec": 65.584,
+    "startFrame": 1867,
+    "endFrame": 1895,
+    "startSec": 62.242,
+    "endSec": 63.171,
     "words": [
       {
         "text": "Highlight",
-        "startFrame": 1943,
-        "endFrame": 1954
+        "startFrame": 1867,
+        "endFrame": 1880
       },
       {
         "text": "two",
-        "startFrame": 1954,
-        "endFrame": 1965
+        "startFrame": 1880,
+        "endFrame": 1892
       }
     ]
   },
   {
-    "text": "1-Click Flash Loop and 1-Click Unwind",
-    "startFrame": 1980,
-    "endFrame": 2061,
-    "startSec": 65.989,
-    "endSec": 68.697,
+    "text": "Expiring State and Permissionless Dutch-Auction",
+    "startFrame": 1906,
+    "endFrame": 1980,
+    "startSec": 63.54,
+    "endSec": 66.02,
     "words": [
       {
-        "text": "1-Click",
-        "startFrame": 1980,
-        "endFrame": 1990
+        "text": "Expiring",
+        "startFrame": 1906,
+        "endFrame": 1924
       },
       {
-        "text": "Flash",
-        "startFrame": 1990,
-        "endFrame": 2002
-      },
-      {
-        "text": "Loop",
-        "startFrame": 2002,
-        "endFrame": 2011
+        "text": "State",
+        "startFrame": 1924,
+        "endFrame": 1936
       },
       {
         "text": "and",
-        "startFrame": 2015,
-        "endFrame": 2019
+        "startFrame": 1942,
+        "endFrame": 1944
       },
       {
-        "text": "1-Click",
-        "startFrame": 2020,
-        "endFrame": 2038
+        "text": "Permissionless",
+        "startFrame": 1945,
+        "endFrame": 1964
       },
       {
-        "text": "Unwind",
-        "startFrame": 2041,
-        "endFrame": 2058
+        "text": "Dutch-Auction",
+        "startFrame": 1964,
+        "endFrame": 1980
       }
     ]
   },
   {
-    "text": "Powered by a 0.05% flash loan and our",
-    "startFrame": 2069,
-    "endFrame": 2173,
-    "startSec": 68.982,
-    "endSec": 72.447,
+    "text": "Sweeping",
+    "startFrame": 1981,
+    "endFrame": 1998,
+    "startSec": 66.04,
+    "endSec": 66.608,
     "words": [
       {
-        "text": "Powered",
-        "startFrame": 2069,
-        "endFrame": 2078
+        "text": "Sweeping",
+        "startFrame": 1981,
+        "endFrame": 1995
+      }
+    ]
+  },
+  {
+    "text": "Any Gno realm can import our reusable ttl_v2",
+    "startFrame": 2007,
+    "endFrame": 2108,
+    "startSec": 66.905,
+    "endSec": 70.286,
+    "words": [
+      {
+        "text": "Any",
+        "startFrame": 2007,
+        "endFrame": 2012
       },
       {
-        "text": "by",
-        "startFrame": 2078,
-        "endFrame": 2082
+        "text": "Gno",
+        "startFrame": 2012,
+        "endFrame": 2018
       },
       {
-        "text": "a",
-        "startFrame": 2082,
-        "endFrame": 2085
+        "text": "realm",
+        "startFrame": 2018,
+        "endFrame": 2029
       },
       {
-        "text": "0.05%",
-        "startFrame": 2085,
-        "endFrame": 2137
+        "text": "can",
+        "startFrame": 2029,
+        "endFrame": 2033
       },
       {
-        "text": "flash",
-        "startFrame": 2137,
-        "endFrame": 2149
-      },
-      {
-        "text": "loan",
-        "startFrame": 2149,
-        "endFrame": 2159
-      },
-      {
-        "text": "and",
-        "startFrame": 2167,
-        "endFrame": 2171
+        "text": "import",
+        "startFrame": 2033,
+        "endFrame": 2045
       },
       {
         "text": "our",
-        "startFrame": 2171,
-        "endFrame": 2173
+        "startFrame": 2045,
+        "endFrame": 2053
+      },
+      {
+        "text": "reusable",
+        "startFrame": 2053,
+        "endFrame": 2073
+      },
+      {
+        "text": "ttl_v2",
+        "startFrame": 2076,
+        "endFrame": 2108
       }
     ]
   },
   {
-    "text": "atomic swap desk",
-    "startFrame": 2174,
-    "endFrame": 2211,
-    "startSec": 72.467,
-    "endSec": 73.685,
+    "text": "library to tag temporary orders game sessions",
+    "startFrame": 2109,
+    "endFrame": 2206,
+    "startSec": 70.306,
+    "endSec": 73.543,
     "words": [
       {
-        "text": "atomic",
-        "startFrame": 2174,
-        "endFrame": 2185
-      },
-      {
-        "text": "swap",
-        "startFrame": 2185,
-        "endFrame": 2196
-      },
-      {
-        "text": "desk",
-        "startFrame": 2196,
-        "endFrame": 2208
-      }
-    ]
-  },
-  {
-    "text": "users scale yield-bearing collateral up to 3x in",
-    "startFrame": 2220,
-    "endFrame": 2324,
-    "startSec": 73.994,
-    "endSec": 77.483,
-    "words": [
-      {
-        "text": "users",
-        "startFrame": 2220,
-        "endFrame": 2231
-      },
-      {
-        "text": "scale",
-        "startFrame": 2231,
-        "endFrame": 2241
-      },
-      {
-        "text": "yield-bearing",
-        "startFrame": 2242,
-        "endFrame": 2258
-      },
-      {
-        "text": "collateral",
-        "startFrame": 2258,
-        "endFrame": 2273
-      },
-      {
-        "text": "up",
-        "startFrame": 2273,
-        "endFrame": 2278
+        "text": "library",
+        "startFrame": 2109,
+        "endFrame": 2127
       },
       {
         "text": "to",
-        "startFrame": 2283,
-        "endFrame": 2286
+        "startFrame": 2127,
+        "endFrame": 2130
       },
       {
-        "text": "3x",
-        "startFrame": 2287,
-        "endFrame": 2313
+        "text": "tag",
+        "startFrame": 2130,
+        "endFrame": 2142
       },
       {
-        "text": "in",
-        "startFrame": 2320,
-        "endFrame": 2324
+        "text": "temporary",
+        "startFrame": 2142,
+        "endFrame": 2156
+      },
+      {
+        "text": "orders",
+        "startFrame": 2156,
+        "endFrame": 2170
+      },
+      {
+        "text": "game",
+        "startFrame": 2179,
+        "endFrame": 2186
+      },
+      {
+        "text": "sessions",
+        "startFrame": 2186,
+        "endFrame": 2203
       }
     ]
   },
   {
-    "text": "one Adena confirmation",
-    "startFrame": 2325,
-    "endFrame": 2362,
-    "startSec": 77.503,
-    "endSec": 78.745,
+    "text": "or posts with deadlines",
+    "startFrame": 2214,
+    "endFrame": 2259,
+    "startSec": 73.804,
+    "endSec": 75.31,
     "words": [
       {
-        "text": "one",
-        "startFrame": 2325,
-        "endFrame": 2331
+        "text": "or",
+        "startFrame": 2214,
+        "endFrame": 2217
       },
       {
-        "text": "Adena",
-        "startFrame": 2331,
-        "endFrame": 2339
+        "text": "posts",
+        "startFrame": 2217,
+        "endFrame": 2230
       },
       {
-        "text": "confirmation",
-        "startFrame": 2339,
+        "text": "with",
+        "startFrame": 2230,
+        "endFrame": 2234
+      },
+      {
+        "text": "deadlines",
+        "startFrame": 2234,
+        "endFrame": 2256
+      }
+    ]
+  },
+  {
+    "text": "Once expired open sweepers prune stale state",
+    "startFrame": 2268,
+    "endFrame": 2362,
+    "startSec": 75.595,
+    "endSec": 78.748,
+    "words": [
+      {
+        "text": "Once",
+        "startFrame": 2268,
+        "endFrame": 2273
+      },
+      {
+        "text": "expired",
+        "startFrame": 2273,
+        "endFrame": 2293
+      },
+      {
+        "text": "open",
+        "startFrame": 2300,
+        "endFrame": 2308
+      },
+      {
+        "text": "sweepers",
+        "startFrame": 2308,
+        "endFrame": 2323
+      },
+      {
+        "text": "prune",
+        "startFrame": 2323,
+        "endFrame": 2336
+      },
+      {
+        "text": "stale",
+        "startFrame": 2336,
+        "endFrame": 2348
+      },
+      {
+        "text": "state",
+        "startFrame": 2348,
         "endFrame": 2359
       }
     ]
   },
   {
-    "text": "and when exiting",
-    "startFrame": 2373,
-    "endFrame": 2398,
-    "startSec": 79.09,
-    "endSec": 79.935,
+    "text": "return unlocked GNOT back to the vault",
+    "startFrame": 2371,
+    "endFrame": 2454,
+    "startSec": 79.032,
+    "endSec": 81.813,
     "words": [
       {
-        "text": "and",
-        "startFrame": 2373,
-        "endFrame": 2374
+        "text": "return",
+        "startFrame": 2371,
+        "endFrame": 2384
       },
       {
-        "text": "when",
-        "startFrame": 2374,
-        "endFrame": 2380
-      },
-      {
-        "text": "exiting",
-        "startFrame": 2380,
-        "endFrame": 2395
-      }
-    ]
-  },
-  {
-    "text": "reverse the entire loop cleanly in a single",
-    "startFrame": 2408,
-    "endFrame": 2481,
-    "startSec": 80.256,
-    "endSec": 82.7,
-    "words": [
-      {
-        "text": "reverse",
-        "startFrame": 2408,
-        "endFrame": 2418
-      },
-      {
-        "text": "the",
-        "startFrame": 2418,
-        "endFrame": 2420
-      },
-      {
-        "text": "entire",
-        "startFrame": 2420,
-        "endFrame": 2437
-      },
-      {
-        "text": "loop",
-        "startFrame": 2437,
-        "endFrame": 2445
-      },
-      {
-        "text": "cleanly",
-        "startFrame": 2446,
-        "endFrame": 2467
-      },
-      {
-        "text": "in",
-        "startFrame": 2467,
-        "endFrame": 2470
-      },
-      {
-        "text": "a",
-        "startFrame": 2470,
-        "endFrame": 2471
-      },
-      {
-        "text": "single",
-        "startFrame": 2471,
-        "endFrame": 2481
-      }
-    ]
-  },
-  {
-    "text": "transaction",
-    "startFrame": 2482,
-    "endFrame": 2507,
-    "startSec": 82.72,
-    "endSec": 83.565,
-    "words": [
-      {
-        "text": "transaction",
-        "startFrame": 2482,
-        "endFrame": 2504
-      }
-    ]
-  },
-  {
-    "text": "either closing to aUSD or keeping their",
-    "startFrame": 2519,
-    "endFrame": 2586,
-    "startSec": 83.958,
-    "endSec": 86.209,
-    "words": [
-      {
-        "text": "either",
-        "startFrame": 2519,
-        "endFrame": 2524
-      },
-      {
-        "text": "closing",
-        "startFrame": 2524,
-        "endFrame": 2536
-      },
-      {
-        "text": "to",
-        "startFrame": 2536,
-        "endFrame": 2541
-      },
-      {
-        "text": "aUSD",
-        "startFrame": 2541,
-        "endFrame": 2567
-      },
-      {
-        "text": "or",
-        "startFrame": 2572,
-        "endFrame": 2575
-      },
-      {
-        "text": "keeping",
-        "startFrame": 2575,
-        "endFrame": 2584
-      },
-      {
-        "text": "their",
-        "startFrame": 2584,
-        "endFrame": 2586
-      }
-    ]
-  },
-  {
-    "text": "collateral",
-    "startFrame": 2587,
-    "endFrame": 2607,
-    "startSec": 86.229,
-    "endSec": 86.906,
-    "words": [
-      {
-        "text": "collateral",
-        "startFrame": 2587,
-        "endFrame": 2604
-      }
-    ]
-  },
-  {
-    "text": "Highlight 3",
-    "startFrame": 2659,
-    "endFrame": 2693,
-    "startSec": 88.642,
-    "endSec": 89.775,
-    "words": [
-      {
-        "text": "Highlight",
-        "startFrame": 2659,
-        "endFrame": 2673
-      },
-      {
-        "text": "3",
-        "startFrame": 2677,
-        "endFrame": 2690
-      }
-    ]
-  },
-  {
-    "text": "Self-Repaying Locked LP Loans via AstroLock",
-    "startFrame": 2702,
-    "endFrame": 2807,
-    "startSec": 90.06,
-    "endSec": 93.573,
-    "words": [
-      {
-        "text": "Self-Repaying",
-        "startFrame": 2702,
-        "endFrame": 2722
-      },
-      {
-        "text": "Locked",
-        "startFrame": 2722,
-        "endFrame": 2732
-      },
-      {
-        "text": "LP",
-        "startFrame": 2735,
-        "endFrame": 2745
-      },
-      {
-        "text": "Loans",
-        "startFrame": 2745,
-        "endFrame": 2759
-      },
-      {
-        "text": "via",
-        "startFrame": 2762,
-        "endFrame": 2774
-      },
-      {
-        "text": "AstroLock",
-        "startFrame": 2780,
-        "endFrame": 2804
-      }
-    ]
-  },
-  {
-    "text": "Liquidity providers pledge time-locked AstroSwap",
-    "startFrame": 2816,
-    "endFrame": 2911,
-    "startSec": 93.858,
-    "endSec": 97.047,
-    "words": [
-      {
-        "text": "Liquidity",
-        "startFrame": 2816,
-        "endFrame": 2830
-      },
-      {
-        "text": "providers",
-        "startFrame": 2830,
-        "endFrame": 2848
-      },
-      {
-        "text": "pledge",
-        "startFrame": 2850,
-        "endFrame": 2865
-      },
-      {
-        "text": "time-locked",
-        "startFrame": 2867,
-        "endFrame": 2889
-      },
-      {
-        "text": "AstroSwap",
-        "startFrame": 2893,
-        "endFrame": 2911
-      }
-    ]
-  },
-  {
-    "text": "positions without ever unlocking liquidity",
-    "startFrame": 2912,
-    "endFrame": 2997,
-    "startSec": 97.067,
-    "endSec": 99.907,
-    "words": [
-      {
-        "text": "positions",
-        "startFrame": 2912,
-        "endFrame": 2929
-      },
-      {
-        "text": "without",
-        "startFrame": 2930,
-        "endFrame": 2942
-      },
-      {
-        "text": "ever",
-        "startFrame": 2946,
-        "endFrame": 2958
-      },
-      {
-        "text": "unlocking",
-        "startFrame": 2961,
-        "endFrame": 2978
-      },
-      {
-        "text": "liquidity",
-        "startFrame": 2978,
-        "endFrame": 2994
-      }
-    ]
-  },
-  {
-    "text": "Real trading fees harvest automatically convert",
-    "startFrame": 3006,
-    "endFrame": 3097,
-    "startSec": 100.192,
-    "endSec": 103.249,
-    "words": [
-      {
-        "text": "Real",
-        "startFrame": 3006,
-        "endFrame": 3013
-      },
-      {
-        "text": "trading",
-        "startFrame": 3013,
-        "endFrame": 3025
-      },
-      {
-        "text": "fees",
-        "startFrame": 3026,
-        "endFrame": 3039
-      },
-      {
-        "text": "harvest",
-        "startFrame": 3039,
-        "endFrame": 3056
-      },
-      {
-        "text": "automatically",
-        "startFrame": 3058,
-        "endFrame": 3080
-      },
-      {
-        "text": "convert",
-        "startFrame": 3086,
-        "endFrame": 3097
-      }
-    ]
-  },
-  {
-    "text": "to aUSD",
-    "startFrame": 3098,
-    "endFrame": 3148,
-    "startSec": 103.269,
-    "endSec": 104.931,
-    "words": [
-      {
-        "text": "to",
-        "startFrame": 3098,
-        "endFrame": 3107
-      },
-      {
-        "text": "aUSD",
-        "startFrame": 3111,
-        "endFrame": 3145
-      }
-    ]
-  },
-  {
-    "text": "and pay down loan debt on-chain",
-    "startFrame": 3157,
-    "endFrame": 3210,
-    "startSec": 105.24,
-    "endSec": 107.011,
-    "words": [
-      {
-        "text": "and",
-        "startFrame": 3157,
-        "endFrame": 3162
-      },
-      {
-        "text": "pay",
-        "startFrame": 3162,
-        "endFrame": 3168
-      },
-      {
-        "text": "down",
-        "startFrame": 3168,
-        "endFrame": 3177
-      },
-      {
-        "text": "loan",
-        "startFrame": 3177,
-        "endFrame": 3184
-      },
-      {
-        "text": "debt",
-        "startFrame": 3184,
-        "endFrame": 3190
-      },
-      {
-        "text": "on-chain",
-        "startFrame": 3190,
-        "endFrame": 3207
-      }
-    ]
-  },
-  {
-    "text": "deployed onto Onyx testnet with zero core",
-    "startFrame": 3220,
-    "endFrame": 3289,
-    "startSec": 107.331,
-    "endSec": 109.631,
-    "words": [
-      {
-        "text": "deployed",
-        "startFrame": 3220,
-        "endFrame": 3232
-      },
-      {
-        "text": "onto",
-        "startFrame": 3232,
-        "endFrame": 3238
-      },
-      {
-        "text": "Onyx",
-        "startFrame": 3239,
-        "endFrame": 3249
-      },
-      {
-        "text": "testnet",
-        "startFrame": 3249,
-        "endFrame": 3265
-      },
-      {
-        "text": "with",
-        "startFrame": 3265,
-        "endFrame": 3269
-      },
-      {
-        "text": "zero",
-        "startFrame": 3269,
-        "endFrame": 3281
-      },
-      {
-        "text": "core",
-        "startFrame": 3281,
-        "endFrame": 3289
-      }
-    ]
-  },
-  {
-    "text": "redeployment and non-destructive liquidation",
-    "startFrame": 3290,
-    "endFrame": 3360,
-    "startSec": 109.651,
-    "endSec": 111.987,
-    "words": [
-      {
-        "text": "redeployment",
-        "startFrame": 3290,
-        "endFrame": 3309
-      },
-      {
-        "text": "and",
-        "startFrame": 3316,
-        "endFrame": 3319
-      },
-      {
-        "text": "non-destructive",
-        "startFrame": 3319,
-        "endFrame": 3339
-      },
-      {
-        "text": "liquidation",
-        "startFrame": 3339,
-        "endFrame": 3357
-      }
-    ]
-  },
-  {
-    "text": "Highlight 4 Proof-of-Reserve Circuit Breakers",
-    "startFrame": 3410,
-    "endFrame": 3493,
-    "startSec": 113.675,
-    "endSec": 116.443,
-    "words": [
-      {
-        "text": "Highlight",
-        "startFrame": 3410,
-        "endFrame": 3422
-      },
-      {
-        "text": "4",
-        "startFrame": 3422,
-        "endFrame": 3435
-      },
-      {
-        "text": "Proof-of-Reserve",
-        "startFrame": 3442,
-        "endFrame": 3466
-      },
-      {
-        "text": "Circuit",
-        "startFrame": 3466,
-        "endFrame": 3474
-      },
-      {
-        "text": "Breakers",
-        "startFrame": 3474,
-        "endFrame": 3490
-      }
-    ]
-  },
-  {
-    "text": "and 24/7 Live Operations",
-    "startFrame": 3497,
-    "endFrame": 3563,
-    "startSec": 116.571,
-    "endSec": 118.763,
-    "words": [
-      {
-        "text": "and",
-        "startFrame": 3497,
-        "endFrame": 3502
-      },
-      {
-        "text": "24/7",
-        "startFrame": 3502,
-        "endFrame": 3529
-      },
-      {
-        "text": "Live",
-        "startFrame": 3529,
-        "endFrame": 3537
-      },
-      {
-        "text": "Operations",
-        "startFrame": 3537,
-        "endFrame": 3560
-      }
-    ]
-  },
-  {
-    "text": "Before bridged borrowing executes por_v2",
-    "startFrame": 3572,
-    "endFrame": 3679,
-    "startSec": 119.059,
-    "endSec": 122.645,
-    "words": [
-      {
-        "text": "Before",
-        "startFrame": 3572,
-        "endFrame": 3582
-      },
-      {
-        "text": "bridged",
-        "startFrame": 3583,
-        "endFrame": 3600
-      },
-      {
-        "text": "borrowing",
-        "startFrame": 3604,
-        "endFrame": 3618
-      },
-      {
-        "text": "executes",
-        "startFrame": 3618,
-        "endFrame": 3639
-      },
-      {
-        "text": "por_v2",
-        "startFrame": 3646,
-        "endFrame": 3679
-      }
-    ]
-  },
-  {
-    "text": "verifies multi-signer reserve backing",
-    "startFrame": 3680,
-    "endFrame": 3749,
-    "startSec": 122.665,
-    "endSec": 124.965,
-    "words": [
-      {
-        "text": "verifies",
-        "startFrame": 3680,
-        "endFrame": 3701
-      },
-      {
-        "text": "multi-signer",
-        "startFrame": 3701,
-        "endFrame": 3723
-      },
-      {
-        "text": "reserve",
-        "startFrame": 3723,
-        "endFrame": 3733
-      },
-      {
-        "text": "backing",
-        "startFrame": 3733,
-        "endFrame": 3746
-      }
-    ]
-  },
-  {
-    "text": "In live Onyx drills pausing the wETH bridge",
-    "startFrame": 3757,
-    "endFrame": 3869,
-    "startSec": 125.237,
-    "endSec": 128.967,
-    "words": [
-      {
-        "text": "In",
-        "startFrame": 3757,
-        "endFrame": 3761
-      },
-      {
-        "text": "live",
-        "startFrame": 3761,
-        "endFrame": 3772
-      },
-      {
-        "text": "Onyx",
-        "startFrame": 3775,
-        "endFrame": 3786
-      },
-      {
-        "text": "drills",
-        "startFrame": 3786,
-        "endFrame": 3806
-      },
-      {
-        "text": "pausing",
-        "startFrame": 3811,
-        "endFrame": 3823
-      },
-      {
-        "text": "the",
-        "startFrame": 3823,
-        "endFrame": 3826
-      },
-      {
-        "text": "wETH",
-        "startFrame": 3826,
-        "endFrame": 3853
-      },
-      {
-        "text": "bridge",
-        "startFrame": 3853,
-        "endFrame": 3866
-      }
-    ]
-  },
-  {
-    "text": "isolated wETH borrows immediately while",
-    "startFrame": 3870,
-    "endFrame": 3968,
-    "startSec": 129.011,
-    "endSec": 132.273,
-    "words": [
-      {
-        "text": "isolated",
-        "startFrame": 3870,
-        "endFrame": 3887
-      },
-      {
-        "text": "wETH",
-        "startFrame": 3887,
-        "endFrame": 3912
-      },
-      {
-        "text": "borrows",
-        "startFrame": 3913,
-        "endFrame": 3927
-      },
-      {
-        "text": "immediately",
-        "startFrame": 3929,
-        "endFrame": 3953
-      },
-      {
-        "text": "while",
-        "startFrame": 3962,
-        "endFrame": 3968
-      }
-    ]
-  },
-  {
-    "text": "repayments and native GNOT kept running backed",
-    "startFrame": 3969,
-    "endFrame": 4061,
-    "startSec": 132.293,
-    "endSec": 135.386,
-    "words": [
-      {
-        "text": "repayments",
-        "startFrame": 3969,
-        "endFrame": 3989
-      },
-      {
-        "text": "and",
-        "startFrame": 3990,
-        "endFrame": 3995
-      },
-      {
-        "text": "native",
-        "startFrame": 3995,
-        "endFrame": 4006
+        "text": "unlocked",
+        "startFrame": 2388,
+        "endFrame": 2406
       },
       {
         "text": "GNOT",
-        "startFrame": 4006,
-        "endFrame": 4028
+        "startFrame": 2410,
+        "endFrame": 2426
       },
       {
-        "text": "kept",
-        "startFrame": 4028,
-        "endFrame": 4036
+        "text": "back",
+        "startFrame": 2426,
+        "endFrame": 2435
       },
       {
-        "text": "running",
-        "startFrame": 4037,
-        "endFrame": 4045
-      },
-      {
-        "text": "backed",
-        "startFrame": 4054,
-        "endFrame": 4061
-      }
-    ]
-  },
-  {
-    "text": "by an autonomous live Keeper clearing unhealthy",
-    "startFrame": 4062,
-    "endFrame": 4135,
-    "startSec": 135.406,
-    "endSec": 137.862,
-    "words": [
-      {
-        "text": "by",
-        "startFrame": 4062,
-        "endFrame": 4065
-      },
-      {
-        "text": "an",
-        "startFrame": 4065,
-        "endFrame": 4067
-      },
-      {
-        "text": "autonomous",
-        "startFrame": 4067,
-        "endFrame": 4082
-      },
-      {
-        "text": "live",
-        "startFrame": 4082,
-        "endFrame": 4094
-      },
-      {
-        "text": "Keeper",
-        "startFrame": 4094,
-        "endFrame": 4104
-      },
-      {
-        "text": "clearing",
-        "startFrame": 4104,
-        "endFrame": 4119
-      },
-      {
-        "text": "unhealthy",
-        "startFrame": 4119,
-        "endFrame": 4135
-      }
-    ]
-  },
-  {
-    "text": "debt in 12 seconds",
-    "startFrame": 4136,
-    "endFrame": 4184,
-    "startSec": 137.882,
-    "endSec": 139.46,
-    "words": [
-      {
-        "text": "debt",
-        "startFrame": 4136,
-        "endFrame": 4146
-      },
-      {
-        "text": "in",
-        "startFrame": 4151,
-        "endFrame": 4154
-      },
-      {
-        "text": "12 seconds",
-        "startFrame": 4155,
-        "endFrame": 4181
-      }
-    ]
-  },
-  {
-    "text": "Building with AstroLend takes minutes",
-    "startFrame": 4236,
-    "endFrame": 4299,
-    "startSec": 141.196,
-    "endSec": 143.315,
-    "words": [
-      {
-        "text": "Building",
-        "startFrame": 4236,
-        "endFrame": 4244
-      },
-      {
-        "text": "with",
-        "startFrame": 4245,
-        "endFrame": 4249
-      },
-      {
-        "text": "AstroLend",
-        "startFrame": 4251,
-        "endFrame": 4273
-      },
-      {
-        "text": "takes",
-        "startFrame": 4273,
-        "endFrame": 4281
-      },
-      {
-        "text": "minutes",
-        "startFrame": 4281,
-        "endFrame": 4296
-      }
-    ]
-  },
-  {
-    "text": "Install the zero-dependency TypeScript SDK",
-    "startFrame": 4308,
-    "endFrame": 4394,
-    "startSec": 143.6,
-    "endSec": 146.452,
-    "words": [
-      {
-        "text": "Install",
-        "startFrame": 4308,
-        "endFrame": 4322
+        "text": "to",
+        "startFrame": 2435,
+        "endFrame": 2438
       },
       {
         "text": "the",
-        "startFrame": 4322,
-        "endFrame": 4325
+        "startFrame": 2438,
+        "endFrame": 2440
       },
       {
-        "text": "zero-dependency",
-        "startFrame": 4325,
-        "endFrame": 4346
-      },
-      {
-        "text": "TypeScript",
-        "startFrame": 4347,
-        "endFrame": 4367
-      },
-      {
-        "text": "SDK",
-        "startFrame": 4367,
-        "endFrame": 4391
+        "text": "vault",
+        "startFrame": 2440,
+        "endFrame": 2451
       }
     ]
   },
   {
-    "text": "fetch signed AstroOracle price bundles",
-    "startFrame": 4403,
-    "endFrame": 4460,
-    "startSec": 146.761,
-    "endSec": 148.676,
+    "text": "and claim a dynamically escalating Dutch-Auction",
+    "startFrame": 2465,
+    "endFrame": 2537,
+    "startSec": 82.181,
+    "endSec": 84.577,
+    "words": [
+      {
+        "text": "and",
+        "startFrame": 2465,
+        "endFrame": 2467
+      },
+      {
+        "text": "claim",
+        "startFrame": 2468,
+        "endFrame": 2475
+      },
+      {
+        "text": "a",
+        "startFrame": 2475,
+        "endFrame": 2477
+      },
+      {
+        "text": "dynamically",
+        "startFrame": 2477,
+        "endFrame": 2499
+      },
+      {
+        "text": "escalating",
+        "startFrame": 2501,
+        "endFrame": 2519
+      },
+      {
+        "text": "Dutch-Auction",
+        "startFrame": 2520,
+        "endFrame": 2537
+      }
+    ]
+  },
+  {
+    "text": "bounty",
+    "startFrame": 2538,
+    "endFrame": 2553,
+    "startSec": 84.597,
+    "endSec": 85.106,
+    "words": [
+      {
+        "text": "bounty",
+        "startFrame": 2538,
+        "endFrame": 2550
+      }
+    ]
+  },
+  {
+    "text": "Highlight 3 Self-Repaying stGNOT Credit and",
+    "startFrame": 2606,
+    "endFrame": 2700,
+    "startSec": 86.867,
+    "endSec": 90.008,
+    "words": [
+      {
+        "text": "Highlight",
+        "startFrame": 2606,
+        "endFrame": 2619
+      },
+      {
+        "text": "3",
+        "startFrame": 2619,
+        "endFrame": 2628
+      },
+      {
+        "text": "Self-Repaying",
+        "startFrame": 2636,
+        "endFrame": 2655
+      },
+      {
+        "text": "stGNOT",
+        "startFrame": 2655,
+        "endFrame": 2684
+      },
+      {
+        "text": "Credit",
+        "startFrame": 2684,
+        "endFrame": 2697
+      },
+      {
+        "text": "and",
+        "startFrame": 2697,
+        "endFrame": 2700
+      }
+    ]
+  },
+  {
+    "text": "Modular Isolated Lending",
+    "startFrame": 2701,
+    "endFrame": 2744,
+    "startSec": 90.028,
+    "endSec": 91.462,
+    "words": [
+      {
+        "text": "Modular",
+        "startFrame": 2701,
+        "endFrame": 2715
+      },
+      {
+        "text": "Isolated",
+        "startFrame": 2716,
+        "endFrame": 2729
+      },
+      {
+        "text": "Lending",
+        "startFrame": 2730,
+        "endFrame": 2741
+      }
+    ]
+  },
+  {
+    "text": "Because stGNOT plugs directly into AstroLend's",
+    "startFrame": 2751,
+    "endFrame": 2845,
+    "startSec": 91.708,
+    "endSec": 94.838,
+    "words": [
+      {
+        "text": "Because",
+        "startFrame": 2751,
+        "endFrame": 2763
+      },
+      {
+        "text": "stGNOT",
+        "startFrame": 2764,
+        "endFrame": 2793
+      },
+      {
+        "text": "plugs",
+        "startFrame": 2794,
+        "endFrame": 2804
+      },
+      {
+        "text": "directly",
+        "startFrame": 2805,
+        "endFrame": 2819
+      },
+      {
+        "text": "into",
+        "startFrame": 2820,
+        "endFrame": 2827
+      },
+      {
+        "text": "AstroLend's",
+        "startFrame": 2827,
+        "endFrame": 2845
+      }
+    ]
+  },
+  {
+    "text": "immutable isolated core depositors borrow aUSD",
+    "startFrame": 2846,
+    "endFrame": 2954,
+    "startSec": 94.858,
+    "endSec": 98.479,
+    "words": [
+      {
+        "text": "immutable",
+        "startFrame": 2846,
+        "endFrame": 2862
+      },
+      {
+        "text": "isolated",
+        "startFrame": 2863,
+        "endFrame": 2877
+      },
+      {
+        "text": "core",
+        "startFrame": 2877,
+        "endFrame": 2889
+      },
+      {
+        "text": "depositors",
+        "startFrame": 2890,
+        "endFrame": 2910
+      },
+      {
+        "text": "borrow",
+        "startFrame": 2910,
+        "endFrame": 2921
+      },
+      {
+        "text": "aUSD",
+        "startFrame": 2924,
+        "endFrame": 2954
+      }
+    ]
+  },
+  {
+    "text": "while ongoing storage yield continuously",
+    "startFrame": 2955,
+    "endFrame": 3024,
+    "startSec": 98.499,
+    "endSec": 100.799,
+    "words": [
+      {
+        "text": "while",
+        "startFrame": 2955,
+        "endFrame": 2967
+      },
+      {
+        "text": "ongoing",
+        "startFrame": 2967,
+        "endFrame": 2979
+      },
+      {
+        "text": "storage",
+        "startFrame": 2980,
+        "endFrame": 2994
+      },
+      {
+        "text": "yield",
+        "startFrame": 2994,
+        "endFrame": 3004
+      },
+      {
+        "text": "continuously",
+        "startFrame": 3004,
+        "endFrame": 3024
+      }
+    ]
+  },
+  {
+    "text": "strengthens their collateral",
+    "startFrame": 3025,
+    "endFrame": 3070,
+    "startSec": 100.819,
+    "endSec": 102.349,
+    "words": [
+      {
+        "text": "strengthens",
+        "startFrame": 3025,
+        "endFrame": 3043
+      },
+      {
+        "text": "their",
+        "startFrame": 3043,
+        "endFrame": 3049
+      },
+      {
+        "text": "collateral",
+        "startFrame": 3049,
+        "endFrame": 3067
+      }
+    ]
+  },
+  {
+    "text": "Passive lenders earn automated real yield in the",
+    "startFrame": 3078,
+    "endFrame": 3154,
+    "startSec": 102.598,
+    "endSec": 105.138,
+    "words": [
+      {
+        "text": "Passive",
+        "startFrame": 3078,
+        "endFrame": 3092
+      },
+      {
+        "text": "lenders",
+        "startFrame": 3092,
+        "endFrame": 3104
+      },
+      {
+        "text": "earn",
+        "startFrame": 3105,
+        "endFrame": 3113
+      },
+      {
+        "text": "automated",
+        "startFrame": 3114,
+        "endFrame": 3127
+      },
+      {
+        "text": "real",
+        "startFrame": 3128,
+        "endFrame": 3139
+      },
+      {
+        "text": "yield",
+        "startFrame": 3139,
+        "endFrame": 3149
+      },
+      {
+        "text": "in",
+        "startFrame": 3149,
+        "endFrame": 3152
+      },
+      {
+        "text": "the",
+        "startFrame": 3152,
+        "endFrame": 3154
+      }
+    ]
+  },
+  {
+    "text": "Prime Vault under an adaptive 90% utilization",
+    "startFrame": 3155,
+    "endFrame": 3244,
+    "startSec": 105.158,
+    "endSec": 108.143,
+    "words": [
+      {
+        "text": "Prime",
+        "startFrame": 3155,
+        "endFrame": 3165
+      },
+      {
+        "text": "Vault",
+        "startFrame": 3165,
+        "endFrame": 3175
+      },
+      {
+        "text": "under",
+        "startFrame": 3175,
+        "endFrame": 3183
+      },
+      {
+        "text": "an",
+        "startFrame": 3183,
+        "endFrame": 3186
+      },
+      {
+        "text": "adaptive",
+        "startFrame": 3187,
+        "endFrame": 3201
+      },
+      {
+        "text": "90%",
+        "startFrame": 3202,
+        "endFrame": 3225
+      },
+      {
+        "text": "utilization",
+        "startFrame": 3225,
+        "endFrame": 3244
+      }
+    ]
+  },
+  {
+    "text": "curve",
+    "startFrame": 3245,
+    "endFrame": 3258,
+    "startSec": 108.163,
+    "endSec": 108.587,
+    "words": [
+      {
+        "text": "curve",
+        "startFrame": 3245,
+        "endFrame": 3255
+      }
+    ]
+  },
+  {
+    "text": "Highlight 4 1-Click Atomic Routing and",
+    "startFrame": 3308,
+    "endFrame": 3374,
+    "startSec": 110.267,
+    "endSec": 112.482,
+    "words": [
+      {
+        "text": "Highlight",
+        "startFrame": 3308,
+        "endFrame": 3321
+      },
+      {
+        "text": "4",
+        "startFrame": 3321,
+        "endFrame": 3330
+      },
+      {
+        "text": "1-Click",
+        "startFrame": 3336,
+        "endFrame": 3347
+      },
+      {
+        "text": "Atomic",
+        "startFrame": 3347,
+        "endFrame": 3360
+      },
+      {
+        "text": "Routing",
+        "startFrame": 3360,
+        "endFrame": 3372
+      },
+      {
+        "text": "and",
+        "startFrame": 3372,
+        "endFrame": 3374
+      }
+    ]
+  },
+  {
+    "text": "Proof-of-Reserve Protection",
+    "startFrame": 3375,
+    "endFrame": 3417,
+    "startSec": 112.502,
+    "endSec": 113.888,
+    "words": [
+      {
+        "text": "Proof-of-Reserve",
+        "startFrame": 3375,
+        "endFrame": 3397
+      },
+      {
+        "text": "Protection",
+        "startFrame": 3397,
+        "endFrame": 3414
+      }
+    ]
+  },
+  {
+    "text": "Users loop yield-bearing collateral up to 3x or",
+    "startFrame": 3424,
+    "endFrame": 3515,
+    "startSec": 114.135,
+    "endSec": 117.168,
+    "words": [
+      {
+        "text": "Users",
+        "startFrame": 3424,
+        "endFrame": 3438
+      },
+      {
+        "text": "loop",
+        "startFrame": 3439,
+        "endFrame": 3445
+      },
+      {
+        "text": "yield-bearing",
+        "startFrame": 3445,
+        "endFrame": 3464
+      },
+      {
+        "text": "collateral",
+        "startFrame": 3464,
+        "endFrame": 3482
+      },
+      {
+        "text": "up",
+        "startFrame": 3483,
+        "endFrame": 3486
+      },
+      {
+        "text": "to",
+        "startFrame": 3486,
+        "endFrame": 3489
+      },
+      {
+        "text": "3x",
+        "startFrame": 3490,
+        "endFrame": 3508
+      },
+      {
+        "text": "or",
+        "startFrame": 3509,
+        "endFrame": 3515
+      }
+    ]
+  },
+  {
+    "text": "reverse-unwind cleanly in a single Adena",
+    "startFrame": 3516,
+    "endFrame": 3582,
+    "startSec": 117.188,
+    "endSec": 119.427,
+    "words": [
+      {
+        "text": "reverse-unwind",
+        "startFrame": 3516,
+        "endFrame": 3539
+      },
+      {
+        "text": "cleanly",
+        "startFrame": 3540,
+        "endFrame": 3556
+      },
+      {
+        "text": "in",
+        "startFrame": 3556,
+        "endFrame": 3559
+      },
+      {
+        "text": "a",
+        "startFrame": 3559,
+        "endFrame": 3561
+      },
+      {
+        "text": "single",
+        "startFrame": 3561,
+        "endFrame": 3573
+      },
+      {
+        "text": "Adena",
+        "startFrame": 3573,
+        "endFrame": 3582
+      }
+    ]
+  },
+  {
+    "text": "confirmation",
+    "startFrame": 3583,
+    "endFrame": 3607,
+    "startSec": 119.447,
+    "endSec": 120.232,
+    "words": [
+      {
+        "text": "confirmation",
+        "startFrame": 3583,
+        "endFrame": 3604
+      }
+    ]
+  },
+  {
+    "text": "Meanwhile por_v2 circuit breakers isolate",
+    "startFrame": 3614,
+    "endFrame": 3703,
+    "startSec": 120.481,
+    "endSec": 123.442,
+    "words": [
+      {
+        "text": "Meanwhile",
+        "startFrame": 3614,
+        "endFrame": 3634
+      },
+      {
+        "text": "por_v2",
+        "startFrame": 3636,
+        "endFrame": 3664
+      },
+      {
+        "text": "circuit",
+        "startFrame": 3665,
+        "endFrame": 3676
+      },
+      {
+        "text": "breakers",
+        "startFrame": 3677,
+        "endFrame": 3691
+      },
+      {
+        "text": "isolate",
+        "startFrame": 3691,
+        "endFrame": 3703
+      }
+    ]
+  },
+  {
+    "text": "stressed bridged assets in one block without",
+    "startFrame": 3704,
+    "endFrame": 3775,
+    "startSec": 123.462,
+    "endSec": 125.834,
+    "words": [
+      {
+        "text": "stressed",
+        "startFrame": 3704,
+        "endFrame": 3715
+      },
+      {
+        "text": "bridged",
+        "startFrame": 3715,
+        "endFrame": 3725
+      },
+      {
+        "text": "assets",
+        "startFrame": 3725,
+        "endFrame": 3738
+      },
+      {
+        "text": "in",
+        "startFrame": 3738,
+        "endFrame": 3744
+      },
+      {
+        "text": "one",
+        "startFrame": 3745,
+        "endFrame": 3751
+      },
+      {
+        "text": "block",
+        "startFrame": 3752,
+        "endFrame": 3762
+      },
+      {
+        "text": "without",
+        "startFrame": 3763,
+        "endFrame": 3775
+      }
+    ]
+  },
+  {
+    "text": "halting repayments or native GNOT guarded 24/7",
+    "startFrame": 3776,
+    "endFrame": 3876,
+    "startSec": 125.854,
+    "endSec": 129.223,
+    "words": [
+      {
+        "text": "halting",
+        "startFrame": 3776,
+        "endFrame": 3789
+      },
+      {
+        "text": "repayments",
+        "startFrame": 3789,
+        "endFrame": 3807
+      },
+      {
+        "text": "or",
+        "startFrame": 3808,
+        "endFrame": 3813
+      },
+      {
+        "text": "native",
+        "startFrame": 3813,
+        "endFrame": 3822
+      },
+      {
+        "text": "GNOT",
+        "startFrame": 3822,
+        "endFrame": 3838
+      },
+      {
+        "text": "guarded",
+        "startFrame": 3840,
+        "endFrame": 3850
+      },
+      {
+        "text": "24/7",
+        "startFrame": 3850,
+        "endFrame": 3876
+      }
+    ]
+  },
+  {
+    "text": "by live keepers and invariant provers",
+    "startFrame": 3877,
+    "endFrame": 3944,
+    "startSec": 129.243,
+    "endSec": 131.458,
+    "words": [
+      {
+        "text": "by",
+        "startFrame": 3877,
+        "endFrame": 3881
+      },
+      {
+        "text": "live",
+        "startFrame": 3882,
+        "endFrame": 3891
+      },
+      {
+        "text": "keepers",
+        "startFrame": 3892,
+        "endFrame": 3906
+      },
+      {
+        "text": "and",
+        "startFrame": 3907,
+        "endFrame": 3910
+      },
+      {
+        "text": "invariant",
+        "startFrame": 3911,
+        "endFrame": 3925
+      },
+      {
+        "text": "provers",
+        "startFrame": 3925,
+        "endFrame": 3941
+      }
+    ]
+  },
+  {
+    "text": "Integrating takes minutes",
+    "startFrame": 3997,
+    "endFrame": 4037,
+    "startSec": 133.233,
+    "endSec": 134.583,
+    "words": [
+      {
+        "text": "Integrating",
+        "startFrame": 3997,
+        "endFrame": 4013
+      },
+      {
+        "text": "takes",
+        "startFrame": 4014,
+        "endFrame": 4022
+      },
+      {
+        "text": "minutes",
+        "startFrame": 4022,
+        "endFrame": 4034
+      }
+    ]
+  },
+  {
+    "text": "Import our live ttl_v2 package in any Gno",
+    "startFrame": 4045,
+    "endFrame": 4143,
+    "startSec": 134.83,
+    "endSec": 138.127,
+    "words": [
+      {
+        "text": "Import",
+        "startFrame": 4045,
+        "endFrame": 4058
+      },
+      {
+        "text": "our",
+        "startFrame": 4059,
+        "endFrame": 4062
+      },
+      {
+        "text": "live",
+        "startFrame": 4062,
+        "endFrame": 4071
+      },
+      {
+        "text": "ttl_v2",
+        "startFrame": 4072,
+        "endFrame": 4111
+      },
+      {
+        "text": "package",
+        "startFrame": 4111,
+        "endFrame": 4125
+      },
+      {
+        "text": "in",
+        "startFrame": 4125,
+        "endFrame": 4133
+      },
+      {
+        "text": "any",
+        "startFrame": 4133,
+        "endFrame": 4138
+      },
+      {
+        "text": "Gno",
+        "startFrame": 4138,
+        "endFrame": 4143
+      }
+    ]
+  },
+  {
+    "text": "realm to unlock sponsored storage deposits and",
+    "startFrame": 4144,
+    "endFrame": 4221,
+    "startSec": 138.147,
+    "endSec": 140.711,
+    "words": [
+      {
+        "text": "realm",
+        "startFrame": 4144,
+        "endFrame": 4153
+      },
+      {
+        "text": "to",
+        "startFrame": 4153,
+        "endFrame": 4157
+      },
+      {
+        "text": "unlock",
+        "startFrame": 4157,
+        "endFrame": 4169
+      },
+      {
+        "text": "sponsored",
+        "startFrame": 4169,
+        "endFrame": 4183
+      },
+      {
+        "text": "storage",
+        "startFrame": 4184,
+        "endFrame": 4197
+      },
+      {
+        "text": "deposits",
+        "startFrame": 4197,
+        "endFrame": 4216
+      },
+      {
+        "text": "and",
+        "startFrame": 4217,
+        "endFrame": 4221
+      }
+    ]
+  },
+  {
+    "text": "automated state cleanup or install the",
+    "startFrame": 4222,
+    "endFrame": 4281,
+    "startSec": 140.731,
+    "endSec": 142.707,
+    "words": [
+      {
+        "text": "automated",
+        "startFrame": 4222,
+        "endFrame": 4235
+      },
+      {
+        "text": "state",
+        "startFrame": 4235,
+        "endFrame": 4245
+      },
+      {
+        "text": "cleanup",
+        "startFrame": 4245,
+        "endFrame": 4260
+      },
+      {
+        "text": "or",
+        "startFrame": 4262,
+        "endFrame": 4266
+      },
+      {
+        "text": "install",
+        "startFrame": 4266,
+        "endFrame": 4279
+      },
+      {
+        "text": "the",
+        "startFrame": 4279,
+        "endFrame": 4281
+      }
+    ]
+  },
+  {
+    "text": "zero-dependency TypeScript SDK to mint stGNOT",
+    "startFrame": 4282,
+    "endFrame": 4402,
+    "startSec": 142.727,
+    "endSec": 146.745,
+    "words": [
+      {
+        "text": "zero-dependency",
+        "startFrame": 4282,
+        "endFrame": 4309
+      },
+      {
+        "text": "TypeScript",
+        "startFrame": 4310,
+        "endFrame": 4328
+      },
+      {
+        "text": "SDK",
+        "startFrame": 4329,
+        "endFrame": 4352
+      },
+      {
+        "text": "to",
+        "startFrame": 4353,
+        "endFrame": 4356
+      },
+      {
+        "text": "mint",
+        "startFrame": 4356,
+        "endFrame": 4364
+      },
+      {
+        "text": "stGNOT",
+        "startFrame": 4364,
+        "endFrame": 4399
+      }
+    ]
+  },
+  {
+    "text": "fetch signed AstroOracle bundles and execute",
+    "startFrame": 4404,
+    "endFrame": 4489,
+    "startSec": 146.789,
+    "endSec": 149.642,
     "words": [
       {
         "text": "fetch",
-        "startFrame": 4403,
+        "startFrame": 4404,
         "endFrame": 4412
       },
       {
@@ -2046,445 +2180,343 @@ export const CAPTIONS: CaptionCue[] = [
       {
         "text": "AstroOracle",
         "startFrame": 4424,
-        "endFrame": 4440
-      },
-      {
-        "text": "price",
-        "startFrame": 4440,
-        "endFrame": 4450
+        "endFrame": 4447
       },
       {
         "text": "bundles",
-        "startFrame": 4450,
-        "endFrame": 4460
+        "startFrame": 4447,
+        "endFrame": 4459
+      },
+      {
+        "text": "and",
+        "startFrame": 4466,
+        "endFrame": 4474
+      },
+      {
+        "text": "execute",
+        "startFrame": 4474,
+        "endFrame": 4489
       }
     ]
   },
   {
-    "text": "automatically and compose single-popup Adena",
-    "startFrame": 4461,
-    "endFrame": 4539,
-    "startSec": 148.696,
-    "endSec": 151.32,
+    "text": "1-Popup Adena lending transactions",
+    "startFrame": 4490,
+    "endFrame": 4556,
+    "startSec": 149.662,
+    "endSec": 151.865,
     "words": [
       {
-        "text": "automatically",
-        "startFrame": 4461,
-        "endFrame": 4482
-      },
-      {
-        "text": "and",
+        "text": "1-Popup",
         "startFrame": 4490,
-        "endFrame": 4493
-      },
-      {
-        "text": "compose",
-        "startFrame": 4493,
-        "endFrame": 4505
-      },
-      {
-        "text": "single-popup",
-        "startFrame": 4505,
-        "endFrame": 4527
+        "endFrame": 4508
       },
       {
         "text": "Adena",
-        "startFrame": 4530,
-        "endFrame": 4539
+        "startFrame": 4508,
+        "endFrame": 4519
+      },
+      {
+        "text": "lending",
+        "startFrame": 4519,
+        "endFrame": 4527
+      },
+      {
+        "text": "transactions",
+        "startFrame": 4528,
+        "endFrame": 4553
       }
     ]
   },
   {
-    "text": "manifests for supplying borrowing flash-looping",
-    "startFrame": 4540,
-    "endFrame": 4636,
-    "startSec": 151.34,
-    "endSec": 154.517,
-    "words": [
-      {
-        "text": "manifests",
-        "startFrame": 4540,
-        "endFrame": 4556
-      },
-      {
-        "text": "for",
-        "startFrame": 4556,
-        "endFrame": 4559
-      },
-      {
-        "text": "supplying",
-        "startFrame": 4560,
-        "endFrame": 4576
-      },
-      {
-        "text": "borrowing",
-        "startFrame": 4584,
-        "endFrame": 4600
-      },
-      {
-        "text": "flash-looping",
-        "startFrame": 4606,
-        "endFrame": 4633
-      }
-    ]
-  },
-  {
-    "text": "or harvesting locked LP fees",
-    "startFrame": 4641,
-    "endFrame": 4706,
-    "startSec": 154.694,
-    "endSec": 156.861,
-    "words": [
-      {
-        "text": "or",
-        "startFrame": 4641,
-        "endFrame": 4644
-      },
-      {
-        "text": "harvesting",
-        "startFrame": 4644,
-        "endFrame": 4660
-      },
-      {
-        "text": "locked",
-        "startFrame": 4660,
-        "endFrame": 4671
-      },
-      {
-        "text": "LP",
-        "startFrame": 4675,
-        "endFrame": 4685
-      },
-      {
-        "text": "fees",
-        "startFrame": 4685,
-        "endFrame": 4703
-      }
-    ]
-  },
-  {
-    "text": "backed by open GnoVM realms and live solvency",
-    "startFrame": 4717,
-    "endFrame": 4805,
-    "startSec": 157.23,
-    "endSec": 160.166,
-    "words": [
-      {
-        "text": "backed",
-        "startFrame": 4717,
-        "endFrame": 4726
-      },
-      {
-        "text": "by",
-        "startFrame": 4726,
-        "endFrame": 4730
-      },
-      {
-        "text": "open",
-        "startFrame": 4730,
-        "endFrame": 4739
-      },
-      {
-        "text": "GnoVM",
-        "startFrame": 4739,
-        "endFrame": 4755
-      },
-      {
-        "text": "realms",
-        "startFrame": 4755,
-        "endFrame": 4770
-      },
-      {
-        "text": "and",
-        "startFrame": 4774,
-        "endFrame": 4779
-      },
-      {
-        "text": "live",
-        "startFrame": 4779,
-        "endFrame": 4790
-      },
-      {
-        "text": "solvency",
-        "startFrame": 4790,
-        "endFrame": 4805
-      }
-    ]
-  },
-  {
-    "text": "APIs",
-    "startFrame": 4806,
-    "endFrame": 4829,
-    "startSec": 160.186,
-    "endSec": 160.96,
-    "words": [
-      {
-        "text": "APIs",
-        "startFrame": 4806,
-        "endFrame": 4826
-      }
-    ]
-  },
-  {
-    "text": "AstroLend is live today on Onyx testnet with",
-    "startFrame": 4881,
-    "endFrame": 4964,
-    "startSec": 162.696,
-    "endSec": 165.489,
+    "text": "AstroLend and Gno Storage Market are live on",
+    "startFrame": 4609,
+    "endFrame": 4690,
+    "startSec": 153.633,
+    "endSec": 156.354,
     "words": [
       {
         "text": "AstroLend",
-        "startFrame": 4881,
-        "endFrame": 4899
+        "startFrame": 4609,
+        "endFrame": 4631
       },
       {
-        "text": "is",
-        "startFrame": 4900,
-        "endFrame": 4903
+        "text": "and",
+        "startFrame": 4631,
+        "endFrame": 4636
+      },
+      {
+        "text": "Gno",
+        "startFrame": 4636,
+        "endFrame": 4641
+      },
+      {
+        "text": "Storage",
+        "startFrame": 4641,
+        "endFrame": 4656
+      },
+      {
+        "text": "Market",
+        "startFrame": 4656,
+        "endFrame": 4668
+      },
+      {
+        "text": "are",
+        "startFrame": 4668,
+        "endFrame": 4674
       },
       {
         "text": "live",
-        "startFrame": 4903,
-        "endFrame": 4913
-      },
-      {
-        "text": "today",
-        "startFrame": 4914,
-        "endFrame": 4927
+        "startFrame": 4674,
+        "endFrame": 4685
       },
       {
         "text": "on",
-        "startFrame": 4930,
-        "endFrame": 4934
-      },
+        "startFrame": 4686,
+        "endFrame": 4690
+      }
+    ]
+  },
+  {
+    "text": "Onyx testnet with 19 production contracts",
+    "startFrame": 4691,
+    "endFrame": 4767,
+    "startSec": 156.374,
+    "endSec": 158.926,
+    "words": [
       {
         "text": "Onyx",
-        "startFrame": 4934,
-        "endFrame": 4945
+        "startFrame": 4691,
+        "endFrame": 4700
       },
       {
         "text": "testnet",
-        "startFrame": 4945,
-        "endFrame": 4961
+        "startFrame": 4701,
+        "endFrame": 4715
       },
       {
         "text": "with",
-        "startFrame": 4961,
-        "endFrame": 4964
+        "startFrame": 4715,
+        "endFrame": 4720
+      },
+      {
+        "text": "19",
+        "startFrame": 4720,
+        "endFrame": 4735
+      },
+      {
+        "text": "production",
+        "startFrame": 4735,
+        "endFrame": 4750
+      },
+      {
+        "text": "contracts",
+        "startFrame": 4750,
+        "endFrame": 4767
       }
     ]
   },
   {
-    "text": "6 isolated markets Self-Repaying LP credit",
-    "startFrame": 4965,
-    "endFrame": 5075,
-    "startSec": 165.509,
-    "endSec": 169.154,
+    "text": "deployed on Gno.land mainnet and 10 already live",
+    "startFrame": 4768,
+    "endFrame": 4856,
+    "startSec": 158.946,
+    "endSec": 161.871,
     "words": [
       {
-        "text": "6",
-        "startFrame": 4965,
-        "endFrame": 4978
+        "text": "deployed",
+        "startFrame": 4768,
+        "endFrame": 4785
       },
       {
-        "text": "isolated",
-        "startFrame": 4981,
-        "endFrame": 4996
-      },
-      {
-        "text": "markets",
-        "startFrame": 4996,
-        "endFrame": 5012
-      },
-      {
-        "text": "Self-Repaying",
-        "startFrame": 5020,
-        "endFrame": 5045
-      },
-      {
-        "text": "LP",
-        "startFrame": 5049,
-        "endFrame": 5060
-      },
-      {
-        "text": "credit",
-        "startFrame": 5060,
-        "endFrame": 5072
-      }
-    ]
-  },
-  {
-    "text": "and 24/7 keeper protection",
-    "startFrame": 5083,
-    "endFrame": 5135,
-    "startSec": 169.439,
-    "endSec": 171.161,
-    "words": [
-      {
-        "text": "and",
-        "startFrame": 5083,
-        "endFrame": 5085
-      },
-      {
-        "text": "24/7",
-        "startFrame": 5085,
-        "endFrame": 5108
-      },
-      {
-        "text": "keeper",
-        "startFrame": 5109,
-        "endFrame": 5116
-      },
-      {
-        "text": "protection",
-        "startFrame": 5116,
-        "endFrame": 5132
-      }
-    ]
-  },
-  {
-    "text": "Next come same-block oracle caching",
-    "startFrame": 5143,
-    "endFrame": 5213,
-    "startSec": 171.434,
-    "endSec": 173.77,
-    "words": [
-      {
-        "text": "Next",
-        "startFrame": 5143,
-        "endFrame": 5150
-      },
-      {
-        "text": "come",
-        "startFrame": 5150,
-        "endFrame": 5159
-      },
-      {
-        "text": "same-block",
-        "startFrame": 5160,
-        "endFrame": 5182
-      },
-      {
-        "text": "oracle",
-        "startFrame": 5184,
-        "endFrame": 5194
-      },
-      {
-        "text": "caching",
-        "startFrame": 5195,
-        "endFrame": 5210
-      }
-    ]
-  },
-  {
-    "text": "permissionless B2B curated vaults multisig",
-    "startFrame": 5221,
-    "endFrame": 5333,
-    "startSec": 174.018,
-    "endSec": 177.784,
-    "words": [
-      {
-        "text": "permissionless",
-        "startFrame": 5221,
-        "endFrame": 5239
-      },
-      {
-        "text": "B2B",
-        "startFrame": 5239,
-        "endFrame": 5270
-      },
-      {
-        "text": "curated",
-        "startFrame": 5277,
-        "endFrame": 5291
-      },
-      {
-        "text": "vaults",
-        "startFrame": 5291,
-        "endFrame": 5306
-      },
-      {
-        "text": "multisig",
-        "startFrame": 5313,
-        "endFrame": 5333
-      }
-    ]
-  },
-  {
-    "text": "governance external audits and Gno.land mainnet",
-    "startFrame": 5334,
-    "endFrame": 5418,
-    "startSec": 177.804,
-    "endSec": 180.585,
-    "words": [
-      {
-        "text": "governance",
-        "startFrame": 5334,
-        "endFrame": 5351
-      },
-      {
-        "text": "external",
-        "startFrame": 5356,
-        "endFrame": 5371
-      },
-      {
-        "text": "audits",
-        "startFrame": 5371,
-        "endFrame": 5384
-      },
-      {
-        "text": "and",
-        "startFrame": 5384,
-        "endFrame": 5388
+        "text": "on",
+        "startFrame": 4785,
+        "endFrame": 4790
       },
       {
         "text": "Gno.land",
-        "startFrame": 5389,
-        "endFrame": 5402
+        "startFrame": 4790,
+        "endFrame": 4806
       },
       {
         "text": "mainnet",
-        "startFrame": 5402,
-        "endFrame": 5415
+        "startFrame": 4807,
+        "endFrame": 4821
+      },
+      {
+        "text": "and",
+        "startFrame": 4822,
+        "endFrame": 4825
+      },
+      {
+        "text": "10",
+        "startFrame": 4825,
+        "endFrame": 4836
+      },
+      {
+        "text": "already",
+        "startFrame": 4837,
+        "endFrame": 4848
+      },
+      {
+        "text": "live",
+        "startFrame": 4848,
+        "endFrame": 4856
+      }
+    ]
+  },
+  {
+    "text": "through GPAS",
+    "startFrame": 4857,
+    "endFrame": 4897,
+    "startSec": 161.891,
+    "endSec": 163.241,
+    "words": [
+      {
+        "text": "through",
+        "startFrame": 4857,
+        "endFrame": 4862
+      },
+      {
+        "text": "GPAS",
+        "startFrame": 4863,
+        "endFrame": 4894
+      }
+    ]
+  },
+  {
+    "text": "Next come full mainnet bootstrap builder storage",
+    "startFrame": 4905,
+    "endFrame": 4982,
+    "startSec": 163.487,
+    "endSec": 166.075,
+    "words": [
+      {
+        "text": "Next",
+        "startFrame": 4905,
+        "endFrame": 4914
+      },
+      {
+        "text": "come",
+        "startFrame": 4915,
+        "endFrame": 4919
+      },
+      {
+        "text": "full",
+        "startFrame": 4919,
+        "endFrame": 4926
+      },
+      {
+        "text": "mainnet",
+        "startFrame": 4926,
+        "endFrame": 4940
+      },
+      {
+        "text": "bootstrap",
+        "startFrame": 4940,
+        "endFrame": 4956
+      },
+      {
+        "text": "builder",
+        "startFrame": 4959,
+        "endFrame": 4970
+      },
+      {
+        "text": "storage",
+        "startFrame": 4971,
+        "endFrame": 4982
+      }
+    ]
+  },
+  {
+    "text": "grants permissionless B2B vaults and multisig",
+    "startFrame": 4983,
+    "endFrame": 5068,
+    "startSec": 166.095,
+    "endSec": 168.948,
+    "words": [
+      {
+        "text": "grants",
+        "startFrame": 4983,
+        "endFrame": 4998
+      },
+      {
+        "text": "permissionless",
+        "startFrame": 5000,
+        "endFrame": 5019
+      },
+      {
+        "text": "B2B",
+        "startFrame": 5019,
+        "endFrame": 5034
+      },
+      {
+        "text": "vaults",
+        "startFrame": 5034,
+        "endFrame": 5049
+      },
+      {
+        "text": "and",
+        "startFrame": 5051,
+        "endFrame": 5055
+      },
+      {
+        "text": "multisig",
+        "startFrame": 5055,
+        "endFrame": 5068
+      }
+    ]
+  },
+  {
+    "text": "governance",
+    "startFrame": 5069,
+    "endFrame": 5087,
+    "startSec": 168.968,
+    "endSec": 169.573,
+    "words": [
+      {
+        "text": "governance",
+        "startFrame": 5069,
+        "endFrame": 5084
       }
     ]
   },
   {
     "text": "Explore the live app at lend.astroteam.site",
-    "startFrame": 5426,
-    "endFrame": 5529,
-    "startSec": 180.857,
-    "endSec": 184.286,
+    "startFrame": 5095,
+    "endFrame": 5187,
+    "startSec": 169.821,
+    "endSec": 172.89,
     "words": [
       {
         "text": "Explore",
-        "startFrame": 5426,
-        "endFrame": 5437
+        "startFrame": 5095,
+        "endFrame": 5109
       },
       {
         "text": "the",
-        "startFrame": 5438,
-        "endFrame": 5439
+        "startFrame": 5109,
+        "endFrame": 5112
       },
       {
         "text": "live",
-        "startFrame": 5439,
-        "endFrame": 5449
+        "startFrame": 5112,
+        "endFrame": 5121
       },
       {
         "text": "app",
-        "startFrame": 5449,
-        "endFrame": 5456
+        "startFrame": 5121,
+        "endFrame": 5127
       },
       {
         "text": "at",
-        "startFrame": 5460,
-        "endFrame": 5465
+        "startFrame": 5128,
+        "endFrame": 5130
       },
       {
         "text": "lend.astroteam.site",
-        "startFrame": 5465,
-        "endFrame": 5526
+        "startFrame": 5131,
+        "endFrame": 5184
       }
     ]
   }

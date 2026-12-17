@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,7 @@ type Config struct {
 	HighUtilAlertBps   uint64
 	CORSOrigin         string
 	Logger             *log.Logger
+	Now                func() time.Time
 }
 
 type Service struct {
@@ -69,6 +71,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
 	return &Service{cfg: cfg}, nil
 }
@@ -109,7 +114,7 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 	}
 	safeFeed := make(map[string]bool, len(oraSnap.Feeds))
 	for _, f := range oraSnap.Feeds {
-		safeFeed[f.FeedID] = f.IsSafeMode
+		safeFeed[strings.ToUpper(f.FeedID)] = f.IsSafeMode
 	}
 
 	var porSnap oracle.PoRRealmState
@@ -127,8 +132,17 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		}
 	}
 
+	now := s.cfg.Now().UTC()
 	var alerts []string
 	healthy := coreInv.OK && vaultInv.OK && vaultSnapErr == nil && oraErr == nil && porErr == nil
+	if !st.BlockTime.IsZero() && now.Sub(st.BlockTime) > 2*time.Minute {
+		healthy = false
+		alerts = append(alerts, "chain_block_stale")
+	}
+	if oraSnap.Paused || oraSnap.OracleV2Paused || vaultSnap.Paused {
+		healthy = false
+		alerts = append(alerts, "protocol_component_paused")
+	}
 	if vaultSnapErr != nil {
 		alerts = append(alerts, "vault_export_error: "+vaultSnapErr.Error())
 	}
@@ -242,7 +256,7 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 
 	bridges := make([]store.BridgeHealthReport, 0, len(reserveList))
 	for _, rid := range reserveList {
-		bOK, reason := porSnap.AssertBridgeHealthy(rid)
+		bOK, reason := porSnap.AssertBridgeHealthyAt(rid, now.Unix())
 		bridges = append(bridges, store.BridgeHealthReport{ReserveID: rid, Healthy: bOK, Reason: reason})
 		if !bOK {
 			healthy = false
@@ -273,13 +287,13 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 
 		cOK, cReason := true, "none"
 		if m.CollPoRReserveID != "" {
-			cOK, cReason = porSnap.AssertBridgeHealthy(m.CollPoRReserveID)
+			cOK, cReason = porSnap.AssertBridgeHealthyAt(m.CollPoRReserveID, now.Unix())
 		}
 		lOK, lReason := true, "none"
 		if m.LoanPoRReserveID != "" {
-			lOK, lReason = porSnap.AssertBridgeHealthy(m.LoanPoRReserveID)
+			lOK, lReason = porSnap.AssertBridgeHealthyAt(m.LoanPoRReserveID, now.Unix())
 		}
-		sm := safeFeed[m.CollFeedID] || safeFeed[m.LoanFeedID]
+		sm := safeFeed[strings.ToUpper(m.CollFeedID)] || safeFeed[strings.ToUpper(m.LoanFeedID)]
 		if sm {
 			alerts = append(alerts, "oracle_safe_mode: "+m.MarketID)
 		}
@@ -305,27 +319,11 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		alerts = append(alerts, "vault_assets_lt_idle")
 	}
 
-	swapDeskOK := swapDeskInv == nil || swapDeskInv.OK
-	lockOK := lockInv == nil || lockInv.OK
-	spOK := spInv == nil || spInv.OK
-	svOK := svInv == nil || svInv.OK
-	stgnotOK := stgnotInv == nil || stgnotInv.OK
-	grantsOK := grantsInv == nil || grantsInv.OK
-	unhealthyBridges := 0
-	for _, b := range bridges {
-		if !b.Healthy {
-			unhealthyBridges++
-		}
-	}
-	digestInput := fmt.Sprintf("ASTRO_LEND_SOLVENCY_V1|%s|%d|%t|%t|%t|%t|%t|%t|%t|%t|%t|%d|%d|%d",
-		st.ChainID, st.BlockHeight, healthy, coreInv.OK, vaultInv.OK, swapDeskOK, lockOK, spOK, svOK, stgnotOK, grantsOK, unhealthyBridges, vaultSnap.TotalAssets, len(mkSummaries))
-	sum := sha256.Sum256([]byte(digestInput))
-
 	rep := store.SolvencyReport{
 		Schema:                 "ASTRO_LEND_SOLVENCY_V1",
 		ChainID:                st.ChainID,
 		BlockHeight:            st.BlockHeight,
-		CheckedAt:              time.Now().UTC(),
+		CheckedAt:              now,
 		Healthy:                healthy,
 		CoreInvariant:          coreInv,
 		VaultInvariant:         vaultInv,
@@ -335,13 +333,18 @@ func (s *Service) CheckOnce(ctx context.Context) (store.SolvencyReport, error) {
 		StorageVaultInvariant:  svInv,
 		StGnotInvariant:        stgnotInv,
 		StorageGrantsInvariant: grantsInv,
-		Bridges:           bridges,
-		Markets:          mkSummaries,
-		VaultTotalAssets: vaultSnap.TotalAssets,
-		VaultTotalSupply: vaultSnap.TotalSupply,
-		Alerts:           alerts,
-		AttestationHex:   hex.EncodeToString(sum[:]),
+		Bridges:                bridges,
+		Markets:                mkSummaries,
+		VaultTotalAssets:       vaultSnap.TotalAssets,
+		VaultTotalSupply:       vaultSnap.TotalSupply,
+		Alerts:                 alerts,
 	}
+	canon, errM := json.Marshal(rep)
+	if errM != nil {
+		canon = []byte(fmt.Sprintf("%s|%d|%t", st.ChainID, st.BlockHeight, healthy))
+	}
+	sum := sha256.Sum256(canon)
+	rep.AttestationHex = hex.EncodeToString(sum[:])
 
 	s.mu.Lock()
 	s.report = rep
@@ -376,10 +379,22 @@ func (s *Service) Run(ctx context.Context) {
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		rep := s.Report()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":       "ok",
+			"healthy":      rep.Healthy,
+			"block_height": rep.BlockHeight,
+			"checks_ok":    s.checksOK.Load(),
+			"checks_fail":  s.checksFail.Load(),
+		})
+	})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		rep := s.Report()
-		stale := !rep.CheckedAt.IsZero() && time.Since(rep.CheckedAt) > max(6*s.cfg.PollInterval, 3*time.Minute)
-		statusOK := !(s.checksOK.Load() == 0 && s.checksFail.Load() > 0) && !stale && rep.Healthy
+		stale := !rep.CheckedAt.IsZero() && s.cfg.Now().UTC().Sub(rep.CheckedAt) > max(6*s.cfg.PollInterval, 3*time.Minute)
+		statusOK := !rep.CheckedAt.IsZero() && !(s.checksOK.Load() == 0 && s.checksFail.Load() > 0) && !stale && rep.Healthy
 		statusStr := "ok"
 		code := http.StatusOK
 		if !statusOK {
@@ -397,8 +412,12 @@ func (s *Service) Handler() http.Handler {
 		})
 	})
 	solvFn := func(w http.ResponseWriter, r *http.Request) {
+		rep := s.Report()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.Report())
+		if rep.CheckedAt.IsZero() || !rep.Healthy {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		_ = json.NewEncoder(w).Encode(rep)
 	}
 	mux.HandleFunc("/solvency", solvFn)
 	mux.HandleFunc("/v1/status", solvFn)

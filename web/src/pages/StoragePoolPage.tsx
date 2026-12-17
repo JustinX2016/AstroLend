@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  BookOpen,
   Calculator,
   Check,
   ChevronDown,
@@ -16,7 +17,7 @@ import {
   Gamepad2,
   HardDrive,
   HeartHandshake,
-  Info,
+  HelpCircle,
   Layers,
   Plus,
   Send,
@@ -24,11 +25,15 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { formatUnits, isGnoAddress, parseUnits } from "@astrolend/sdk";
+import { formatBpsPct, formatUnits, formatUnitsPlain, formatUsd8, isGnoAddress, parseUnits } from "@astrolend/sdk";
+import { ProductGuideModal } from "../components/ProductGuides";
 import { Badge, Card, StatTile, cx, shortAddr } from "../components/ui";
 import { useI18n } from "../lib/i18n";
+import { DAPP_METRICS_COPY } from "../lib/i18n/dappMetricsCopy";
+import { USER_GUIDES } from "../lib/i18n/userGuidesData";
 import { sanitizeDisplayText } from "../lib/sanitize";
 import { useApp } from "../lib/useProtocolData";
+import { useUserMetrics } from "../lib/useUserMetrics";
 import type { ActionTab } from "./MarketsPage";
 
 type StorageTab = "lenders" | "leases" | "grants" | "auctions";
@@ -75,10 +80,16 @@ function formatAgeSince(tsSec: number, nowSec: number): string {
 
 export function StoragePoolPage({
   onOpenMarket,
+  onOpenDocs,
+  onOpenGuides,
 }: {
   onOpenMarket?: (marketId: string, tab?: ActionTab) => void;
+  onOpenDocs?: () => void;
+  onOpenGuides?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const copy = DAPP_METRICS_COPY[locale] ?? DAPP_METRICS_COPY.en;
+  const guideCopy = USER_GUIDES[locale] ?? USER_GUIDES.en;
   const suite = t.storagePool.suite;
   const {
     net,
@@ -98,11 +109,17 @@ export function StoragePoolPage({
     balances,
     requestTx,
   } = useApp();
+  const metrics = useUserMetrics();
 
   const [tab, setTab] = useState<StorageTab>("lenders");
   const [formErr, setFormErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [showFeeModel, setShowFeeModel] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [showCalc, setShowCalc] = useState(false);
+  const [showDevCode, setShowDevCode] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   // Tab 1: Lenders & stGNOT
   const [supplyAmt, setSupplyAmt] = useState("10");
@@ -181,6 +198,16 @@ export function StoragePoolPage({
   const minCollRatioBps = BigInt(vault?.minCollRatioBps ?? 16_000);
 
   const stGnotMarket = useMemo(() => markets.find((m) => m.collAsset === "stgnot"), [markets]);
+  const stGnotDebtRow = useMemo(
+    () => metrics.borrowRows.find((r) => r.market.collAsset === "stgnot" && r.pos.borrowShares > 0n),
+    [metrics.borrowRows]
+  );
+  const hasUserStorageActivity = Boolean(
+    metrics.storageStakedGnot > 0n ||
+      (storageVaultLender?.pendingYieldAusd ?? 0n) > 0n ||
+      stGnotPendingYield > 0n ||
+      stGnotDebtRow
+  );
 
   const calcStats = useMemo(() => {
     const ug = safeParseUnits(calcGnotStr || "0", 6) ?? 0n;
@@ -388,7 +415,7 @@ export function StoragePoolPage({
     const tenant = spTenant.trim();
     const gAmt = safeParseUnits(spGnot, 6);
     const dAmt = safeParseUnits(spDepAusd, 6);
-    if (!Number.isFinite(pid) || pid <= 0 || !label || !isGnoAddress(tenant) || !gAmt || !dAmt) {
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !label || !isGnoAddress(tenant) || !gAmt || !dAmt) {
       setFormErr(t.storagePool.invalidInput);
       return;
     }
@@ -438,34 +465,47 @@ export function StoragePoolPage({
               {t.storagePool.subtitle}
             </p>
           </div>
-          {vault && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="ok">
-                <ShieldCheck size={12} /> {vault.bountyPolicyId || "dutch_linear_v1"}
-              </Badge>
-              {vault.paused && (
-                <Badge tone="danger">
-                  <AlertTriangle size={12} /> PAUSED
+          <div className="flex flex-wrap items-center gap-2">
+            {vault && (
+              <>
+                <Badge tone="ok">
+                  <ShieldCheck size={12} /> {vault.bountyPolicyId || "dutch_linear_v1"}
                 </Badge>
-              )}
-            </div>
-          )}
+                {vault.paused && (
+                  <Badge tone="danger">
+                    <AlertTriangle size={12} /> PAUSED
+                  </Badge>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setGuideOpen(true)}
+              className="btn-ghost bg-white px-3.5 py-2 text-xs"
+            >
+              <HelpCircle size={14} className="text-[#0B63F6]" /> {guideCopy.guideBtnLabel}
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Top KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile
+          tone="brand"
           label={t.storagePool.kpiPooled}
           value={`${formatUnits(totalGnot, 6, 2)} GNOT`}
           sub={`${pooledKb.toFixed(1)} KB · ${financedKb.toFixed(1)} KB ${t.storagePool.kpiCapacitySub}`}
         />
         <StatTile
+          tone="ok"
           label={t.storagePool.kpiUtil}
+          highlight={`${((vault?.rentAprBps ?? 675) / 100).toFixed(2)}% APR`}
           value={`${((vault?.utilizationBps ?? 0) / 100).toFixed(1)}%`}
-          sub={`${((vault?.rentAprBps ?? 675) / 100).toFixed(2)}% APR · ${t.storagePool.kpiAprSub}`}
+          sub={t.storagePool.kpiAprSub}
         />
         <StatTile
+          tone="ok"
           label={t.storagePool.kpiYield}
           value={`${formatUnits(vault?.totalRentCollectedAusd ?? 0n, 6, 2)} aUSD`}
           sub={`${formatUnits(vault?.insuranceReserveAusd ?? 0n, 6, 2)} aUSD ${suite.vaultReserveLabel}`}
@@ -477,29 +517,40 @@ export function StoragePoolPage({
         />
       </div>
 
-      {/* Commercial 4-Stream Revenue Model Strip */}
-      <div className="rounded-2xl border border-[#DBEAFE] bg-[#F8FAFF] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+      {/* Collapsible Commercial 4-Stream Revenue Model Strip */}
+      <div className="rounded-2xl border border-[#DBEAFE] bg-[#F8FAFF] px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setShowFeeModel((v) => !v)}
+          className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <Coins size={15} className="text-[#0B63F6]" />
-            <span>{suite.revenueBannerTitle}</span>
+            <span className="font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+              {copy.showFeeModel}
+            </span>
+            <span className="text-slate-600">{suite.treasurySplitNote}</span>
           </div>
-          <span className="text-xs text-slate-600">{suite.treasurySplitNote}</span>
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
-            {suite.origFeeLabel}
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0B63F6]">
+            {showFeeModel ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </span>
+        </button>
+        {showFeeModel && (
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
+              {suite.origFeeLabel}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
+              {suite.rentFeeLabel}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
+              {suite.sweeperRakeLabel}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
+              {suite.grantsFeeLabel}
+            </div>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
-            {suite.rentFeeLabel}
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
-            {suite.sweeperRakeLabel}
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">
-            {suite.grantsFeeLabel}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* 4-Tab Switcher */}
@@ -544,6 +595,88 @@ export function StoragePoolPage({
       {/* ==================== TAB 1: LENDERS & STGNOT ==================== */}
       {tab === "lenders" && (
         <div className="space-y-6">
+          {hasUserStorageActivity && (
+            <Card className="border-emerald-200 bg-linear-to-r from-emerald-50/70 via-white to-[#F4F8FF]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles size={16} className="text-emerald-600" />
+                  <h2 className="text-base font-extrabold text-slate-900">{copy.storageEarningsTitle}</h2>
+                </div>
+                <Badge tone="ok">{formatBpsPct(metrics.storageNetAprBps)} Net APR</Badge>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <div className="label">{copy.stakedValueLabel}</div>
+                  <div className="num mt-1 text-xl font-extrabold text-slate-900">
+                    {formatUnits(metrics.storageStakedGnot, 6, 2)} GNOT
+                  </div>
+                  <div className="num text-xs text-slate-500">{formatUsd8(metrics.storageStakedUsd8)}</div>
+                </div>
+
+                <div className="rounded-xl border border-emerald-200 bg-white p-3.5">
+                  <div className="label">{copy.estAnnualYield}</div>
+                  <div className="num mt-1 text-xl font-extrabold text-emerald-700">
+                    +{formatUsd8(metrics.storageAnnualYieldUsd8)} {copy.perYear}
+                  </div>
+                  <div className="num text-xs text-slate-500">
+                    ~{formatUsd8(metrics.storageAnnualYieldUsd8 / 12n)} {copy.perMonth}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+                  <div className="label">{copy.claimableYield}</div>
+                  <div className="num mt-1 text-xl font-extrabold text-emerald-700">
+                    +{formatUnits(storageVaultLender?.pendingYieldAusd ?? 0n, 6, 4)} aUSD
+                  </div>
+                  {(storageVaultLender?.pendingYieldAusd ?? 0n) > 0n && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        requestTx({
+                          title: t.storagePool.claimYieldBtn,
+                          summary: [
+                            { label: t.storagePool.yourPendingAusd, value: `${formatUnits(storageVaultLender!.pendingYieldAusd, 6, 4)} aUSD` },
+                          ],
+                          build: (caller) => client.buildVaultClaimYieldTx({ caller }),
+                        })
+                      }
+                      className="mt-1.5 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    >
+                      {t.storagePool.claimYieldBtn}
+                    </button>
+                  )}
+                </div>
+
+                {stGnotDebtRow ? (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-3.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="label">{copy.stGnotActiveDebtLabel}</div>
+                      <Badge tone={stGnotDebtRow.hfNum >= 1.35 ? "ok" : "warn"}>
+                        HF {Number.isFinite(stGnotDebtRow.hfNum) ? stGnotDebtRow.hfNum.toFixed(2) : "—"}
+                      </Badge>
+                    </div>
+                    <div className="num mt-1 text-xl font-extrabold text-rose-700">
+                      {formatUnits(stGnotDebtRow.debtAssets, stGnotDebtRow.market.loanDecimals, 2)} aUSD
+                    </div>
+                    {stGnotPendingYield > 0n && (
+                      <div className="num text-[11px] font-semibold text-emerald-700">
+                        {copy.autoRepayReadyLabel}: +{formatUnits(stGnotPendingYield, 6, 4)} aUSD
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-3.5">
+                    <div className="label">{copy.autoRepayReadyLabel}</div>
+                    <div className="num mt-1 text-xl font-extrabold text-[#0B63F6]">
+                      +{formatUnits(stGnotPendingYield, 6, 4)} aUSD
+                    </div>
+                    <div className="text-xs text-slate-500">adp_stgnot_v2</div>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
+
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Supply / Withdraw / Claim Yield */}
             <Card>
@@ -589,7 +722,7 @@ export function StoragePoolPage({
                     <span>{t.portfolio.walletAssetsTitle}: {formatUnits(balances.ugnot, 6, 2)} GNOT</span>
                     <button
                       type="button"
-                      onClick={() => setSupplyAmt(formatUnits(balances.ugnot > 1_000_000n ? balances.ugnot - 1_000_000n : 0n, 6, 2))}
+                      onClick={() => setSupplyAmt(formatUnitsPlain(balances.ugnot > 1_000_000n ? balances.ugnot - 1_000_000n : 0n, 6, 6))}
                       className="font-bold text-[#0B63F6] hover:underline"
                     >
                       MAX
@@ -615,7 +748,7 @@ export function StoragePoolPage({
                   <input
                     type="text"
                     disabled={withdrawAllShares}
-                    value={withdrawAllShares ? formatUnits(storageVaultLender?.gnotValue ?? 0n, 6, 4) : withdrawAmt}
+                    value={withdrawAllShares ? formatUnitsPlain(storageVaultLender?.gnotValue ?? 0n, 6, 6) : withdrawAmt}
                     onChange={(e) => setWithdrawAmt(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-900 disabled:bg-slate-50 focus:border-[#0B63F6] focus:outline-none"
                   />
@@ -699,82 +832,106 @@ export function StoragePoolPage({
                   </button>
                 )}
 
-                <div className="mt-5 border-t border-slate-100 pt-4">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                    <Send size={13} className="text-[#0B63F6]" /> {suite.transferTitle}
-                  </div>
-                  <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
-                    <input
-                      type="text"
-                      value={transferTo}
-                      onChange={(e) => setTransferTo(e.target.value)}
-                      placeholder={suite.transferToPlaceholder}
-                      className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-900 focus:border-[#0B63F6] focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={transferAmt}
-                      onChange={(e) => setTransferAmt(e.target.value)}
-                      placeholder={suite.transferSharesAmt}
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#0B63F6] focus:outline-none"
-                    />
-                  </div>
+                <div className="mt-4 border-t border-slate-100 pt-3">
                   <button
                     type="button"
-                    onClick={handleTransferStGnot}
-                    className="btn-ghost mt-2.5 w-full border border-slate-200 text-xs"
+                    onClick={() => setShowTransfer((v) => !v)}
+                    className="flex w-full items-center justify-between text-left text-xs font-bold text-slate-700 hover:text-[#0B63F6]"
                   >
-                    {suite.transferBtn}
+                    <span className="flex items-center gap-2">
+                      <Send size={13} className="text-[#0B63F6]" /> {copy.showTransfer}
+                    </span>
+                    {showTransfer ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </button>
+
+                  {showTransfer && (
+                    <div className="mt-2.5">
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <input
+                          type="text"
+                          value={transferTo}
+                          onChange={(e) => setTransferTo(e.target.value)}
+                          placeholder={suite.transferToPlaceholder}
+                          className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-900 focus:border-[#0B63F6] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={transferAmt}
+                          onChange={(e) => setTransferAmt(e.target.value)}
+                          placeholder={suite.transferSharesAmt}
+                          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#0B63F6] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleTransferStGnot}
+                        className="btn-ghost mt-2.5 w-full border border-slate-200 text-xs"
+                      >
+                        {suite.transferBtn}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </Card>
 
               <Card>
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCalc((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 text-left"
+                >
                   <div className="flex items-center gap-2">
                     <Calculator size={16} className="text-[#0B63F6]" />
-                    <h3 className="text-sm font-extrabold text-slate-900">{t.storagePool.calcTitle}</h3>
+                    <h3 className="text-sm font-extrabold text-slate-900">{copy.showCalculator}</h3>
                   </div>
-                  <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setCalcRole("lender")}
-                      className={cx("rounded-md px-2.5 py-1 font-bold", calcRole === "lender" ? "bg-[#0B63F6] text-white" : "text-slate-600")}
-                    >
-                      {t.storagePool.calcRoleLender}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCalcRole("dapp")}
-                      className={cx("rounded-md px-2.5 py-1 font-bold", calcRole === "dapp" ? "bg-[#0B63F6] text-white" : "text-slate-600")}
-                    >
-                      {t.storagePool.calcRoleDapp}
-                    </button>
-                  </div>
-                </div>
-                <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-500">GNOT</label>
-                    <input
-                      type="text"
-                      value={calcGnotStr}
-                      onChange={(e) => setCalcGnotStr(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-1.5 text-sm font-bold text-slate-900"
-                    />
-                  </div>
-                  <div className="rounded-xl bg-[#F8FAFF] p-2.5">
-                    <div className="text-[11px] text-slate-500">{t.storagePool.calcStorageBytes}</div>
-                    <div className="num mt-0.5 text-sm font-extrabold text-slate-900">{calcStats.kb.toFixed(1)} KB</div>
-                  </div>
-                  <div className="rounded-xl bg-[#F8FAFF] p-2.5">
-                    <div className="text-[11px] text-slate-500">
-                      {calcRole === "lender" ? t.storagePool.calcLenderYieldYear : t.storagePool.calcMinAusd}
+                  {showCalc ? <ChevronUp size={15} className="text-[#0B63F6]" /> : <ChevronDown size={15} className="text-[#0B63F6]" />}
+                </button>
+
+                {showCalc && (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <div className="flex justify-end">
+                      <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setCalcRole("lender")}
+                          className={cx("rounded-md px-2.5 py-1 font-bold", calcRole === "lender" ? "bg-[#0B63F6] text-white" : "text-slate-600")}
+                        >
+                          {t.storagePool.calcRoleLender}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCalcRole("dapp")}
+                          className={cx("rounded-md px-2.5 py-1 font-bold", calcRole === "dapp" ? "bg-[#0B63F6] text-white" : "text-slate-600")}
+                        >
+                          {t.storagePool.calcRoleDapp}
+                        </button>
+                      </div>
                     </div>
-                    <div className="num mt-0.5 text-sm font-extrabold text-[#0B63F6]">
-                      {formatUnits(calcRole === "lender" ? calcStats.netLenderYieldAusd : calcStats.minCollAusd, 6, 2)} aUSD
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-500">GNOT</label>
+                        <input
+                          type="text"
+                          value={calcGnotStr}
+                          onChange={(e) => setCalcGnotStr(e.target.value)}
+                          className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-1.5 text-sm font-bold text-slate-900"
+                        />
+                      </div>
+                      <div className="rounded-xl bg-[#F8FAFF] p-2.5">
+                        <div className="text-[11px] text-slate-500">{t.storagePool.calcStorageBytes}</div>
+                        <div className="num mt-0.5 text-sm font-extrabold text-slate-900">{calcStats.kb.toFixed(1)} KB</div>
+                      </div>
+                      <div className="rounded-xl bg-[#F8FAFF] p-2.5">
+                        <div className="text-[11px] text-slate-500">
+                          {calcRole === "lender" ? t.storagePool.calcLenderYieldYear : t.storagePool.calcMinAusd}
+                        </div>
+                        <div className="num mt-0.5 text-sm font-extrabold text-[#0B63F6]">
+                          {formatUnits(calcRole === "lender" ? calcStats.netLenderYieldAusd : calcStats.minCollAusd, 6, 2)} aUSD
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
               </Card>
             </div>
           </div>
@@ -1106,21 +1263,36 @@ export function StoragePoolPage({
             )}
           </Card>
 
-          {/* Developer TTL Starter */}
+          {/* Collapsible Developer TTL Starter */}
           <Card>
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Code2 size={16} className="text-[#0B63F6]" />
-                <h3 className="text-sm font-extrabold text-slate-900">{t.storagePool.devSnippetTitle}</h3>
-              </div>
-              <button type="button" onClick={copySnippet} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                {copied ? t.common.copied : "Copy"}
+              <button
+                type="button"
+                onClick={() => setShowDevCode((v) => !v)}
+                className="flex flex-1 items-center justify-between gap-2 text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <Code2 size={16} className="text-[#0B63F6]" />
+                  <h3 className="text-sm font-extrabold text-slate-900">{copy.showDevCode}</h3>
+                </div>
+                {showDevCode ? <ChevronUp size={15} className="text-[#0B63F6]" /> : <ChevronDown size={15} className="text-[#0B63F6]" />}
               </button>
+              {showDevCode && (
+                <button
+                  type="button"
+                  onClick={copySnippet}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                >
+                  {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                  {copied ? t.common.copied : "Copy"}
+                </button>
+              )}
             </div>
-            <pre className="mt-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-sky-100">
-              <code>{TTL_STARTER_SNIPPET}</code>
-            </pre>
+            {showDevCode && (
+              <pre className="mt-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-sky-100">
+                <code>{TTL_STARTER_SNIPPET}</code>
+              </pre>
+            )}
           </Card>
         </div>
       )}
@@ -1396,7 +1568,8 @@ export function StoragePoolPage({
                       : l.bountyPerItemAusd;
                   const rawGross = batch * unitBounty;
                   const gross = rawGross > l.maxBountySweepAusd ? l.maxBountySweepAusd : rawGross;
-                  const netPayout = (gross * 9_000n) / 10_000n;
+                  const protoFeeBps = BigInt(vault?.sweeperProtoFeeBps ?? 1000);
+                  const netPayout = (gross * (10_000n - protoFeeBps)) / 10_000n;
                   const minNet = (netPayout * 80n) / 100n;
                   return (
                     <div
@@ -1459,22 +1632,26 @@ export function StoragePoolPage({
         </div>
       )}
 
-      {/* Bottom 4-Step Infographic (Always visible) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex items-start gap-2.5 text-sm font-extrabold text-slate-900">
-          <Info size={16} className="mt-0.5 shrink-0 text-[#0B63F6]" />
-          <span>{t.storagePool.refundExplainTitle}</span>
+      {/* Compact Footer Docs Link */}
+      {onOpenDocs && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DBEAFE] bg-[#F8FAFF] px-5 py-3.5 text-xs">
+          <span className="font-medium text-slate-600">{copy.docsFooterHint}</span>
+          <button
+            type="button"
+            onClick={onOpenDocs}
+            className="inline-flex items-center gap-1.5 font-bold text-[#0B63F6] hover:underline"
+          >
+            <BookOpen size={14} /> {copy.docsFooterBtn} <ArrowRight size={13} />
+          </button>
         </div>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{t.storagePool.refundExplainBody}</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {t.storagePool.flowSteps.map((s) => (
-            <div key={s.title} className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] p-3.5">
-              <div className="text-xs font-extrabold text-[#0B63F6]">{s.title}</div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600">{s.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
+      )}
+
+      <ProductGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        initialProduct="storage"
+        onOpenFullGuides={onOpenGuides}
+      />
     </div>
   );
 }

@@ -21,10 +21,10 @@ import (
 )
 
 const (
-	DefaultInitialAdmin     = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	DefaultMaxAgeSec        = int64(60)
-	DefaultSafeModeStaleSec = int64(3_600)
-	DefaultMinGuardUSD8     = uint64(98_500_000) // $0.985 depeg guard floor
+	DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
+	DefaultMaxAgeSec         = int64(60)
+	DefaultSafeModeStaleSec  = int64(3_600)
+	DefaultMinGuardUSD8      = uint64(98_500_000) // $0.985 depeg guard floor
 )
 
 type FeedPolicy struct {
@@ -36,25 +36,42 @@ type FeedPolicy struct {
 	DepegGuardFeedID string // optional external feed e.g. "USDC/USD"
 	MinDepegGuard8   uint64 // minimum USD8 floor for DepegGuardFeedID
 	MaxDepegGuard8   uint64 // optional upper USD8 ceiling for DepegGuardFeedID
+	MarketFeedID     string // optional live market feed (e.g. AUSD/USD) to detect independent depeg
+	PoRReserveID     string // optional PoR reserve guard for fixed-peg asset
+}
+
+type priceAnchor struct {
+	Price     uint64
+	Timestamp int64
+}
+
+type pendingFixedPeg struct {
+	FixedUSD8    uint64
+	GuardFeedID  string
+	MinGuardUSD8 uint64
+	ValidAt      int64
 }
 
 type astroOracle struct{}
 
 var (
-	selfAddr     address
-	admin        address
-	pendingAdmin address
-	guardian     address
-	paused       bool
-	policies     avl.Tree // feedID -> *FeedPolicy
-	feedOrder    []string
+	selfAddr           address
+	admin              address
+	pendingAdmin       address
+	guardian           address
+	paused             bool
+	timelockSec        int64 = types.DefaultTimelockSec
+	policies           avl.Tree // feedID -> *FeedPolicy
+	lastAcceptedPrices avl.Tree // feedID -> *priceAnchor (MED-01 local anchor)
+	pendingFixedFeeds  avl.Tree // feedID -> *pendingFixedPeg (GOV-H4)
+	feedOrder          []string
 )
 
 func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	guardian = deployer
@@ -133,6 +150,9 @@ func ConfigureFeed(cur realm, feedID string, maxAgeSec, safeModeStaleSec int64, 
 	if feedID == "" || maxAgeSec <= 0 || safeModeStaleSec <= 0 {
 		panic(types.ErrInvalidConfig)
 	}
+	if raw := policies.Get(feedID); raw != nil && raw.(*FeedPolicy).FixedUSD8 > 0 {
+		panic(types.ErrInvalidConfig)
+	}
 	pol := &FeedPolicy{
 		FeedID:           feedID,
 		MaxAgeSec:        maxAgeSec,
@@ -148,6 +168,84 @@ func ConfigureFixedPegFeed(cur realm, feedID string, fixedUSD8 uint64, guardFeed
 	if feedID == "" || fixedUSD8 == 0 {
 		panic(types.ErrInvalidConfig)
 	}
+	var mktFeed, porRes string
+	if raw := policies.Get(feedID); raw != nil {
+		existing := raw.(*FeedPolicy)
+		// GOV-H4: never convert an existing live oracle feed into a fixed-peg feed.
+		if existing.FixedUSD8 == 0 {
+			panic(types.ErrInvalidConfig)
+		}
+		// Modifying FixedUSD8 on an already-sealed fixed-peg feed requires timelock.
+		if existing.FixedUSD8 != fixedUSD8 {
+			panic(types.ErrTimelockNotElapsed)
+		}
+		mktFeed = existing.MarketFeedID
+		porRes = existing.PoRReserveID
+	}
+	applyFixedPegFeed(feedID, fixedUSD8, guardFeedID, minGuardUSD8, mktFeed, porRes)
+}
+
+func ProposeFixedPegFeed(cur realm, feedID string, fixedUSD8 uint64, guardFeedID string, minGuardUSD8 uint64) {
+	assertAdmin(cur)
+	if feedID == "" || fixedUSD8 == 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	if raw := policies.Get(feedID); raw != nil && raw.(*FeedPolicy).FixedUSD8 == 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	validAt := time.Now().Unix() + timelockSec
+	pendingFixedFeeds.Set(feedID, &pendingFixedPeg{
+		FixedUSD8:    fixedUSD8,
+		GuardFeedID:  guardFeedID,
+		MinGuardUSD8: minGuardUSD8,
+		ValidAt:      validAt,
+	})
+	chain.Emit("OracleFixedPegProposed", "feed_id", feedID, "fixed_usd8", strconv.FormatUint(fixedUSD8, 10), "valid_at", strconv.FormatInt(validAt, 10))
+}
+
+func AcceptFixedPegFeed(cur realm, feedID string) {
+	assertAdmin(cur)
+	raw := pendingFixedFeeds.Get(feedID)
+	if raw == nil {
+		panic(types.ErrNoPendingChange)
+	}
+	p := raw.(*pendingFixedPeg)
+	if time.Now().Unix() < p.ValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	pendingFixedFeeds.Remove(feedID)
+	var mktFeed, porRes string
+	if curRaw := policies.Get(feedID); curRaw != nil {
+		curPol := curRaw.(*FeedPolicy)
+		if curPol.FixedUSD8 == 0 {
+			panic(types.ErrInvalidConfig)
+		}
+		mktFeed = curPol.MarketFeedID
+		porRes = curPol.PoRReserveID
+	}
+	applyFixedPegFeed(feedID, p.FixedUSD8, p.GuardFeedID, p.MinGuardUSD8, mktFeed, porRes)
+}
+
+func CancelPendingFixedPegFeed(cur realm, feedID string) {
+	assertAdmin(cur)
+	pendingFixedFeeds.Remove(feedID)
+}
+
+// ConfigureFixedPegMarketGuard attaches an optional live DEX market feed + PoR reserve guard
+// to a fixed-peg policy to catch independent aUSD depegs (MED-04).
+func ConfigureFixedPegMarketGuard(cur realm, feedID, marketFeedID, porReserveID string) {
+	assertAdmin(cur)
+	raw := policies.Get(feedID)
+	if raw == nil || raw.(*FeedPolicy).FixedUSD8 == 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	pol := raw.(*FeedPolicy)
+	pol.MarketFeedID = marketFeedID
+	pol.PoRReserveID = porReserveID
+	savePolicy(feedID, pol)
+}
+
+func applyFixedPegFeed(feedID string, fixedUSD8 uint64, guardFeedID string, minGuardUSD8 uint64, mktFeed, porRes string) {
 	var maxGuard uint64
 	if guardFeedID != "" && minGuardUSD8 > 0 && fixedUSD8 > minGuardUSD8 {
 		maxGuard = fixedUSD8 + (fixedUSD8 - minGuardUSD8)
@@ -160,6 +258,8 @@ func ConfigureFixedPegFeed(cur realm, feedID string, fixedUSD8 uint64, guardFeed
 		DepegGuardFeedID: guardFeedID,
 		MinDepegGuard8:   minGuardUSD8,
 		MaxDepegGuard8:   maxGuard,
+		MarketFeedID:     mktFeed,
+		PoRReserveID:     porRes,
 	}
 	savePolicy(feedID, pol)
 	chain.Emit("OracleFixedPegConfigured", "feed_id", feedID, "fixed_usd8", strconv.FormatUint(fixedUSD8, 10), "guard", guardFeedID)
@@ -207,46 +307,54 @@ func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
 	return verifySingleFeedWithMaxAge(cur, feedID, obs, 0)
 }
 
+func checkLocalAnchorAndRecord(feedID string, pd types_v2.PriceData, devOverride uint64, anchorWindowSec int64, now int64) bool {
+	if devOverride > 0 {
+		if rawA := lastAcceptedPrices.Get(feedID); rawA != nil {
+			anc := rawA.(*priceAnchor)
+			if anc.Price > 0 && (anchorWindowSec <= 0 || now <= anc.Timestamp || now-anc.Timestamp <= anchorWindowSec) {
+				if types_v2.DeviationBps(anc.Price, pd.Price) > devOverride {
+					return false
+				}
+			}
+		}
+	}
+	lastAcceptedPrices.Set(feedID, &priceAnchor{Price: pd.Price, Timestamp: pd.Timestamp})
+	return true
+}
+
 func verifySingleFeedWithMaxAge(cur realm, feedID, obs string, maxAgeOverrideSec int64) (uint64, bool) {
 	pol := getPolicy(feedID)
 	now := time.Now().Unix()
 
 	if pol.FixedUSD8 > 0 {
+		effPx := pol.FixedUSD8
 		if pol.DepegGuardFeedID != "" {
 			guardPol := getPolicy(pol.DepegGuardFeedID)
-			var gp uint64
-			var gOk bool
-			if obs != "" {
-				gp, gOk = verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, guardPol.MaxAgeSec, guardPol.MaxDevOverrideBp, now, maxAgeOverrideSec)
-			} else {
-				if paused || oracle_v2.IsPaused() || isFeedPausedInOracle(pol.DepegGuardFeedID) {
-					return 0, false
-				}
-				effAge := guardPol.MaxAgeSec
-				if maxAgeOverrideSec > 0 && (effAge <= 0 || maxAgeOverrideSec < effAge) {
-					effAge = maxAgeOverrideSec
-				}
-				pd, err := oracle_v2.GetPriceStrict(pol.DepegGuardFeedID, effAge)
-				if err == nil && checkPriceFormat(pd) {
-					gp, gOk = pd.Price, true
-				}
-			}
+			gp, gOk := verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, guardPol.MaxAgeSec, guardPol.SafeModeStaleSec, guardPol.MaxDevOverrideBp, now, maxAgeOverrideSec)
 			if !gOk {
 				return 0, false
 			}
 			// Non-freezing depeg valuation: if guard drops below MinDepegGuard8, return min(FixedUSD8, gp)
 			// so Liquidate remains live while IsSafeMode() blocks new borrows/swaps.
 			if pol.MinDepegGuard8 > 0 && gp < pol.MinDepegGuard8 {
-				return fp.MinU64(pol.FixedUSD8, gp), true
+				effPx = fp.MinU64(effPx, gp)
 			}
 		}
-		return pol.FixedUSD8, true
+		if pol.MarketFeedID != "" {
+			mktPol := getPolicy(pol.MarketFeedID)
+			if mp, mOk := verifyOracleFeed(cur, pol.MarketFeedID, "", mktPol.MaxAgeSec, mktPol.SafeModeStaleSec, mktPol.MaxDevOverrideBp, now, maxAgeOverrideSec); mOk && mp > 0 {
+				effPx = fp.MinU64(effPx, mp)
+			} else if !mOk {
+				return 0, false
+			}
+		}
+		return effPx, true
 	}
 
-	return verifyOracleFeed(cur, feedID, obs, pol.MaxAgeSec, pol.MaxDevOverrideBp, now, maxAgeOverrideSec)
+	return verifyOracleFeed(cur, feedID, obs, pol.MaxAgeSec, pol.SafeModeStaleSec, pol.MaxDevOverrideBp, now, maxAgeOverrideSec)
 }
 
-func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverride uint64, now int64, maxAgeOverrideSec int64) (uint64, bool) {
+func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec, safeModeStaleSec int64, devOverride uint64, now int64, maxAgeOverrideSec int64) (uint64, bool) {
 	if paused || oracle_v2.IsPaused() || isFeedPausedInOracle(feedID) {
 		return 0, false
 	}
@@ -257,6 +365,9 @@ func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverrid
 	if obs == "" {
 		pd, err := oracle_v2.GetPriceStrict(feedID, effMaxAge)
 		if err != nil || !checkPriceFormat(pd) {
+			return 0, false
+		}
+		if !checkLocalAnchorAndRecord(feedID, pd, devOverride, safeModeStaleSec, now) {
 			return 0, false
 		}
 		return pd.Price, true
@@ -284,11 +395,14 @@ func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverrid
 			return 0, false
 		}
 	}
-	// Enforce MaxDevOverrideBp unconditionally on BOTH new rounds and stateless matches.
+	// Enforce MaxDevOverrideBp against BOTH oracle_v2 prev round AND adapter-local anchor (MED-01).
 	if devOverride > 0 && prevErr == nil && prev.Price > 0 {
 		if types_v2.DeviationBps(prev.Price, pd.Price) > devOverride {
 			return 0, false
 		}
+	}
+	if !checkLocalAnchorAndRecord(feedID, pd, devOverride, safeModeStaleSec, now) {
+		return 0, false
 	}
 	return pd.Price, true
 }
@@ -373,6 +487,11 @@ func (a *astroOracle) IsSafeMode(feedID string) bool {
 	pol := getPolicy(feedID)
 	now := time.Now().Unix()
 	if pol.FixedUSD8 > 0 {
+		if pol.PoRReserveID != "" {
+			if okP, _ := por_v2.AssertMintAllowed(pol.PoRReserveID, 0); !okP {
+				return true
+			}
+		}
 		if pol.DepegGuardFeedID != "" {
 			if isFeedPausedInOracle(pol.DepegGuardFeedID) {
 				return true
@@ -383,6 +502,18 @@ func (a *astroOracle) IsSafeMode(feedID string) bool {
 				(now > pd.Timestamp && now-pd.Timestamp > guardPol.SafeModeStaleSec) ||
 				(pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) ||
 				(pol.MaxDepegGuard8 > 0 && pd.Price > pol.MaxDepegGuard8) {
+				return true
+			}
+		}
+		if pol.MarketFeedID != "" {
+			if isFeedPausedInOracle(pol.MarketFeedID) {
+				return true
+			}
+			mktPol := getPolicy(pol.MarketFeedID)
+			pd, err := oracle_v2.GetLatestPrice(pol.MarketFeedID)
+			if err != nil || !checkPriceFormat(pd) ||
+				(now > pd.Timestamp && now-pd.Timestamp > mktPol.SafeModeStaleSec) ||
+				(pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
 				return true
 			}
 		}

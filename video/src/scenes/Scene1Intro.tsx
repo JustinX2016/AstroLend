@@ -5,11 +5,11 @@ import { AstroLendEmblem, LightSheen, RevealLine, SceneEnvelope } from "../compo
 import { CARD_SHADOW, CINEMA_EASE, COLORS, FONTS, HERO_SPRING, SNAPPY_SPRING } from "../design";
 import { TRANSITION_FRAMES } from "../timeline.generated";
 
-const PARTNERS = [
-  { label: "AstroOracle v2 + PoR", sub: "Ed25519 Signed Feeds" },
-  { label: "AstroUSD (aUSD)", sub: "Decentralized Stablecoin" },
-  { label: "AstroPerpetual", sub: "sALP & ALP Collateral" },
-  { label: "AstroLock × AstroSwap", sub: "Self-Repaying LP Credit" },
+const PILLARS = [
+  { label: "Gno Storage Market", sub: "Liquid stGNOT & dApp Grants" },
+  { label: "Expiring State (ttl_v2)", sub: "Dutch-Auction State Sweepers" },
+  { label: "Modular Isolated Core", sub: "Self-Repaying Credit & Vault" },
+  { label: "AstroUSD + PoR v2", sub: "Signed Oracle & Bridge Shield" },
 ];
 
 export const Scene1Intro: React.FC = () => {
@@ -23,6 +23,8 @@ export const Scene1Intro: React.FC = () => {
   });
 
   const badgeP = spring({ frame: Math.max(0, frame - 36), fps, config: SNAPPY_SPRING });
+  const ringRotA = (frame * 0.55) % 360;
+  const ringRotB = -(frame * 0.38) % 360;
 
   return (
     <SceneEnvelope transitionFrames={TRANSITION_FRAMES} isFirst>
@@ -36,7 +38,37 @@ export const Scene1Intro: React.FC = () => {
             padding: "70px 100px 115px",
           }}
         >
-          <ParallaxLayer depth={1.1} style={{ marginBottom: 24 }}>
+          <ParallaxLayer depth={1.1} style={{ marginBottom: 24, position: "relative", display: "grid", placeItems: "center" }}>
+            {/* Dual counter-rotating geometric orbital rings */}
+            <svg
+              width={252}
+              height={252}
+              viewBox="0 0 252 252"
+              style={{ position: "absolute", pointerEvents: "none" }}
+            >
+              <circle
+                cx="126"
+                cy="126"
+                r="116"
+                fill="none"
+                stroke={COLORS.brand}
+                strokeOpacity="0.22"
+                strokeWidth="1.5"
+                strokeDasharray="10 8"
+                transform={`rotate(${ringRotA.toFixed(1)} 126 126)`}
+              />
+              <circle
+                cx="126"
+                cy="126"
+                r="102"
+                fill="none"
+                stroke={COLORS.azure}
+                strokeOpacity="0.24"
+                strokeWidth="1.5"
+                strokeDasharray="4 10"
+                transform={`rotate(${ringRotB.toFixed(1)} 126 126)`}
+              />
+            </svg>
             <AstroLendEmblem size={172} reverseAssembled lockFrame={26} />
           </ParallaxLayer>
 
@@ -69,7 +101,7 @@ export const Scene1Intro: React.FC = () => {
                 boxShadow: `0 0 10px ${COLORS.emeraldLight}`,
               }}
             />
-            LIVE ON GNO.LAND ONYX TESTNET · ASTROLEND V2
+            GNOLAND-1 MAINNET DEPLOYED · ONYX-1 LIVE
           </div>
 
           <RevealLine delay={20} distance={54}>
@@ -93,7 +125,7 @@ export const Scene1Intro: React.FC = () => {
             <p
               style={{
                 margin: 0,
-                maxWidth: 1040,
+                maxWidth: 1060,
                 fontFamily: FONTS.sans,
                 fontSize: 30,
                 fontWeight: 600,
@@ -102,9 +134,8 @@ export const Scene1Intro: React.FC = () => {
                 textAlign: "center",
               }}
             >
-              3-Layer Modular Money Market,{" "}
-              <span style={{ color: COLORS.brand, fontWeight: 700 }}>Curated Yield Vaults</span> &{" "}
-              <span style={{ color: COLORS.azure, fontWeight: 700 }}>Self-Repaying LP Credit</span>
+              <span style={{ color: COLORS.brand, fontWeight: 700 }}>Gno Storage Market</span>,{" "}
+              <span style={{ color: COLORS.azure, fontWeight: 700 }}>Expiring-State Sweepers</span> & Modular Lending
             </p>
           </RevealLine>
 
@@ -119,7 +150,7 @@ export const Scene1Intro: React.FC = () => {
                 width: 1120,
               }}
             >
-              {PARTNERS.map((p, idx) => {
+              {PILLARS.map((p, idx) => {
                 const sp = spring({
                   frame: Math.max(0, frame - (48 + idx * 8)),
                   fps,

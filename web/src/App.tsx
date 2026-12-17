@@ -1,8 +1,11 @@
-import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useCallback, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, Info, RefreshCw } from "lucide-react";
-import { Header, type PageTab } from "./components/Header";
+import { Header } from "./components/Header";
 import { TxModal } from "./components/TxModal";
+import { UserPositionBar } from "./components/UserPositionBar";
 import { I18nProvider, useI18n } from "./lib/i18n";
+import { USER_GUIDES } from "./lib/i18n/userGuidesData";
+import { buildRouteUrl, shouldInterceptClick, useAppRouter, type DocsTab, type PageTab } from "./lib/router";
 import { AppProvider, useApp } from "./lib/useProtocolData";
 import { OverviewPage } from "./pages/OverviewPage";
 import { EarnVaultPage } from "./pages/EarnVaultPage";
@@ -12,30 +15,65 @@ import { RiskMonitorPage } from "./pages/RiskMonitorPage";
 import { StoragePoolPage } from "./pages/StoragePoolPage";
 import { DocsPage } from "./pages/DocsPage";
 
-function AppShell() {
-  const { t } = useI18n();
-  const { liveOnChain, initialSyncDone, lastTxHash, net } = useApp();
-  const [tab, setTab] = useState<PageTab>("overview");
-  const [marketIntent, setMarketIntent] = useState<{ marketId?: string; tab?: ActionTab } | null>(null);
+const VALID_MARKET_TABS: ReadonlySet<ActionTab> = new Set<ActionTab>([
+  "collateral",
+  "withdrawColl",
+  "borrow",
+  "repay",
+  "leverage",
+  "deleverage",
+]);
 
-  const openMarket = useCallback((marketId: string, actionTab?: ActionTab) => {
-    setMarketIntent({ marketId, tab: actionTab });
-    setTab("markets");
-  }, []);
+function AppShell() {
+  const { t, locale } = useI18n();
+  const guidesCopy = USER_GUIDES[locale] ?? USER_GUIDES.en;
+  const { liveOnChain, initialSyncDone, lastTxHash, net, manifestError } = useApp();
+  const { route, navigate } = useAppRouter();
+
+  const openMarket = useCallback(
+    (marketId: string, actionTab?: ActionTab) => {
+      navigate("markets", { marketId, marketTab: actionTab });
+    },
+    [navigate]
+  );
 
   const clearMarketIntent = useCallback(() => {
-    setMarketIntent(null);
+    // Keep URL shareable while clearing only once handled locally inside MarketsPage.
   }, []);
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [tab]);
+  }, [route.tab, route.docsTab]);
+
+  const parsedActionTab: ActionTab | undefined =
+    route.marketTab && VALID_MARKET_TABS.has(route.marketTab as ActionTab)
+      ? (route.marketTab as ActionTab)
+      : undefined;
+
+  const footerLinks: Array<{ key: string; tab: PageTab; docsTab?: DocsTab; label: string }> = [
+    { key: "overview", tab: "overview", label: t.nav.overview },
+    { key: "earn", tab: "earn", label: t.nav.earn },
+    { key: "markets", tab: "markets", label: t.nav.markets },
+    { key: "storage", tab: "storage", label: t.nav.storagePool },
+    { key: "portfolio", tab: "portfolio", label: t.nav.portfolio },
+    { key: "risk", tab: "risk", label: t.nav.risk },
+    { key: "docs_guides", tab: "docs", docsTab: "guides", label: guidesCopy.tabLabel },
+    { key: "docs", tab: "docs", docsTab: "overview", label: t.nav.docs },
+    { key: "docs_storage", tab: "docs", docsTab: "storage", label: t.nav.storageDocs },
+  ];
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
-      <Header tab={tab} setTab={setTab} />
+      <Header tab={route.tab} docsTab={route.docsTab} onNavigate={navigate} />
 
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
+        {manifestError && (
+          <div className="mb-6 flex items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+            <AlertTriangle size={16} className="shrink-0 text-amber-600" />
+            <span>{manifestError}</span>
+          </div>
+        )}
+
         {initialSyncDone && !liveOnChain && (
           <div className="mb-6 flex items-center gap-3 rounded-2xl border border-[#BFDBFE] bg-[#F4F8FF] px-4 py-3 text-xs font-medium text-[#1E3A8A]">
             <Info size={16} className="shrink-0 text-[#0B63F6]" />
@@ -62,27 +100,69 @@ function AppShell() {
           </div>
         )}
 
-        {tab === "overview" && (
-          <OverviewPage onNavigate={setTab} onOpenMarket={(id) => openMarket(id)} />
+        {(route.tab === "earn" || route.tab === "markets" || route.tab === "storage") && (
+          <UserPositionBar onOpenPortfolio={() => navigate("portfolio")} />
         )}
-        {tab === "earn" && <EarnVaultPage />}
-        {tab === "markets" && (
+
+        {route.tab === "overview" && (
+          <OverviewPage onNavigate={navigate} onOpenMarket={(id) => openMarket(id)} />
+        )}
+        {route.tab === "earn" && (
+          <EarnVaultPage onOpenGuides={() => navigate("docs", { docsTab: "guides" })} />
+        )}
+        {route.tab === "markets" && (
           <MarketsPage
-            initialMarketId={marketIntent?.marketId}
-            initialTab={marketIntent?.tab}
+            initialMarketId={route.marketId}
+            initialTab={parsedActionTab}
             onConsumedIntent={clearMarketIntent}
+            onOpenGuides={() => navigate("docs", { docsTab: "guides" })}
           />
         )}
-        {tab === "portfolio" && (
-          <PortfolioPage onOpenMarket={openMarket} onOpenEarn={() => setTab("earn")} />
+        {route.tab === "portfolio" && (
+          <PortfolioPage
+            onOpenMarket={openMarket}
+            onOpenEarn={() => navigate("earn")}
+            onOpenStorage={() => navigate("storage")}
+            onOpenGuides={() => navigate("docs", { docsTab: "guides" })}
+          />
         )}
-        {tab === "storage" && <StoragePoolPage onOpenMarket={openMarket} />}
-        {tab === "risk" && <RiskMonitorPage />}
-        {tab === "docs" && <DocsPage />}
+        {route.tab === "storage" && (
+          <StoragePoolPage
+            onOpenMarket={openMarket}
+            onOpenDocs={() => navigate("docs", { docsTab: "storage" })}
+            onOpenGuides={() => navigate("docs", { docsTab: "guides" })}
+          />
+        )}
+        {route.tab === "risk" && <RiskMonitorPage />}
+        {route.tab === "docs" && (
+          <DocsPage
+            activeTab={route.docsTab}
+            onSelectTab={(dt) => navigate("docs", { docsTab: dt })}
+            onNavigate={navigate}
+          />
+        )}
       </main>
 
-      <footer className="border-t border-slate-100 bg-slate-50/50 py-6 text-center text-xs text-slate-500">
-        {t.common.footerTagline}
+      <footer className="border-t border-slate-100 bg-slate-50/50 py-7 text-xs text-slate-500">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 sm:flex-row sm:px-6">
+          <span>{t.common.footerTagline}</span>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            {footerLinks.map((lnk) => (
+              <a
+                key={lnk.key}
+                href={buildRouteUrl(lnk.tab, { docsTab: lnk.docsTab })}
+                onClick={(e) => {
+                  if (!shouldInterceptClick(e)) return;
+                  e.preventDefault();
+                  navigate(lnk.tab, { docsTab: lnk.docsTab });
+                }}
+                className="font-medium text-slate-600 transition hover:text-[#0B63F6]"
+              >
+                {lnk.label}
+              </a>
+            ))}
+          </div>
+        </div>
       </footer>
 
       <TxModal />
@@ -140,4 +220,3 @@ export function App() {
     </AppErrorBoundary>
   );
 }
-export default App;

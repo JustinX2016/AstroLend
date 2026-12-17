@@ -2,48 +2,47 @@ import React from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { CameraRig, ParallaxLayer } from "../components/CameraRig";
 import { LightSheen, RevealLine, SceneEnvelope } from "../components/MotionEffects";
-import { CARD_SHADOW, CINEMA_EASE, COLORS, FONTS, HERO_SHADOW, HERO_SPRING, SNAPPY_SPRING } from "../design";
+import { CARD_SHADOW, CINEMA_EASE, COLORS, FONTS, HERO_SHADOW, HERO_SPRING } from "../design";
 import { TRANSITION_FRAMES } from "../timeline.generated";
 
 const STEPS = [
   {
     num: "01",
-    title: "Install @astrolend/sdk",
-    desc: "Zero-dependency TypeScript client with lossless uint64 ABI decoders & BigInt math.",
-    cmd: "npm i @astrolend/sdk",
+    title: "Import ttl_v2 in Any Gno Realm",
+    desc: "Tag ephemeral records with expiration deadlines for sponsored deposits & open sweeping.",
+    cmd: `ttl_v2.SetWithTTL(key, bytes, ttl)`,
   },
   {
     num: "02",
-    title: "Fetch Signed Prices",
-    desc: "Auto-pulls Ed25519 quorum bundles & verifies PoR bridge health in one call.",
-    cmd: "client.withFreshPrice(feedId, ...)",
+    title: "Install @astrolend/sdk",
+    desc: "Zero-dependency TypeScript client to mint stGNOT, borrow aUSD, and query Storage Markets.",
+    cmd: "npm i @astrolend/sdk",
   },
   {
     num: "03",
     title: "1-Popup Adena Execution",
-    desc: "Bundles approvals, LeverageLong, or AstroLock ReservePledge + PledgeLock atomically.",
+    desc: "Pull signed AstroOracle bundles automatically and execute lending flows in one wallet confirm.",
     cmd: "executeManifest(window.adena, tx)",
   },
 ];
 
 const CODE_LINES = [
+  `// 1. Gno Realm: Enable Expiring State & Sponsored Storage`,
+  `import "gno.land/p/nym-astro000/astrolend_beta/ttl_v2"`,
+  ``,
+  `ttl_v2.Record(registryKey, stateBytes, blockHeight + 17_280)`,
+  `// Expired entries pruned cleanly by permissionless sweepers`,
+  ``,
+  `// 2. TypeScript SDK: Mint stGNOT & Borrow aUSD in 1 Popup`,
   `import { AstroLendClient, executeManifest } from "@astrolend/sdk";`,
   ``,
   `const client = new AstroLendClient({ network: "onyx" });`,
-  `const markets = await client.getMarkets();`,
+  `const mintTx = client.buildMintStGnotTx({ caller, ugnotAmt: 50_000_000n });`,
+  `await executeManifest(window.adena, mintTx);`,
   ``,
-  `// 1. Atomic 1-Click Flash-Loop with Ed25519 Oracle Bundle`,
-  `const loopTx = await client.withFreshPrice("SALP/USD", (obs) =>`,
-  `  client.buildLeverageLongTx({`,
-  `    caller, market: markets[3],`,
-  `    userCollAmt: 1_000_000_000n, flashAusdAmt: 1_500_000_000n, packedObs: obs`,
-  `  }), {}, "AUSD/USD"`,
-  `);`,
-  `await executeManifest(window.adena, loopTx, { expectedChainId: "onyx-1" });`,
-  ``,
-  `// 2. Pledge Locked LP NFT & Auto-Harvest Fees to Repay Debt`,
-  `const pledgeTx = await client.withFreshPrice("ALLP/USD", (obs) =>`,
-  `  client.buildProposeAndPledgeLock({ caller, lockId: 7n, packedObs: obs })`,
+  `const borrowTx = await client.withFreshPrice("STGNOT/USD", (obs) =>`,
+  `  client.buildSupplyAndBorrowTx({ caller, collateralAmt: 45_000_000n,`,
+  `    borrowAusdAmt: 20_000_000n, packedObs: obs })`,
   `);`,
 ];
 
@@ -58,7 +57,10 @@ export const Scene7DevGuide: React.FC = () => {
   });
 
   const ideP = spring({ frame: Math.max(0, frame - 18), fps, config: HERO_SPRING });
-  const visibleLines = Math.min(CODE_LINES.length, Math.floor(interpolate(frame, [24, 175], [2, CODE_LINES.length], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })));
+  const visibleLines = Math.min(
+    CODE_LINES.length,
+    Math.floor(interpolate(frame, [24, 185], [2, CODE_LINES.length], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }))
+  );
   const cursorBlink = Math.floor(frame / 12) % 2 === 0 ? 1 : 0;
 
   return (
@@ -87,14 +89,13 @@ export const Scene7DevGuide: React.FC = () => {
                   style={{
                     margin: 0,
                     fontFamily: FONTS.display,
-                    fontSize: 46,
+                    fontSize: 45,
                     fontWeight: 800,
                     lineHeight: 1.08,
                     color: COLORS.inkPrimary,
                   }}
                 >
-                  Composable Realms &{" "}
-                  <span style={{ color: COLORS.brand }}>Zero-Dependency SDK</span>
+                  Live <span style={{ color: COLORS.brand }}>ttl_v2 Package</span> & Zero-Dependency SDK
                 </h2>
               </RevealLine>
 
@@ -106,7 +107,7 @@ export const Scene7DevGuide: React.FC = () => {
                       key={s.num}
                       style={{
                         position: "relative",
-                        padding: "18px 22px",
+                        padding: "17px 20px",
                         borderRadius: 20,
                         background: COLORS.bgCard,
                         border: `1.5px solid ${COLORS.borderBrand}`,
@@ -117,26 +118,27 @@ export const Scene7DevGuide: React.FC = () => {
                       }}
                     >
                       <LightSheen startFrame={38 + idx * 18} duration={24} borderRadius={20} />
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <span style={{ fontFamily: FONTS.display, fontSize: 18.5, fontWeight: 700, color: COLORS.inkPrimary }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                        <span style={{ fontFamily: FONTS.display, fontSize: 17.5, fontWeight: 700, color: COLORS.inkPrimary }}>
                           <span style={{ color: COLORS.brand, fontFamily: FONTS.mono, marginRight: 10 }}>{s.num}</span>
                           {s.title}
                         </span>
                         <code
                           style={{
-                            padding: "4px 10px",
+                            padding: "4px 9px",
                             borderRadius: 8,
                             background: COLORS.bgIce,
                             fontFamily: FONTS.mono,
-                            fontSize: 12,
+                            fontSize: 11,
                             fontWeight: 700,
                             color: COLORS.brand,
+                            whiteSpace: "nowrap",
                           }}
                         >
                           {s.cmd}
                         </code>
                       </div>
-                      <div style={{ marginTop: 6, fontFamily: FONTS.sans, fontSize: 14.5, color: COLORS.inkMuted, lineHeight: 1.4 }}>
+                      <div style={{ marginTop: 6, fontFamily: FONTS.sans, fontSize: 14, color: COLORS.inkMuted, lineHeight: 1.4 }}>
                         {s.desc}
                       </div>
                     </div>
@@ -203,20 +205,20 @@ export const Scene7DevGuide: React.FC = () => {
                     <span style={{ width: 11, height: 11, borderRadius: "50%", background: "#34d399" }} />
                   </div>
                   <span style={{ fontFamily: FONTS.mono, fontSize: 12.5, color: "#cbd5e1", fontWeight: 600 }}>
-                    astrolend-integration.ts · @astrolend/sdk
+                    gno-ttl & @astrolend/sdk · gnoland-1
                   </span>
                   <span style={{ fontFamily: FONTS.mono, fontSize: 11.5, color: "#38bdf8", fontWeight: 700 }}>
-                    TYPESCRIPT
+                    GNO + TS
                   </span>
                 </div>
 
                 {/* Animated Code Lines */}
-                <div style={{ padding: "22px 24px", fontFamily: FONTS.mono, fontSize: 14.2, lineHeight: 1.62 }}>
+                <div style={{ padding: "20px 24px", fontFamily: FONTS.mono, fontSize: 13.8, lineHeight: 1.58 }}>
                   {CODE_LINES.slice(0, visibleLines).map((ln, idx) => {
                     const isComment = ln.trim().startsWith("//");
                     const isLastVisible = idx === visibleLines - 1;
                     return (
-                      <div key={idx} style={{ display: "flex", gap: 16, minHeight: 22 }}>
+                      <div key={idx} style={{ display: "flex", gap: 16, minHeight: 21 }}>
                         <span style={{ width: 22, color: "#475569", textAlign: "right", userSelect: "none" }}>
                           {idx + 1}
                         </span>

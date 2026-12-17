@@ -88,9 +88,9 @@ func clampRate(r uint64, p AdaptiveIRMParams) uint64 {
 
 // UtilizationAndError computes u in [0, WAD] and signed normalized error e in [-WAD, +WAD].
 func UtilizationAndError(totalSupply, totalBorrow uint64, targetUtilWad uint64) (u uint64, errI128 types_v2.I128) {
-	if totalSupply == 0 || totalBorrow == 0 {
+	if totalBorrow == 0 {
 		u = 0
-	} else if totalBorrow >= totalSupply {
+	} else if totalSupply == 0 || totalBorrow >= totalSupply {
 		u = fp.WAD
 	} else {
 		var ok bool
@@ -209,28 +209,64 @@ func ComputeAdaptiveRate(
 // ComputeAccruedInterest computes compound borrow interest over dt (rounded DOWN to prevent
 // per-block ceiling griefing) and protocol fee split, clamping dormant overflows safely.
 func ComputeAccruedInterest(totalBorrowAssets uint64, borrowRatePerSecWad uint64, dt uint64, feeBps uint64) (interest uint64, feeAssets uint64, ok bool) {
+	interest, feeAssets, _, ok = ComputeAccruedInterestWithRemainder(totalBorrowAssets, borrowRatePerSecWad, dt, feeBps, 0)
+	return interest, feeAssets, ok
+}
+
+// ComputeAccruedInterestWithRemainder tracks sub-unit WAD interest remainders across
+// zero-interest periods so LastUpdate can always advance without interest erosion or
+// backdated compound bombs (CORE-C1).
+func ComputeAccruedInterestWithRemainder(totalBorrowAssets, borrowRatePerSecWad, dt, feeBps, remWad uint64) (interest, feeAssets, nextRemWad uint64, ok bool) {
 	if dt == 0 || totalBorrowAssets == 0 || borrowRatePerSecWad == 0 {
-		return 0, 0, true
+		return 0, 0, remWad, true
 	}
 	compoundU128, cOk := fp.WCompoundU128(borrowRatePerSecWad, dt)
 	if !cOk {
 		// Clamp extreme dormant rate*dt products rather than wedging market exits forever.
 		interest = totalBorrowAssets
+		nextRemWad = 0
 	} else {
-		var mOk bool
-		interest, mOk = fp.MulDivU128x64ToU64Floor(compoundU128, totalBorrowAssets, fp.WAD)
+		num, okAdd := fp.AddU64(0, remWad)
+		_ = okAdd
+		// Exact numerator = compoundU128 * totalBorrowAssets + remWad
+		// Compute step1 = compoundU128 * (totalBorrowAssets / WAD?) -> use MulDivU128x64Down is exact?
+		// Since WCompoundU128 is uint128, use 192-bit helper indirectly via compoundU128:
+		stepInt, mOk := fp.MulDivU128x64ToU64Floor(compoundU128, totalBorrowAssets, fp.WAD)
 		if !mOk {
-			// Clamp uint64 overflow on long dormant periods so repayments/withdrawals never brick.
 			interest = totalBorrowAssets
+			nextRemWad = 0
+		} else {
+			// Remainder contribution: (compoundU128 * totalBorrowAssets) mod WAD
+			// = compoundU128 * totalBorrowAssets - stepInt * WAD
+			if compoundU128.Hi == 0 {
+				full := types_v2.Mul64(compoundU128.Lo, totalBorrowAssets)
+				if withRem, ov := full.Add(fp.U128From64(num)); !ov {
+					q, rem := withRem.Div64(fp.WAD)
+					if qU64, okQ := fp.U128ToU64(q); okQ {
+						interest = qU64
+						nextRemWad = rem
+					} else {
+						interest = totalBorrowAssets
+						nextRemWad = 0
+					}
+				} else {
+					interest = stepInt
+					nextRemWad = remWad
+				}
+			} else {
+				// Large rate*dt (> 2^64 WAD): stepInt is already huge; carry remWad untouched
+				interest = stepInt
+				nextRemWad = remWad
+			}
 		}
 	}
 	if feeBps > 0 && interest > 0 {
 		feeAssets, ok = fp.MulDivDown(interest, feeBps, fp.BpsScale)
 		if !ok {
-			return 0, 0, false
+			return 0, 0, nextRemWad, false
 		}
 	}
-	return interest, feeAssets, true
+	return interest, feeAssets, nextRemWad, true
 }
 
 // ---------------------------------------------------------------- Collateral, Health & Liquidation
@@ -366,7 +402,7 @@ func LiquidationIncentiveWad(lltvBps uint64) uint64 {
 }
 
 // QuoteSeizeFromRepay converts repaid loan assets into total seized collateral (keeper + protocol reserve)
-// using Dynamic LIF, splitting 20% of the LIF bonus into the market's InsuranceReserve.
+// using Dynamic LIF, rounding strictly DOWN in favor of the borrower/protocol (MED-03 fix).
 func QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8 uint64, collDec, loanDec uint8, lltvBps uint64) (seizedTotalColl uint64, ok bool) {
 	if repaidAssets == 0 {
 		return 0, true
@@ -375,15 +411,31 @@ func QuoteSeizeFromRepay(repaidAssets, collUSD8, loanUSD8 uint64, collDec, loanD
 		return 0, false
 	}
 	lifWad := LiquidationIncentiveWad(lltvBps)
-	// Incentive value in loan units = ceil(repaidAssets * LIF / WAD)
-	var incentiveLoan uint64
-	incentiveLoan, ok = fp.MulDivUp(repaidAssets, lifWad, fp.WAD)
-	if !ok {
+	// Base scaled numerator before collUSD8 division: floor(repaidAssets * lifWad * loanUSD8 / WAD)
+	numUSD128, okM := fp.MulDivU128x64Down(types_v2.Mul64(repaidAssets, lifWad), loanUSD8, fp.WAD)
+	if !okM {
 		return 0, false
 	}
-	// Convert incentiveLoan -> collateral units: floor(incentiveLoan * loanUSD8 * 10^collDec / (collUSD8 * 10^loanDec))
-	// Reuse CollateralValueInLoan by swapping loan <-> coll!
-	return CollateralValueInLoan(incentiveLoan, loanUSD8, collUSD8, loanDec, collDec)
+	if collDec == loanDec {
+		return fp.MulDivU128x64ToU64Floor(numUSD128, 1, collUSD8)
+	}
+	if collDec > loanDec {
+		scale, okP := fp.Pow10(collDec - loanDec)
+		if !okP {
+			return 0, false
+		}
+		return fp.MulDivU128x64ToU64Floor(numUSD128, scale, collUSD8)
+	}
+	scale, okP := fp.Pow10(loanDec - collDec)
+	if !okP {
+		return 0, false
+	}
+	// Preserve nested floor identity: floor(floor(x / collUSD8) / scale) == floor(x / (collUSD8 * scale))
+	step1, ok1 := fp.MulDivU128x64Down(numUSD128, 1, collUSD8)
+	if !ok1 {
+		return 0, false
+	}
+	return fp.MulDivU128x64ToU64Floor(step1, 1, scale)
 }
 
 // SplitLiquidationBonus computes how much of repaidAssets goes to protocol InsuranceReserve
@@ -418,14 +470,16 @@ func ComputeVaultFees(totalAssetsNow, totalAssetsRef uint64, dt uint64, mgmtFeeB
 			mgmtAssets = m
 		}
 	}
-	if perfFeeBps > 0 && totalAssetsNow > totalAssetsRef+mgmtAssets {
-		netYield := totalAssetsNow - mgmtAssets - totalAssetsRef
+	refPlusMgmt, okRef := fp.AddU64(totalAssetsRef, mgmtAssets)
+	if perfFeeBps > 0 && okRef && totalAssetsNow > refPlusMgmt {
+		netYield := totalAssetsNow - refPlusMgmt
 		if p, ok := fp.MulDivDown(netYield, perfFeeBps, fp.BpsScale); ok {
 			perfAssets = p
 		}
 	}
+	totFee, okTot := fp.AddU64(mgmtAssets, perfAssets)
 	// Safety cap: total fee can never exceed totalAssetsNow
-	if mgmtAssets+perfAssets > totalAssetsNow {
+	if !okTot || totFee > totalAssetsNow {
 		return 0, 0
 	}
 	return mgmtAssets, perfAssets

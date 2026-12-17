@@ -138,13 +138,18 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 			c.markFailure(idx, time.Now())
 			continue
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRPCResponseBytes))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRPCResponseBytes+1))
 		resp.Body.Close()
 		if readErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			lastErr = readErr
+			c.markFailure(idx, time.Now())
+			continue
+		}
+		if len(raw) > maxRPCResponseBytes {
+			lastErr = fmt.Errorf("rpc %s: response exceeded %d bytes", ep, maxRPCResponseBytes)
 			c.markFailure(idx, time.Now())
 			continue
 		}
@@ -163,7 +168,13 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 			continue
 		}
 		if out.Error != nil {
-			return nil, fmt.Errorf("rpc error %d: %s %s", out.Error.Code, out.Error.Message, out.Error.Data)
+			rpcErr := fmt.Errorf("rpc error %d: %s %s", out.Error.Code, out.Error.Message, out.Error.Data)
+			if out.Error.Code <= -32000 {
+				lastErr = rpcErr
+				c.markFailure(idx, time.Now())
+				continue
+			}
+			return nil, rpcErr
 		}
 		c.markSuccess(idx)
 		return out.Result, nil

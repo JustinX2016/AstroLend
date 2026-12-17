@@ -113,9 +113,10 @@ type MarketState struct {
 	ProtocolFeeAssets  uint64 // cumulative protocol fees converted/tracked (LoanDecimals)
 	SupplyCapAssets    uint64
 	BorrowCapAssets    uint64
-	FeeBps             uint64 // Reserve cut on borrow interest (e.g. 1000 = 10%)
-	LastUpdate         int64
-	BorrowPaused       bool
+	FeeBps               uint64 // Reserve cut on borrow interest (e.g. 1000 = 10%)
+	LastUpdate           int64
+	InterestRemainderWad uint64 // sub-unit WAD remainder carried across 0-interest accruals
+	BorrowPaused         bool
 	SupplyPaused       bool
 	LiquidationPaused  bool
 	CreatedAt          int64

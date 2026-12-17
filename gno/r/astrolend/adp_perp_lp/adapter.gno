@@ -10,6 +10,7 @@ package adp_perp_lp
 
 import (
 	"chain"
+	"chain/runtime/unsafe"
 	"errors"
 	"strconv"
 	"strings"
@@ -29,16 +30,17 @@ import (
 )
 
 const (
-	DefaultInitialAdmin  = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	DefaultPerpMarkAge   = int64(300)     // max age for live open-interest mark lookup (5 min)
-	DefaultPerpNavSkewSec = int64(300)    // max cross-leg skew for ratio perp mark lookup (5 min)
-	MaxPerpNavSkewSec    = int64(1_800)   // 30m ceiling
-	DefaultSeniorHaircut = uint64(0)      // 0% extra haircut on Senior sALP (after 0.2% exit fee)
-	DefaultJuniorHaircut = uint64(200)    // 2.00% extra safety haircut on Junior ALP
-	MaxHaircutBps        = uint64(2_000)  // 20.00% ceiling
-	DefaultDepegFeedID   = "USDC/USD"
-	DefaultMinGuardUSD8  = uint64(98_500_000) // $0.985 floor
-	maxInt64             = uint64(1<<63 - 1)
+	DefaultFallbackAdminPath   = "gno.land/r/astrolend/governance"
+	DefaultGovernanceTimelock  = int64(86_400)
+	DefaultPerpMarkAge         = int64(300)   // max age for live open-interest mark lookup (5 min)
+	DefaultPerpNavSkewSec      = int64(300)   // max cross-leg skew for ratio perp mark lookup (5 min)
+	MaxPerpNavSkewSec          = int64(1_800) // 30m ceiling
+	DefaultSeniorHaircut       = uint64(0)    // 0% extra haircut on Senior sALP (after 0.2% exit fee)
+	DefaultJuniorHaircut       = uint64(500)  // 5.00% extra safety haircut on Junior ALP
+	MaxHaircutBps              = uint64(2_000) // 20.00% ceiling
+	DefaultDepegFeedID         = "USDC/USD"
+	DefaultMinGuardUSD8        = uint64(98_500_000) // $0.985 floor
+	maxInt64                   = uint64(1<<63 - 1)
 )
 
 var (
@@ -68,13 +70,23 @@ var (
 	depegGuardFeedID   string
 	minDepegGuard8     uint64
 	trackedPerpMarkets []string
+
+	hasPendingCore     bool
+	pendingCoreAddr    address
+	pendingCoreValidAt int64
+
+	hasPendingHaircuts     bool
+	pendingSeniorHaircut   uint64
+	pendingJuniorHaircut   uint64
+	pendingMarkMaxAgeSec   int64
+	pendingHaircutsValidAt int64
 )
 
 func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
-	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+	if !deployer.IsValid() || deployer == selfAddr {
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	guardian = deployer
@@ -86,6 +98,12 @@ func init(cur realm) {
 	depegGuardFeedID = DefaultDepegFeedID
 	minDepegGuard8 = DefaultMinGuardUSD8
 	trackedPerpMarkets = []string{"BTC-USD", "ETH-USD", "ATOM-USD", "GNOT-USD", "ETH-BTC", "GNOT-ATOM", "BTC-GNOT"}
+}
+
+func rejectUnexpectedSend(cur realm) {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
+		panic(types.ErrInvalidAmount)
+	}
 }
 
 func assertAdmin(cur realm) {
@@ -109,6 +127,7 @@ func DepegGuardFeedID() string  { return depegGuardFeedID }
 
 func ProposeAdmin(cur realm, candidate address) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if !candidate.IsValid() || candidate == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
@@ -117,6 +136,7 @@ func ProposeAdmin(cur realm, candidate address) {
 }
 
 func AcceptAdmin(cur realm) {
+	rejectUnexpectedSend(cur)
 	if !pendingAdmin.IsValid() || cur.Previous().Address() != pendingAdmin {
 		panic(types.ErrUnauthorized)
 	}
@@ -128,18 +148,21 @@ func AcceptAdmin(cur realm) {
 
 func CancelPendingAdmin(cur realm) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	pendingAdmin = ""
 }
 
 func SetGuardian(cur realm, g address) {
 	assertAdmin(cur)
-	if !g.IsValid() {
+	rejectUnexpectedSend(cur)
+	if !g.IsValid() || g == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	guardian = g
 }
 
 func SetPaused(cur realm, p bool) {
+	rejectUnexpectedSend(cur)
 	if !p {
 		assertAdmin(cur)
 	} else {
@@ -151,44 +174,135 @@ func SetPaused(cur realm, p bool) {
 
 func SetPerpNavSkewSec(cur realm, skewSec int64) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if skewSec < 10 || skewSec > MaxPerpNavSkewSec {
 		panic(types.ErrInvalidConfig)
 	}
 	perpNavLegSkewSec = skewSec
 }
 
+func hasEscrowedLP() bool {
+	return lp_vault.SeniorBalanceOf(selfAddr) > 0 || lp_vault.BalanceOf(selfAddr) > 0
+}
+
 func SetCoreAddress(cur realm, addr address) {
 	assertAdmin(cur)
-	if !addr.IsValid() {
+	rejectUnexpectedSend(cur)
+	if !addr.IsValid() || addr == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
-	coreAddr = addr
+	if hasEscrowedLP() {
+		panic(types.ErrInvalidConfig)
+	}
+	if addr != coreAddr {
+		panic(types.ErrTimelockNotElapsed)
+	}
+}
+
+func ProposeCoreAddress(cur realm, addr address) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !addr.IsValid() || addr == selfAddr || hasEscrowedLP() {
+		panic(types.ErrInvalidConfig)
+	}
+	hasPendingCore = true
+	pendingCoreAddr = addr
+	pendingCoreValidAt = time.Now().Unix() + DefaultGovernanceTimelock
+}
+
+func AcceptCoreAddress(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if hasEscrowedLP() {
+		panic(types.ErrInvalidConfig)
+	}
+	if !hasPendingCore || time.Now().Unix() < pendingCoreValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	coreAddr = pendingCoreAddr
+	hasPendingCore = false
+	pendingCoreAddr = ""
+}
+
+func CancelPendingCoreAddress(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	hasPendingCore = false
+	pendingCoreAddr = ""
 }
 
 func SetHaircuts(cur realm, srBps, jrBps uint64, maxMarkAgeSec int64) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if srBps > MaxHaircutBps || jrBps > MaxHaircutBps || maxMarkAgeSec <= 0 {
 		panic(types.ErrInvalidConfig)
+	}
+	if hasEscrowedLP() {
+		panic(types.ErrTimelockNotElapsed)
 	}
 	seniorHaircutBps = srBps
 	juniorHaircutBps = jrBps
 	perpMarkMaxAgeSec = maxMarkAgeSec
 }
 
+func ProposeHaircuts(cur realm, srBps, jrBps uint64, maxMarkAgeSec int64) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if srBps > MaxHaircutBps || jrBps > MaxHaircutBps || maxMarkAgeSec <= 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	hasPendingHaircuts = true
+	pendingSeniorHaircut = srBps
+	pendingJuniorHaircut = jrBps
+	pendingMarkMaxAgeSec = maxMarkAgeSec
+	pendingHaircutsValidAt = time.Now().Unix() + DefaultGovernanceTimelock
+}
+
+func AcceptHaircuts(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if !hasPendingHaircuts || time.Now().Unix() < pendingHaircutsValidAt {
+		panic(types.ErrTimelockNotElapsed)
+	}
+	seniorHaircutBps = pendingSeniorHaircut
+	juniorHaircutBps = pendingJuniorHaircut
+	perpMarkMaxAgeSec = pendingMarkMaxAgeSec
+	hasPendingHaircuts = false
+}
+
+func CancelPendingHaircuts(cur realm) {
+	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	hasPendingHaircuts = false
+}
+
 func SetDepegGuard(cur realm, guardFeedID string, minGuardUSD8 uint64) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	if guardFeedID == "" || minGuardUSD8 == 0 || minGuardUSD8 > fp.PriceScale {
+		panic(types.ErrInvalidConfig)
+	}
 	depegGuardFeedID = guardFeedID
 	minDepegGuard8 = minGuardUSD8
 }
 
 func SetTrackedMarketsCSV(cur realm, csv string) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	seen := make(map[string]bool)
 	var next []string
 	for _, part := range strings.Split(csv, ",") {
 		m := strings.TrimSpace(part)
-		if m != "" {
+		if m != "" && !seen[m] {
+			if _, _, ok := engine.GetMarket(m); !ok {
+				panic(types.ErrInvalidConfig)
+			}
+			seen[m] = true
 			next = append(next, m)
 		}
+	}
+	if len(next) == 0 || len(next) < engine.MarketCount() {
+		panic(types.ErrInvalidConfig)
 	}
 	trackedPerpMarkets = next
 }
@@ -205,6 +319,7 @@ func OracleHandle() interfaces.PriceOracle { return &perpNavOracle{} }
 // RegisterInCore registers "salp", "alp", and "perp_nav_v1" in core_v1.
 func RegisterInCore(cur realm) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	core_v1.RegisterAssetAdapter(cross(cur), "salp", SeniorAdapterHandle())
 	core_v1.RegisterAssetAdapter(cross(cur), "alp", JuniorAdapterHandle())
 	core_v1.RegisterOracle(cross(cur), "perp_nav_v1", OracleHandle())
@@ -297,9 +412,6 @@ func (a *perpLPAdapter) TransferOut(cur realm, to address, amount uint64, _ stri
 	if cur.Previous().Address() != coreAddr {
 		return types.ErrUnauthorized
 	}
-	if paused {
-		return ErrVaultPaused
-	}
 	if amount == 0 || !to.IsValid() || to == selfAddr {
 		return types.ErrInvalidAmount
 	}
@@ -315,19 +427,30 @@ func (a *perpLPAdapter) TransferOut(cur realm, to address, amount uint64, _ stri
 // ---------------------------------------------------------------- Live Perp NAV Oracle ("perp_nav_v1")
 
 func computeNetTraderUPnLUSD() (types_v2.I128, bool) {
+	return computeNetTraderUPnLUSDWithAge(perpMarkMaxAgeSec)
+}
+
+func computeNetTraderUPnLUSDWithAge(maxAgeSec int64) (types_v2.I128, bool) {
+	if len(trackedPerpMarkets) < engine.MarketCount() {
+		return types_v2.I128{}, false
+	}
+	effAge := maxAgeSec
+	if effAge <= 0 {
+		effAge = perpMarkMaxAgeSec
+	}
 	var netUPnL types_v2.I128
 	for _, mID := range trackedPerpMarkets {
 		cfg, st, ok := engine.GetMarket(mID)
 		if !ok || (st.LongSizeUSD == 0 && st.ShortSizeUSD == 0) {
 			continue
 		}
-		basePD, err := oracle_v2.GetPriceStrict(cfg.FeedID, perpMarkMaxAgeSec)
+		basePD, err := oracle_v2.GetPriceStrict(cfg.FeedID, effAge)
 		if err != nil || basePD.Price == 0 {
 			return types_v2.I128{}, false
 		}
 		markPrice := basePD.Price
 		if cfg.IsRatio() {
-			quotePD, qErr := oracle_v2.GetPriceStrict(cfg.QuoteFeedID, perpMarkMaxAgeSec)
+			quotePD, qErr := oracle_v2.GetPriceStrict(cfg.QuoteFeedID, effAge)
 			if qErr != nil || quotePD.Price == 0 {
 				return types_v2.I128{}, false
 			}
@@ -354,10 +477,10 @@ func computeNetTraderUPnLUSD() (types_v2.I128, bool) {
 	return netUPnL, true
 }
 
-func quoteTrancheBaseUSD8(isSenior bool, usdcUSD8 uint64, applyHaircutAndFee bool) (uint64, bool) {
-	burnUPnL, okU := computeNetTraderUPnLUSD()
+func quoteTrancheBaseUSD8Detailed(isSenior bool, usdcUSD8 uint64, applyHaircutAndFee bool, maxAgeSec int64) (nav uint64, oracleOk bool, zeroEquity bool) {
+	burnUPnL, okU := computeNetTraderUPnLUSDWithAge(maxAgeSec)
 	if !okU {
-		return 0, false
+		return 0, false, false
 	}
 	srEqUSD, jrEqUSD := lp_vault.TrancheEquitiesUSD(burnUPnL)
 	var eqUSD uint64
@@ -372,34 +495,56 @@ func quoteTrancheBaseUSD8(isSenior bool, usdcUSD8 uint64, applyHaircutAndFee boo
 		totSupply = lp_vault.TotalSupply()
 		haircutBps = juniorHaircutBps
 	}
-	if eqUSD == 0 || totSupply <= 0 {
-		return 0, false
+	if totSupply <= 0 {
+		return 0, true, false
+	}
+	if eqUSD == 0 {
+		return 0, true, true
 	}
 	val, ok := fp.MulDivDown(eqUSD, 1_000_000, uint64(totSupply))
-	if !ok || val == 0 {
-		return 0, false
+	if !ok {
+		return 0, false, false
+	}
+	if val == 0 {
+		return 0, true, true
 	}
 	if applyHaircutAndFee {
 		exitFeeBps := lp_vault.LPFeeBps()
 		if exitFeeBps >= fp.BpsScale {
-			return 0, false
+			return 0, true, true
 		}
 		val, ok = fp.MulDivDown(val, fp.BpsScale-exitFeeBps, fp.BpsScale)
 		if !ok {
-			return 0, false
+			return 0, false, false
 		}
 		val, ok = fp.MulDivDown(val, fp.BpsScale-haircutBps, fp.BpsScale)
-		if !ok || val == 0 {
-			return 0, false
+		if !ok {
+			return 0, false, false
+		}
+		if val == 0 {
+			return 0, true, true
 		}
 	}
 	if usdcUSD8 > 0 && usdcUSD8 < fp.PriceScale {
 		val, ok = fp.MulDivDown(val, usdcUSD8, fp.PriceScale)
-		if !ok || val == 0 {
-			return 0, false
+		if !ok {
+			return 0, false, false
+		}
+		if val == 0 {
+			return 0, true, true
 		}
 	}
-	return val, true
+	return val, true, false
+}
+
+func quoteTrancheBaseUSD8(isSenior bool, usdcUSD8 uint64, applyHaircutAndFee bool) (uint64, bool) {
+	nav, ok, zero := quoteTrancheBaseUSD8Detailed(isSenior, usdcUSD8, applyHaircutAndFee, perpMarkMaxAgeSec)
+	return nav, ok && !zero && nav > 0
+}
+
+func quoteTrancheBaseUSD8WithAge(isSenior bool, usdcUSD8 uint64, applyHaircutAndFee bool, maxAgeSec int64) (uint64, bool) {
+	nav, ok, zero := quoteTrancheBaseUSD8Detailed(isSenior, usdcUSD8, applyHaircutAndFee, maxAgeSec)
+	return nav, ok && !zero && nav > 0
 }
 
 // QuoteTrancheRawNavUSD8 returns raw gross NAV per share (1e8 USD, pre-exitFee/haircut) for buy/mint-side pricing.
@@ -407,9 +552,19 @@ func QuoteTrancheRawNavUSD8(isSenior bool, usdcUSD8 uint64) (uint64, bool) {
 	return quoteTrancheBaseUSD8(isSenior, usdcUSD8, false)
 }
 
+// QuoteTrancheRawNavUSD8WithMaxAge enforces an explicit max perp-mark staleness window (e.g. 45s for swap_desk_v2).
+func QuoteTrancheRawNavUSD8WithMaxAge(isSenior bool, usdcUSD8 uint64, maxAgeSec int64) (uint64, bool) {
+	return quoteTrancheBaseUSD8WithAge(isSenior, usdcUSD8, false, maxAgeSec)
+}
+
 // QuoteTrancheNavUSD8 returns live liquidation-adjusted NAV per share (1e8 USD per 1 sALP/ALP token).
 func QuoteTrancheNavUSD8(isSenior bool, usdcUSD8 uint64) (uint64, bool) {
 	return quoteTrancheBaseUSD8(isSenior, usdcUSD8, true)
+}
+
+// QuoteTrancheNavUSD8WithMaxAge enforces an explicit max perp-mark staleness window on sell/liquidation NAV.
+func QuoteTrancheNavUSD8WithMaxAge(isSenior bool, usdcUSD8 uint64, maxAgeSec int64) (uint64, bool) {
+	return quoteTrancheBaseUSD8WithAge(isSenior, usdcUSD8, true, maxAgeSec)
 }
 
 func isPerpFeed(feedID string) bool {
@@ -437,28 +592,61 @@ func (o *perpNavOracle) resolveGuardUSD8(cur realm, guardObs string) (uint64, bo
 	return gp, true
 }
 
-func (o *perpNavOracle) resolvePerpTrancheUSD8(cur realm, feedID, obs string) (uint64, bool) {
-	if paused {
+// parseGuardAndKeyedFeeds parses "guardObs;FEED1=obs1;FEED2=obs2" and refreshes supplied perp feeds (PRP-C2).
+func (o *perpNavOracle) parseGuardAndRefreshFeeds(cur realm, obs string) (string, bool) {
+	if !strings.Contains(obs, ";") {
+		return obs, true
+	}
+	parts := strings.Split(obs, ";")
+	guardObs := parts[0]
+	for i := 1; i < len(parts); i++ {
+		item := strings.TrimSpace(parts[i])
+		if item == "" {
+			continue
+		}
+		eq := strings.Index(item, "=")
+		if eq <= 0 || eq >= len(item)-1 {
+			return "", false
+		}
+		feed := strings.TrimSpace(item[:eq])
+		rawObs := strings.TrimSpace(item[eq+1:])
+		if feed == "" || rawObs == "" {
+			return "", false
+		}
+		if _, ok := oracle_adapter.VerifyFreshSingleFeed(cross(cur), feed, rawObs, perpMarkMaxAgeSec); !ok {
+			return "", false
+		}
+	}
+	return guardObs, true
+}
+
+// resolvePerpTrancheUSD8 keeps GetPriceUSD8 live during adapter pause (PRP-H5) and NEVER
+// returns 1 when oracleOk is false (PRP-C1). Collateral haircut applies only when applyHaircut == true.
+func (o *perpNavOracle) resolvePerpTrancheUSD8(cur realm, feedID, obs string, applyHaircut bool) (uint64, bool) {
+	guardObs, okFeeds := o.parseGuardAndRefreshFeeds(cur, obs)
+	if !okFeeds {
 		return 0, false
 	}
-	gp, gOk := o.resolveGuardUSD8(cur, obs)
+	gp, gOk := o.resolveGuardUSD8(cur, guardObs)
 	if !gOk {
 		return 0, false
 	}
 	isSenior := feedID == "SALP/USD"
-	nav, ok := QuoteTrancheNavUSD8(isSenior, gp)
-	if ok {
+	nav, oracleOk, zeroEquity := quoteTrancheBaseUSD8Detailed(isSenior, gp, applyHaircut, perpMarkMaxAgeSec)
+	if !oracleOk {
+		return 0, false
+	}
+	if nav > 0 && !zeroEquity {
 		return nav, true
 	}
-	// Under lp_vault stress (paused vault, unpaid claims queue, or zero residual equity),
-	// keep Liquidate unblocked by flooring NAV at 1e-8 USD while IsSafeMode == true blocks borrows.
+	// Only when oracleOk == true and equity is genuinely wiped out (zeroEquity) may liquidation floor at 1e-8 USD.
 	var totSup int64
 	if isSenior {
 		totSup = lp_vault.SeniorTotalSupply()
 	} else {
 		totSup = lp_vault.TotalSupply()
 	}
-	if totSup > 0 && (lp_vault.IsPaused() || lp_vault.TotalUnpaidClaimsAusdc() > lp_vault.ClaimableAusdc()) {
+	if totSup > 0 && zeroEquity {
 		return 1, true
 	}
 	return 0, false
@@ -472,7 +660,7 @@ func (o *perpNavOracle) GetPriceUSD8(cur realm, collFeedID, loanFeedID, packedOb
 
 	var collUSD8, loanUSD8 uint64
 	if isPerpFeed(collFeedID) {
-		nav, ok := o.resolvePerpTrancheUSD8(cur, collFeedID, collObs)
+		nav, ok := o.resolvePerpTrancheUSD8(cur, collFeedID, collObs, true)
 		if !ok {
 			return 0, 0, false
 		}
@@ -486,7 +674,7 @@ func (o *perpNavOracle) GetPriceUSD8(cur realm, collFeedID, loanFeedID, packedOb
 	}
 
 	if isPerpFeed(loanFeedID) {
-		nav, ok := o.resolvePerpTrancheUSD8(cur, loanFeedID, loanObs)
+		nav, ok := o.resolvePerpTrancheUSD8(cur, loanFeedID, loanObs, false)
 		if !ok {
 			return 0, 0, false
 		}
@@ -550,7 +738,7 @@ func (o *perpNavOracle) IsSafeMode(feedID string) bool {
 	if !isPerpFeed(feedID) {
 		return base.IsSafeMode(feedID)
 	}
-	if lp_vault.IsPaused() || lp_vault.TotalUnpaidClaimsAusdc() > lp_vault.ClaimableAusdc() {
+	if lp_vault.IsPaused() || lp_vault.IsCloseOnly() || engine.IsPaused() || lp_vault.TotalUnpaidClaimsAusdc() > lp_vault.ClaimableAusdc() {
 		return true
 	}
 	if depegGuardFeedID != "" {
@@ -562,10 +750,36 @@ func (o *perpNavOracle) IsSafeMode(feedID string) bool {
 			return true
 		}
 	}
+	burnUPnL, okU := computeNetTraderUPnLUSD()
+	if !okU {
+		return true
+	}
+	srEq, jrEq := lp_vault.TrancheEquitiesUSD(burnUPnL)
+	totEq := srEq + jrEq
+	if totEq == 0 {
+		return true
+	}
+	minJrBps := lp_vault.MinJuniorRatioBps()
+	if jrRatio, okR := fp.MulDivDown(jrEq, fp.BpsScale, totEq); !okR || jrRatio <= minJrBps+200 {
+		return true
+	}
 	if feedID == "SALP/USD" {
 		return lp_vault.SeniorTotalSupply() <= 0
 	}
 	return lp_vault.TotalSupply() <= 0
+}
+
+func CheckInvariants() error {
+	if !coreAddr.IsValid() || depegGuardFeedID == "" {
+		return errors.New("adp_perp_lp invariant: invalid config")
+	}
+	if len(trackedPerpMarkets) < engine.MarketCount() {
+		return errors.New("adp_perp_lp invariant: untracked perp markets")
+	}
+	if lp_vault.SeniorBalanceOf(selfAddr) < 0 || lp_vault.BalanceOf(selfAddr) < 0 {
+		return errors.New("adp_perp_lp invariant: negative lp escrow balance")
+	}
+	return nil
 }
 
 // Keep unused types_v2 import check cleanly satisfied.

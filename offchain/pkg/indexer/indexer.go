@@ -116,7 +116,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 	var degraded []string
 	var coreInv store.InvariantResult
 	if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.CoreRealm+".CheckInvariantsJSON()", &coreInv); err != nil {
-		coreInv = prev.CoreInvariant
+		coreInv = store.InvariantResult{OK: false, Error: "query_failed"}
 		degraded = append(degraded, "core_invariant")
 	}
 
@@ -134,27 +134,34 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.VaultRealm+".CheckInvariantsJSON()", &tmpVI); err == nil {
 			vaultInv = tmpVI
 		} else {
+			vaultInv = store.InvariantResult{OK: false, Error: "query_failed"}
 			degraded = append(degraded, "vault_invariant")
 		}
 	}
 
-	var regSnap store.RegistrySnapshot
+	regSnap := prev.Registry
 	if s.cfg.RegistryRealm != "" {
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.RegistryRealm+".ExportRegistryJSON()", &regSnap); err != nil {
+		var tmpReg store.RegistrySnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.RegistryRealm+".ExportRegistryJSON()", &tmpReg); err != nil {
 			s.cfg.Logger.Printf("indexer: warn registry export: %v", err)
 			degraded = append(degraded, "registry")
+		} else {
+			regSnap = tmpReg
 		}
 	}
 
-	var oraSnap store.OracleAdapterSnapshot
+	oraSnap := prev.OracleAdapter
 	if s.cfg.OracleAdapterRealm != "" {
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &oraSnap); err != nil {
+		var tmpOra store.OracleAdapterSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.OracleAdapterRealm+".ExportOracleAdapterJSON()", &tmpOra); err != nil {
 			s.cfg.Logger.Printf("indexer: warn oracle_adapter export: %v", err)
 			degraded = append(degraded, "oracle_adapter")
+		} else {
+			oraSnap = tmpOra
 		}
 	}
 
-	var porSnap oracle.PoRRealmState
+	porSnap := prev.PoR
 	if s.cfg.PoRRealm != "" {
 		raw, err := s.cfg.GnoClient.QEval(ctx, s.cfg.PoRRealm+".ExportPoRJSON()")
 		if err == nil {
@@ -172,10 +179,16 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		}
 	}
 
-	prices := map[string]oracle.PriceBundle{}
+	prices := prev.Prices
+	if prices == nil {
+		prices = map[string]oracle.PriceBundle{}
+	}
 	if s.cfg.OracleClient != nil {
 		if fetched, fErr := s.cfg.OracleClient.FetchAllPrices(ctx); fErr == nil {
 			prices = fetched
+		} else {
+			s.cfg.Logger.Printf("indexer: warn oracle fetch: %v", fErr)
+			degraded = append(degraded, "oracle_prices")
 		}
 	}
 
@@ -231,6 +244,8 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.AdpStgnotRealm+".CheckInvariantsJSON()", &tmpInv); err == nil {
 			stgnotInv = &tmpInv
 		} else {
+			failInv := store.InvariantResult{OK: false, Error: "query_failed"}
+			stgnotInv = &failInv
 			degraded = append(degraded, "adp_stgnot_invariant")
 		}
 	}
@@ -284,6 +299,8 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StoragePoolRealm+".CheckInvariantsJSON()", &spInv); err == nil {
 			storagePoolInv = &spInv
 		} else {
+			failInv := store.InvariantResult{OK: false, Error: "query_failed"}
+			storagePoolInv = &failInv
 			degraded = append(degraded, "storage_pool_invariant")
 		}
 	}
@@ -296,12 +313,17 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 			s.cfg.Logger.Printf("indexer: warn storage_vault export: %v", err)
 			degraded = append(degraded, "storage_vault")
 		} else {
+			if paginated, errL := s.fetchStorageLeasesFrom(ctx, s.cfg.StorageVaultRealm); errL == nil && len(paginated) > 0 {
+				svTmp.Leases = paginated
+			}
 			storageVaultSnap = &svTmp
 		}
 		var svInv store.InvariantResult
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageVaultRealm+".CheckInvariantsJSON()", &svInv); err == nil {
 			storageVaultInv = &svInv
 		} else {
+			failInv := store.InvariantResult{OK: false, Error: "query_failed"}
+			storageVaultInv = &failInv
 			degraded = append(degraded, "storage_vault_invariant")
 		}
 	}
@@ -320,6 +342,8 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageGrantsRealm+".CheckInvariantsJSON()", &grInv); err == nil {
 			storageGrantsInv = &grInv
 		} else {
+			failInv := store.InvariantResult{OK: false, Error: "query_failed"}
+			storageGrantsInv = &failInv
 			degraded = append(degraded, "storage_grants_invariant")
 		}
 	}
@@ -420,7 +444,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		snap := s.cfg.Store.Snapshot()
 		stale := !snap.IndexedAt.IsZero() && time.Since(snap.IndexedAt) > max(6*s.cfg.PollInterval, 3*time.Minute)
-		healthy := !(s.pollsOK.Load() == 0 && s.pollsFail.Load() > 0) && !stale
+		critDegraded := hasCriticalDegraded(snap.DegradedSubsystems)
+		healthy := !snap.IndexedAt.IsZero() && !(s.pollsOK.Load() == 0 && s.pollsFail.Load() > 0) && !stale && !critDegraded
 		statusStr := "ok"
 		code := http.StatusOK
 		if !healthy {
@@ -428,13 +453,14 @@ func (s *Service) Handler() http.Handler {
 			code = http.StatusServiceUnavailable
 		}
 		s.writeJSON(w, code, map[string]any{
-			"status":       statusStr,
-			"chain_id":     snap.ChainID,
-			"block_height": snap.BlockHeight,
-			"indexed_at":   snap.IndexedAt,
-			"polls_ok":     s.pollsOK.Load(),
-			"polls_fail":   s.pollsFail.Load(),
-			"last_error":   s.lastErr.Load(),
+			"status":              statusStr,
+			"chain_id":            snap.ChainID,
+			"block_height":        snap.BlockHeight,
+			"indexed_at":          snap.IndexedAt,
+			"polls_ok":            s.pollsOK.Load(),
+			"polls_fail":          s.pollsFail.Load(),
+			"degraded_subsystems": snap.DegradedSubsystems,
+			"last_error":          s.lastErr.Load(),
 		})
 	})
 	mux.HandleFunc("/v1/overview", func(w http.ResponseWriter, r *http.Request) {
@@ -514,6 +540,18 @@ func (s *Service) Handler() http.Handler {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid market or user parameter"})
 			return
 		}
+		snap := s.cfg.Store.Snapshot()
+		knownMkt := false
+		for _, m := range snap.Markets {
+			if m.MarketID == mkt {
+				knownMkt = true
+				break
+			}
+		}
+		if !knownMkt {
+			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "market not found"})
+			return
+		}
 		cacheKey := mkt + "|" + usr
 		s.posMu.Lock()
 		if entry, ok := s.posCache[cacheKey]; ok && time.Since(entry.at) < 5*time.Second {
@@ -534,12 +572,23 @@ func (s *Service) Handler() http.Handler {
 		var pos store.UserPositionSnapshot
 		expr := fmt.Sprintf(`%s.ExportPositionJSON(%q, %q)`, s.cfg.CoreRealm, mkt, usr)
 		if err := s.cfg.GnoClient.QEvalJSON(r.Context(), expr, &pos); err != nil {
-			s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			s.cfg.Logger.Printf("indexer: position query (%s, %s) error: %v", mkt, usr, err)
+			s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "upstream query unavailable"})
 			return
 		}
 		s.posMu.Lock()
-		if len(s.posCache) > 512 {
-			clear(s.posCache)
+		if len(s.posCache) >= 512 {
+			oldestKey := ""
+			var oldestTime time.Time
+			for k, v := range s.posCache {
+				if oldestKey == "" || v.at.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.at
+				}
+			}
+			if oldestKey != "" {
+				delete(s.posCache, oldestKey)
+			}
 		}
 		s.posCache[cacheKey] = cachedPos{data: pos, at: time.Now()}
 		s.posMu.Unlock()
@@ -636,4 +685,33 @@ func computeVaultApyBps(v store.VaultSnapshot, supplyApyByMkt map[string]uint64)
 		return afterPerf - v.MgmtFeeBps
 	}
 	return 0
+}
+
+func (s *Service) fetchStorageLeasesFrom(ctx context.Context, realmPath string) ([]store.StorageLeaseSummary, error) {
+	if realmPath == "" {
+		return nil, nil
+	}
+	var all []store.StorageLeaseSummary
+	for offset := 0; ; {
+		var page store.PaginatedLeasesResponse
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf("%s.ExportLeasesJSON(%d, 50)", realmPath, offset), &page); err != nil {
+			return all, err
+		}
+		all = append(all, page.Leases...)
+		if len(page.Leases) == 0 || len(all) >= page.Total {
+			break
+		}
+		offset += len(page.Leases)
+	}
+	return all, nil
+}
+
+func hasCriticalDegraded(degraded []string) bool {
+	for _, d := range degraded {
+		switch d {
+		case "core_invariant", "vault", "vault_invariant", "oracle_adapter", "por":
+			return true
+		}
+	}
+	return false
 }

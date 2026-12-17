@@ -11,6 +11,7 @@ package ttl_demo_v2
 
 import (
 	"chain"
+	"chain/runtime/unsafe"
 	"strconv"
 	"strings"
 	"time"
@@ -23,12 +24,12 @@ import (
 )
 
 const (
-	DefaultInitialAdmin = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
-	DefaultPostFeeAusd  uint64 = 200_000    // 0.20 aUSD anti-spam rent contribution
-	MaxPostFeeAusd      uint64 = 10_000_000 // $10.00 hard cap
-	MaxCategoryLen             = 32
-	MaxTitleLen                = 80
-	MaxPayloadLen              = 2_048
+	DefaultFallbackAdminPath = "gno.land/r/astrolend/governance"
+	DefaultPostFeeAusd       uint64 = 200_000    // 0.20 aUSD anti-spam rent contribution
+	MaxPostFeeAusd           uint64 = 10_000_000 // $10.00 hard cap
+	MaxCategoryLen                  = 32
+	MaxTitleLen                     = 80
+	MaxPayloadLen                   = 2_048
 )
 
 type boardPrunable struct{}
@@ -61,10 +62,16 @@ func init(cur realm) {
 	selfAddr = cur.Address()
 	deployer := cur.Previous().Address()
 	if !deployer.IsValid() {
-		deployer = DefaultInitialAdmin
+		deployer = chain.PackageAddress(DefaultFallbackAdminPath)
 	}
 	admin = deployer
 	store = ttl_v2.NewStore(300, 30*86_400)
+}
+
+func rejectUnexpectedSend(cur realm) {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
+		panic(types.ErrInvalidAmount)
+	}
 }
 
 func Address() address                { return selfAddr }
@@ -90,13 +97,15 @@ func padPostID(id uint64) string {
 
 func ProposeAdmin(cur realm, candidate address) {
 	assertAdmin(cur)
-	if !candidate.IsValid() {
+	rejectUnexpectedSend(cur)
+	if !candidate.IsValid() || candidate == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
 	pendingAdmin = candidate
 }
 
 func AcceptAdmin(cur realm) {
+	rejectUnexpectedSend(cur)
 	if !pendingAdmin.IsValid() || cur.Previous().Address() != pendingAdmin {
 		panic(types.ErrUnauthorized)
 	}
@@ -106,6 +115,7 @@ func AcceptAdmin(cur realm) {
 
 func SetPostFeeAusd(cur realm, feeAusd uint64) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if feeAusd > MaxPostFeeAusd {
 		panic(types.ErrInvalidConfig)
 	}
@@ -117,6 +127,7 @@ func SetPostFeeAusd(cur realm, feeAusd uint64) {
 // and forwards any pre-collected posting fees into lease rent escrow.
 func BindToLease(cur realm, leaseID uint64) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	storage_pool_v2.BindPrunable(cross(cur), leaseID, PrunableHandle())
 	boundLeaseID = leaseID
 	if unroutedFeesAusd > 0 && leaseID > 0 {
@@ -134,14 +145,19 @@ func BindToStoragePool(cur realm, leaseID uint64) {
 
 func UnbindLease(cur realm) {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
+	// Clear local lease binding cleanly; caller can also detach on storage_pool_v2 if needed.
 	if boundLeaseID > 0 && storage_pool_v2.IsLeaseActive(boundLeaseID) {
-		storage_pool_v2.UnbindPrunable(cross(cur), boundLeaseID)
+		revive(func() {
+			storage_pool_v2.UnbindPrunable(cross(cur), boundLeaseID)
+		})
 	}
 	boundLeaseID = 0
 }
 
 func WithdrawUnroutedFees(cur realm, to address) uint64 {
 	assertAdmin(cur)
+	rejectUnexpectedSend(cur)
 	if !to.IsValid() || to == selfAddr {
 		panic(types.ErrInvalidConfig)
 	}
@@ -157,6 +173,7 @@ func WithdrawUnroutedFees(cur realm, to address) uint64 {
 // PostEphemeral collects postFeeAusd (forwarded directly into the bound storage lease's
 // rent/bounty escrow) and stores an expiring bulletin/order/session entry on-chain.
 func PostEphemeral(cur realm, category, title, payload string, ttlSec int64) string {
+	rejectUnexpectedSend(cur)
 	if category == "" || len(category) > MaxCategoryLen || title == "" || len(title) > MaxTitleLen || len(payload) > MaxPayloadLen {
 		panic(types.ErrInvalidConfig)
 	}
@@ -204,6 +221,7 @@ func PostEphemeral(cur realm, category, title, payload string, ttlSec int64) str
 
 // PruneExpired physically deletes up to maxItems expired AVL entries (bytes_delta < 0).
 func PruneExpired(cur realm, maxItems int) (prunedCount uint64, freedBytes uint64) {
+	rejectUnexpectedSend(cur)
 	prunedCount, freedBytes = store.Prune(maxItems, time.Now().Unix())
 	if prunedCount > 0 {
 		chain.Emit(

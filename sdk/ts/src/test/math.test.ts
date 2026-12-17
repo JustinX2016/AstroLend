@@ -4,6 +4,7 @@ import {
   WAD,
   collateralValueInLoan,
   formatUnits,
+  formatUnitsPlain,
   healthFactorWad,
   liquidationIncentiveWad,
   liquidationPriceUsd8,
@@ -65,6 +66,10 @@ test("health factor, dynamic LIF & liquidation price", () => {
 
   assert.equal(parseUnits("12.345", 6), 12_345_000n);
   assert.equal(formatUnits(12_345_000n, 6, 3), "12.345");
+  assert.equal(formatUnitsPlain(1_234_560_000n, 6, 4), "1234.56");
+  assert.equal(parseUnits("1,000.25", 6), 1_000_250_000n);
+  assert.throws(() => parseUnits("1,5", 6));
+  assert.throws(() => parseUnits("10,25", 6));
 });
 
 test("quoteDeleverage close_to_ausd and keep_collateral modes", () => {

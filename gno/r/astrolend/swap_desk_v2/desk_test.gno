@@ -96,6 +96,12 @@ func TestSwapDeskQuotesSwapsAndInvariants(cur realm, t *testing.T) {
 	}); rEmptyObs == nil {
 		t.Fatal("expected empty packedObs swap to panic ErrStalePrice")
 	}
+	// LOW-02: Reject "||" left-hand empty observation bypass
+	if rPipeObs := revive(func() {
+		SwapAusdToAsset(cross(cur), "ugnot", 100_000_000, 1, "||"+testGnot200)
+	}); rPipeObs == nil {
+		t.Fatal("LOW-02 regression: || left-empty packedObs must panic ErrStalePrice")
+	}
 
 	gnotOut := SwapAusdToAsset(cross(cur), "ugnot", 1_000_000_000, 498_000_000, testGnot200+"||"+testGnot200)
 	if gnotOut != 499_000_000 {

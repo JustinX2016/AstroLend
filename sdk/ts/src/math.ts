@@ -422,9 +422,26 @@ export function formatUnits(amount: bigint, decimals: number, maxFrac = 4): stri
   return trimmed ? `${neg ? "-" : ""}${wStr}.${trimmed}` : `${neg ? "-" : ""}${wStr}`;
 }
 
+export function formatUnitsPlain(amount: bigint, decimals: number, maxFrac = decimals): string {
+  const neg = amount < 0n;
+  const abs = neg ? -amount : amount;
+  const base = pow10(decimals);
+  const whole = abs / base;
+  const frac = abs % base;
+  if (maxFrac === 0 || frac === 0n) return `${neg ? "-" : ""}${whole.toString()}`;
+  const fullFrac = frac.toString().padStart(decimals, "0");
+  const trimmed = fullFrac.slice(0, maxFrac).replace(/0+$/, "");
+  const wStr = whole.toString();
+  return trimmed ? `${neg ? "-" : ""}${wStr}.${trimmed}` : `${neg ? "-" : ""}${wStr}`;
+}
+
 export function parseUnits(text: string, decimals: number): bigint {
-  const clean = text.trim().replace(/,/g, "");
-  if (!clean) return 0n;
+  const trimmed = text.trim();
+  if (!trimmed) return 0n;
+  if (trimmed.includes(",") && !/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`ambiguous comma format in decimal amount: "${text}"`);
+  }
+  const clean = trimmed.replace(/,/g, "");
   if (!/^\d+(\.\d+)?$/.test(clean)) throw new RangeError(`invalid decimal amount: "${text}"`);
   const [wPart, fPart = ""] = clean.split(".");
   if (fPart.length > decimals) {
