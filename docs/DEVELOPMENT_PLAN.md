@@ -1,180 +1,141 @@
-# Kế Hoạch Phát Triển & Mô Hình Kinh Tế Thương Mại: AstroLend
+# AstroLend & Gno Storage Market — Development Plan & Economic Model
 
-> **Kiến trúc chuẩn:** 3 Tầng Mô-đun (theo [astrolend_technical_spec.md](file:///C:/Users/Hi/.gemini/antigravity/brain/b3026923-3da9-4f3a-a0a4-e03b006917ce/astrolend_technical_spec.md))  
-> **Repository đề xuất:** `C:\Users\Hi\AstroLend` (đồng bộ chuẩn `AstroPerpetual` / `AstroUSD`)  
-> **Hạ tầng triển khai:** Gno.land `onyx-1` (Testnet) $\to$ `gnoland-1` (Mainnet) & VPS `104.238.176.108`
-
----
-
-## 1. Mô Hình Kinh Tế Thương Mại & Ma Trận Rủi Ro Thị Trường
-
-### 1.1 Ma trận Thông số Rủi ro từng Thị trường (Pha 1 $\to$ Pha 3)
-
-| Pha | Thị trường (`Coll / Loan`) | LLTV | Dynamic LIF (Tổng phạt) | Reserve Factor (`FeeBps`) | Oracle Feed (`oracle_v2`) | PoR Guard (`por_v2`) | Trần nợ khởi điểm (`BorrowCap`) | Hàng rào chống lây lan |
-| :---: | :--- | :---: | :---: | :---: | :--- | :--- | :---: | :--- |
-| **Pha 1** | **`wETH / aUSD`** | `82.00%` | `5.71%` | `10%` (`1000`) | `ETH/USD` | `WETH_BRIDGE` | `\$250,000` | Khóa vay ngay nếu `WETH_BRIDGE` tụt dự trữ `<100%` |
-| **Pha 1** | **`GNOT / aUSD`** | `75.00%` | `8.11%` | `10%` (`1000`) | `GNOT/USD` | — | `\$150,000` | Bắt buộc Pull Oracle tươi `<= 60s` + Deviation Guard |
-| **Pha 1** | **`aUSD / GNOT`** | `75.00%` | `8.11%` | `12%` (`1200`) | `AUSD/USD` (hoặc Fixed+Guard) | `IBCUSDC_BRIDGE` (nếu qua PSM) | `\$100,000` | Cấm dùng `aUSD` thế chấp vay chính `aUSD`; hỗ trợ bán khống `GNOT` |
-| **Pha 2** | **`sALP / aUSD`** (Senior Perp LP) | `70.00%` | `9.89%` | `12%` (`1200`) | `sALP NAV` + Haircut `10%` | — | `\$150,000` (hoặc `<=15%` TVL Vault) | Kiểm tra hết cooldown 15 phút của `lp_vault` trước khi thế chấp |
-| **Pha 2** | **`ALP / aUSD`** (Junior Perp LP) | `60.00%` | `13.64%` | `15%` (`1500`) | `ALP NAV` + Haircut `15%` | — | `\$75,000` (hoặc `<=10%` TVL Vault) | Hạn chế rủi ro trader thắng đột biến trên Perp |
-| **Pha 3** | **`AstroLock LP / aUSD`** | `40.00%` | `15.00%` | `15%` (`1500`) | `GnoSwap TWAP` + `oracle_v2` | — | `\$50,000` | Chỉ duyệt cặp blue-chip (`GNOT/aUSD`); thanh lý chuyển quyền Lock, **không phá khóa** |
-
-### 1.2 Mô hình Doanh thu Thương mại Đa tầng (100% Real Yield)
-
-| Nguồn thu | Tầng phát sinh | Mức phí đề xuất | Cơ chế thu tự động | Phân bổ |
-| :--- | :--- | :---: | :--- | :--- |
-| **1. Protocol Reserve Cut** | Tầng 1 (`core_v1`) | **`10%–15%`** lãi vay | Mint Supply Shares tự động mỗi lần tích lũy lãi | `70%` Protocol Treasury + `30%` Insurance Reserve của market |
-| **2. Liquidation Protocol Split** | Tầng 1 (`core_v1`) | **`20%`** của phần thưởng LIF (`1.1%–3.0%` tài sản thu giữ) | Cộng thẳng vào `InsuranceReserve` của market bị thanh lý | `100%` bù lớp đệm bảo hiểm nợ xấu |
-| **3. Flash-Loan Fee** | Tầng 1 (`core_v1`) | **`0.05%`** (5 bps) trên vốn vay nhanh | Thu trực tiếp vào Treasury / Supply Pool trong cùng Tx | `50%` Lenders + `50%` Protocol Treasury |
-| **4. Flagship Vault Fees** | Tầng 3 (`vault_v1` — `Astro aUSD Prime`) | **`10%`** Performance Fee + **`0.5%/năm`** Management Fee | Mint `alAUSD` fee shares định kỳ từ lãi ròng | `100%` AstroTeam Treasury |
-| **5. B2B White-Label Vaults** | Tầng 3 (Vault Factory cho DAO / Dự án ngoài) | Setup Fee + **`20%` Platform Cut** trên Curator Fee | Cấu hình cứng trong Factory lúc tạo Vault | `80%` External Curator + `20%` AstroTeam |
-| **6. Self-Repaying LP Origination** | Tầng 2 (`adp_astrolock`) | **`0.5%`** Origination Fee + **`10%`** trên LP fees thu hộ | Thu khi mở khoản vay / gọi `CollectLPFees` | `100%` AstroTeam Treasury |
-| **7. 1-Click Leverage Router** | Tầng 3 (`router_v1`) | **`0.05%–0.10%`** Execution Fee | Trích trên khối lượng giao dịch looping | `100%` AstroTeam Treasury |
-| **8. In-House Keeper Liquidation** | Off-chain (`astrolend-keeper`) | **`80%`** phần thưởng LIF (`4.6%–12.0%`) | Bot của AstroTeam tự cạnh tranh thanh lý | Bù 100% chi phí VPS, RPC, Oracle Relayer |
-
-#### Ước tính Kinh tế Đơn vị (Unit Economics Tham khảo)
-Giả định tỷ lệ sử dụng vốn trung bình $u = 75\%$, lãi suất vay bình quân $8\%/\text{năm}$ ($\text{Doanh thu lãi gộp} = \text{TVL} \times 75\% \times 8\% = 6\%\text{ TVL}/\text{năm}$), sử dụng Flagship Vault (`10%` Protocol Reserve Cut + `10%` Performance Fee + `0.5%` Management Fee):
-- **Tại quy mô `\$1,000,000` TVL:**
-  - Lãi trả cho người gửi: `~\$48,600/năm` ($\approx 4.86\%\text{ APY}$ thực).
-  - Doanh thu định kỳ AstroTeam (Reserve + Vault Fees, chưa tính Liquidation & Flash-Loan): **`~\$16,400/năm`** (dư chi phí hạ tầng VPS & RPC).
-- **Tại quy mô `\$10,000,000` TVL:**
-  - Doanh thu định kỳ (Reserve + Vault Fees): **`~\$164,000/năm`**.
-  - Cộng ước tính Liquidation Split + Flash-Loan + B2B Curators (`~\$30k–\$60k/năm`): **`~\$195,000–\$225,000/năm`**.
-- **Tại quy mô `\$50,000,000` TVL:**
-  - Doanh thu tổng hợp hệ thống: **`~\$950,000–\$1,150,000/năm`**, biến `aUSD` + `AstroLend` + `AstroPerp` thành tổ hợp sinh dòng tiền thực hàng đầu trên Gno.land.
-
-### 1.3 Quản trị Quyền hạn (Two-Tier + Timelock Separation)
-- **Tầng 1 (`core_v1`):** `Admin` chuyển về Multisig / Timelock 48h (chỉ chỉnh `FeeBps`, `SupplyCap`, `BorrowCap`, whitelist adapter). **`Guardian`** chỉ có 2 quyền phòng thủ: bật `BorrowPaused`/`SupplyPaused` và **không** được phép tắt `Liquidation` hay chạm vào tiền ký quỹ.
-- **Tầng 3 (`vault_v1`):** Tách 4 vai trò riêng biệt: `Owner` (nâng cấp/cài đặt Timelock), `Curator` (quản lý danh sách market & `Cap` qua Timelock 24h–72h), `Allocator` (cân bằng vốn qua `Reallocate` giữa các market đã duyệt mà không vượt `Cap`), `Guardian` (hủy pending tx xấu hoặc gọi `EmergencyDeallocate` tức thì).
+> **Architecture:** 3-Layer Modular Isolated Lending + 4-Layer Gno Storage Market  
+> **Networks:** Gno.land Mainnet Beta (`gnoland-1`) & Onyx Testnet (`onyx-1`)  
+> **Document Version:** `v2.0`
 
 ---
 
-## 2. Cấu Trúc Repository & Hạ Tầng Dùng Chung
+## 1. Market Risk Matrix & Real-Yield Commercial Model
 
-### 2.1 Cấu trúc Thư mục `C:\Users\Hi\AstroLend` (Chuẩn hóa theo `AstroUSD` & `AstroPerpetual`)
+### 1.1 Isolated Market Risk Parameter Matrix
+
+| Collateral / Loan Pair | LLTV | Dynamic LIF Total Incentive | Reserve Factor (`FeeBps`) | Oracle Feed (`oracle_v2`) | PoR Guard (`por_v2`) | Contagion Firewall |
+| :--- | :---: | :---: | :---: | :--- | :--- | :--- |
+| **`stGNOT / aUSD`** | `78.00%` | `7.07%` | `10%` (`1000`) | `STGNOT/USD` (`GNOT/USD` × `stGNOT NAV`) | — | Self-repaying storage vault receipt collateral; isolated borrow cap |
+| **`GNOT / aUSD`** | `75.00%` | `8.11%` | `10%` (`1000`) | `GNOT/USD` | — | Pull oracle freshness + deviation check |
+| **`wETH / aUSD`** | `82.00%` | `5.71%` | `10%` (`1000`) | `ETH/USD` | `WETH_BRIDGE` | Reverts borrows immediately if bridge backing drops `< 100%` |
+| **`aUSD / GNOT`** | `75.00%` | `8.11%` | `12%` (`1200`) | `AUSD/USD` (`$1.00` peg + depeg guard) | `IBCUSDC_BRIDGE` | Prohibits self-collateralized `aUSD/aUSD` loops |
+| **`sALP / aUSD`** *(Senior Perp LP)* | `70.00%` | `9.89%` | `12%` (`1200`) | `perp_nav_v1` + `10%` Haircut | — | Enforces `lp_vault` 15-minute withdrawal cooldown on deposit |
+| **`ALP / aUSD`** *(Junior Perp LP)* | `60.00%` | `13.64%` | `15%` (`1500`) | `perp_nav_v1` + `15%` Haircut | — | Tighter borrow cap protecting lenders against Perp trader PnL spikes |
+| **`ALLP / aUSD`** *(AstroLock LP, Onyx-1)* | `40.00%` | `15.00%` *(capped)* | `15%` (`1500`) | Fair-LP `128-bit` geometric mean + `15%` Haircut | — | Non-destructive liquidation transfers Lock NFT ownership without unlocking DEX LP |
+
+### 1.2 Multi-Stream Real-Yield Commercial Model (Zero Inflationary Emissions)
+
+All protocol revenue streams derive directly from real on-chain demand across Gno Storage Market and AstroLend Lending:
+
+| Revenue Stream | Layer / Realm | Mechanism & Fee Structure | Allocation |
+| :--- | :--- | :--- | :--- |
+| **1. Storage Lease Fees** | Storage Market (`storage_vault_v2`) | Recurring `aUSD` / `GNOT` rent charged to enrolled dApps sponsoring on-chain state | Accrues predominantly to `stGNOT` depositors + transparent protocol treasury cut |
+| **2. Storage Grants & Credit Spreads** | Storage Market (`storage_grants_v2`) | Program administration & credit sponsorship spreads on funded ecosystem storage grants | Protocol Treasury & Storage Vault yield boost |
+| **3. Dutch-Auction Sweeper Efficiency** | Storage Market (`bounty_dutch_v2`) | Competitive Dutch-auction pricing reclaims expired Storage Deposits at minimum viable bounty cost | Unlocked GNOT returns directly to `storage_vault_v2` NAV |
+| **4. Isolated Lending Reserve Cut** | Lending Core (`core_v1`) | `10%–15%` reserve cut minted as supply shares on borrower interest accrual | Split between Protocol Treasury & per-market `InsuranceReserve` |
+| **5. Liquidation Insurance Split** | Lending Core (`core_v1`) | `20%` of Dynamic LIF (`1.14%–3.00%` of seized collateral) | `100%` added to the liquidated market's `InsuranceReserve` |
+| **6. Flash-Loan & Atomic Router Fees** | Core & Router (`core_v1`, `router_v3`, `swap_desk_v2`) | `0.05%` flash-loan fee + slippage-bounded `20 bps` swap-desk spread | Split between market lenders and Protocol Treasury |
+| **7. Prime Vault & B2B White-Label Vaults** | Curated Vaults (`vault_v2`) | `0.5%` annual management fee + `10%` performance fee strictly on net realized yield (`80%` Curator / `20%` Platform on B2B vaults) | Vault Curators & Protocol Treasury |
+
+### 1.3 Governance & Timelock Separation
+
+- **Isolated Core (`core_v1`):** `Admin` governs `FeeBps`, caps, and allowlisted adapters behind multisig/timelock control. `Guardian` can pause new `Supply` or `Borrow` during emergencies, but **cannot** pause `Repay`, disable `Liquidate`, or access user escrow balances.
+- **Curated Vault (`vault_v2`):** Separates `Owner`, `Curator` (adds markets or raises caps only after a `24h–72h` Timelock), `Allocator` (rebalances liquidity strictly within approved market caps), and `Guardian` (instant `0s` `EmergencyDeallocate` or cap reduction).
+- **Storage Market (`storage_vault_v2`, `storage_grants_v2`, `bounty_dutch_v2`):** Bounded lease/grant caps and capped Dutch-auction reward curves prevent unconstrained parameter changes.
+
+---
+
+## 2. Repository Structure & Shared Off-Chain Infrastructure
+
+### 2.1 Repository Layout
 
 ```text
 AstroLend/
 ├── gno/
 │   ├── gnowork.toml
 │   ├── p/astrolend/
-│   │   ├── fp/                   # U128/I128, MulDivUp/Down, WExp (Cody-Waite + Taylor)
+│   │   ├── fp/                   # Deterministic U128/I128, MulDivUp/Down, WExp
 │   │   ├── types/                # MarketID SHA256, MarketParams, MarketState, Errors
 │   │   ├── interfaces/           # AssetAdapter, IRM, PriceOracle, FlashLoanReceiver
-│   │   └── math/                 # VirtualShares, AdaptiveIRM pure math, Dynamic LIF, HF
+│   │   ├── math/                 # VirtualShares, Adaptive IRM math, Dynamic LIF, HF
+│   │   ├── ttl_v2/               # Reusable Expiring State (TTL) pure package
+│   │   └── storage_if/           # Storage Vault, Lease & Sweeper interfaces
 │   ├── r/astrolend/
-│   │   ├── oracle_adapter/       # Nối astrooracle/oracle_v2 + por_v2 Circuit Breaker
-│   │   ├── irm_adaptive/         # Stateful Adaptive Curve IRM (rateAtTarget per MarketID)
-│   │   ├── adp_ugnot/            # Native coin custody adapter (ugnot)
-│   │   ├── adp_grc20/            # Fungible GRC-20 adapter (aUSD, wETH, ibcUSDC)
-│   │   ├── core_v1/              # Immutable Core (Market, Supply/Borrow, Liquidate, FlashLoan)
-│   │   ├── registry/             # Version registry, LLTV/IRM/Oracle whitelist
-│   │   ├── vault_v1/             # Curated Vault (alAUSD shares, Timelock, Dual Fee) [Pha 2]
-│   │   ├── adp_perp_lp/          # AstroPerpetual sALP / ALP Collateral Adapter [Pha 2]
-│   │   ├── adp_astrolock/        # AstroLock LP Lock NFT Self-Repaying Adapter [Pha 3]
-│   │   └── router_v1/            # 1-Click Leverage / Looping Router [Pha 3]
-│   ├── p/astrooracle/            # Sync từ ../AstroOracle (types_v2, verifier_v2, ringbuf_v2)
-│   └── r/astrooracle/            # Mirror cho local gno test
-├── offchain/                     # Pure Go stdlib (CGO_ENABLED=0, zero third-party deps)
+│   │   ├── core_v1/              # Immutable Isolated Lending Core
+│   │   ├── irm_adaptive/         # Stateful Adaptive Curve IRM (90% target)
+│   │   ├── oracle_adapter/       # AstroOracle oracle_v2 + por_v2 Circuit Breaker
+│   │   ├── adp_perp_lp/          # AstroPerp v2 LP tranche collateral adapter
+│   │   ├── adp_stgnot_v2/        # stGNOT self-repaying collateral adapter
+│   │   ├── adp_astrolock_v2/     # AstroLock LP NFT adapter (Onyx-1)
+│   │   ├── swap_desk_v2/         # Slippage-bounded swap desk
+│   │   ├── registry/             # Active market & adapter allowlist registry
+│   │   ├── vault_v2/             # Prime Curated Yield Vault (Asymmetric Timelock)
+│   │   ├── router_v3/            # 1-Click Atomic Loop & Reverse-Unwind router
+│   │   ├── storage_vault_v2/     # Liquid Storage Vault (stGNOT GRC-20 & leases)
+│   │   ├── bounty_dutch_v2/      # Dutch-auction TTL sweeper bounty controller
+│   │   ├── storage_grants_v2/    # dApp Storage Deposit grant & credit lines
+│   │   └── storage_registry/     # Enrolled dApp & TTL realm registry
+│   └── p|r/astrooracle|ausd|astroperp/  # Local mirrors for deterministic `gno test`
+├── offchain/                     # Pure Go stdlib services (CGO_ENABLED=0)
 │   ├── cmd/
-│   │   ├── astrolend-indexer/    # REST API + Gno event/block sync
-│   │   ├── astrolend-keeper/     # AccrueInterest + Auto-Liquidate với AstroOracle fresh obs
-│   │   └── astrolend-solvency/   # Stateless invariant + Escrow + PoR digest monitor
-│   └── pkg/{gno, oracle, store, mathfuzz, indexer, keeper, solvency}
-├── sdk/ts/                       # Zero-dependency TypeScript SDK + Adena 1-popup manifest builders
-├── web/                          # React 19 + Vite + Adena Wallet (White & Astro Blue UI, đa ngôn ngữ EN/VI/ZH/TR)
+│   │   ├── astrolend-indexer/    # REST snapshot indexer (/api/indexer/v1/overview)
+│   │   ├── astrolend-keeper/     # Interest accrual, liquidations & TTL Dutch sweeping
+│   │   └── astrolend-solvency/   # Continuous invariant & PoR prover (/api/solvency/solvency)
+│   ├── pkg/{gno, oracle, store, mathfuzz, indexer, keeper, solvency}
+│   └── deploy/                   # Systemd unit files, nginx configs & watchdog script
+├── sdk/ts/                       # Zero-dependency TypeScript SDK (@astrolend/sdk)
+├── web/                          # React + Vite + Adena dApp (EN / VI / ZH / TR)
+├── video/                        # Remotion 4 procedural motion-graphics promo video
 ├── scripts/
-│   ├── sync-astrooracle.ps1      # Đồng bộ AstroOracle v2 + por_v2 mirrors
-│   ├── deploy-onyx.ps1           # Stage DAG Levels 1–4, test, deploy & -Bootstrap lên onyx-1
-│   └── build-vps.ps1             # Cross-compile static linux/amd64 binaries
+│   ├── deploy-onyx.ps1           # Stage, test, deploy & bootstrap on onyx-1
+│   ├── deploy-mainnet.ps1        # CheckGPAS, stage, deploy & bootstrap on gnoland-1
+│   └── build-vps.ps1             # Cross-compile static linux/amd64 service binaries
 └── docs/
-    ├── ARCHITECTURE.md
-    ├── RISK_AND_ECONOMICS.md
-    └── SECURITY_CHECKLIST.md
+    ├── TECHNICAL_SPEC.md
+    ├── DEVELOPMENT_PLAN.md
+    └── gno-storage-market-core-innovation.png
 ```
 
-### 2.2 Hạ tầng Dùng chung trên VPS `104.238.176.108`
+### 2.2 Shared Off-Chain Service Architecture
 
-Tận dụng máy chủ hiện có để chi phí hạ tầng tăng thêm gần như **0 USD**:
-
-| Dịch vụ | Port nội bộ VPS | Nguồn dữ liệu / Kết nối | Trạng thái |
-| :--- | :---: | :--- | :--- |
-| `astrooracle-api` (hiện có) | `:8791` | Pull-API `http://127.0.0.1:8791/api/pull` | Đang chạy |
-| `ausd-keeper / indexer / solvency` (hiện có) | `:8191–:8193` | `ausd_v3` trên `onyx-1` | Đang chạy |
-| **`astrolend-keeper`** (mới) | **`:8194`** | Dùng lại RPC + `127.0.0.1:8791/api/pull` | Pha 1 |
-| **`astrolend-indexer`** (mới) | **`:8195`** | Phục vụ Web dApp tại `lend.astroteam.site` | Pha 1 |
-| **`astrolend-solvency`** (mới) | **`:8196`** | Giám sát 7 invariants + `por_v2` health | Pha 1 |
+| Service | Local Bind Port | Role & Upstream Source |
+| :--- | :---: | :--- |
+| `astrooracle-api` | `:8791` | Local signed oracle Pull-API (`http://127.0.0.1:8791/api/pull`) |
+| `astrolend-keeper` | `:8194` | Autonomous block keeper (`AccrueInterest`, liquidations, and expired TTL sweeps) |
+| `astrolend-indexer` | `:8195` | Consolidated JSON snapshot API powering [lend.astroteam.site](https://lend.astroteam.site) |
+| `astrolend-solvency` | `:8196` | Real-time core, vault, swap-desk, storage-vault & `por_v2` invariant verifier |
 
 ---
 
-## 3. Lộ Trình Phát Triển 3 Pha & 10 Milestones Chi Tiết
+## 3. Execution Status & Mainnet Roadmap
 
 ```mermaid
 flowchart LR
-    subgraph P1["PHA 1: MVP Core & Onyx Live (Tuần 1–3)"]
-        M1["M1: p/astrolend Math & 128-bit Fuzz"] --> M2["M2: core_v1 + IRM + Oracle/PoR + Registry"]
-        M2 --> M3["M3: Off-chain Go Indexer/Keeper/Solvency"]
-        M3 --> M4["M4: TS SDK + Web dApp + Deploy onyx-1 + VPS"]
-    end
-
-    subgraph P2["PHA 2: Curated Vaults & Perp Synergy (Tuần 4–5)"]
-        M5["M5: vault_v1 (Timelock + Dual Fee) & Astro aUSD Prime"] --> M6["M6: FlashLoan + adp_perp_lp (sALP / ALP)"]
-        M6 --> M7["M7: Chaos/Depeg Stress Test & Security Audit"]
-    end
-
-    subgraph P3["PHA 3: B2B & Hệ sinh thái Mainnet (Tuần 6–8)"]
-        M8["M8: adp_astrolock + Self-Repaying Fee Sweep"] --> M9["M9: B2B Vault Factory & Curator Portal"]
-        M9 --> M10["M10: 1-Click Leverage Router & gnoland-1 Mainnet"]
-    end
-
-    P1 --> P2 --> P3
+    P1["Phase 1-3 (Done)<br/>Core + Vault + Router + 4-Layer Storage Market<br/>Deployed & Verified on onyx-1"] --> P4["Phase 4 (Active)<br/>Multi-Wave Security Hardening<br/>19 Mainnet Contracts Deployed (10/19 LIVE)"]
+    P4 --> P5["Phase 5 (Next)<br/>Complete GPAS Activation<br/>gnoland-1 Bootstrap & Builder Grants"]
+    P5 --> P6["Phase 6 (Scale)<br/>B2B White-Label Vault Factory<br/>External Audit & Multisig Handover"]
 ```
 
-### Pha 1 — MVP Core + 3 Thị trường chuẩn trên `onyx-1` (3 tuần)
-- **M1 — Pure Math & Interfaces (`p/astrolend/*`):**
-  - Hoàn thiện `fp` (`U128`/`I128`, `MulDivUp`/`Down`, `WExp` Cody–Waite + Taylor 12 bậc), `types`, `interfaces`, `math` (Virtual Shares, Adaptive IRM, Dynamic LIF, Health Factor).
-  - Bắt buộc qua `gno test` 100% và `go test -fuzz` đối chiếu parity `Gno vs Go` ($\ge 1\,000\,000$ lượt mỗi fuzzer, sai số `<= 1 wei`).
-- **M2 — Core & Level-2 Realms (`r/astrolend/*`):**
-  - Viết `oracle_adapter` (kế thừa GNO-C4/L6/M8b + `por_v2`), `irm_adaptive`, `adp_ugnot`, `adp_grc20`, `core_v1`, `registry`.
-  - Viết bộ `filetest` cho toàn bộ vòng đời: `Supply`, `Borrow`, `Repay`, `Withdraw`, `Liquidate` (partial + full + 2-step bad debt), `PoR Auto-Pause`, `Oracle Safe Mode`, `CheckInvariants()`.
-- **M3 — Off-chain Go Stack (`offchain/`):**
-  - Nhân bản cấu trúc pure stdlib Go từ `AstroUSD` cho `astrolend-indexer`, `astrolend-keeper` (dry-run flag mặc định, batch `AccrueInterest` & `Liquidate`), `astrolend-solvency` (`/solvency` báo toàn bộ invariant & PoR).
-- **M4 — TypeScript SDK, Web dApp & Deploy Onyx + VPS:**
-  - Xây dựng `@astrolend/sdk` (Adena 1-popup manifest builders, `GAS_PRESETS` chuẩn `120M–140M` cho `Borrow`/`Liquidate`) và Web UI (trắng & xanh Astro, hỗ trợ **EN / VI / ZH / TR**, 2 chế độ **Simple Earn** và **Pro Markets**).
-  - Deploy lên `onyx-1` bằng `scripts/deploy-onyx.ps1`, nạp dữ liệu mẫu 3 market (`wETH/aUSD`, `GNOT/aUSD`, `aUSD/GNOT`), đẩy GitHub và cập nhật VPS tại `lend.astroteam.site`.
+### Completed Milestones
+- **Core Lending, Vault & 1-Click Routing (`onyx-1` Live):** Deployed isolated markets, `vault_v2`, `swap_desk_v2`, `router_v3` (`LeverageLong` / `Deleverage` with `Close to aUSD` & `Keep Collateral`), `adp_perp_lp`, and `adp_astrolock_v2`.
+- **4-Layer Gno Storage Market Suite:** Implemented `ttl_v2`, `storage_if`, `storage_vault_v2` (`stGNOT`), `bounty_dutch_v2`, `adp_stgnot_v2`, `storage_grants_v2`, and `storage_registry`.
+- **Off-Chain Automation & Multilingual UX:** Shipped pure-Go indexer/keeper/solvency services with systemd watchdog auto-recovery, `@astrolend/sdk`, and EN/VI/ZH/TR Web UI with illustrated step-by-step product guides.
+- **Security Hardening & `gnoland-1` Mainnet Beta Deployment:** Completed multi-wave contract, economics, and off-chain audits; deployed all **19 production contracts** under `nym-astro000/astrolend_beta` (`10/19` already `LIVE` via GPAS).
 
-### Pha 2 — Curated Vaults, Thương mại hóa & Tích hợp `AstroPerpetual` (2 tuần)
-- **M5 — `vault_v1` & Ra mắt `Astro aUSD Prime Vault`:**
-  - Triển khai token share `alAUSD`, `WithdrawQueue` tối đa 5 market (rút 1-hop tối ưu gas), `SubmitCap`/`AcceptCap` Timelock 24h–72h, `EmergencyDeallocate` 0s, và cơ chế thu phí kép (Management + Performance Fee trên lãi ròng).
-- **M6 — `FlashLoan` & Thế chấp `sALP / ALP` (`adp_perp_lp`):**
-  - Mở khóa `FlashLoan` trong `core_v1` (có `reentrancyGuard` + kiểm tra số dư nguyên tử).
-  - Viết `adp_perp_lp` đọc `SeniorLastDepositTime` & `TrancheEquitiesUSD` từ `AstroPerpetual/lp_vault`, mở 2 thị trường cô lập có trần chặt **`sALP / aUSD`** và **`ALP / aUSD`**.
-- **M7 — Kiểm thử Căng thẳng & Audit Pha 2:**
-  - Mô phỏng kịch bản: trader thắng lớn làm tụt NAV `ALP`, cầu `WETH_BRIDGE` tụt tỷ lệ bảo chứng `< 100%`, sử dụng vốn chạm `100%`, và nâng cấp thử nghiệm `core_v1` $\to$ `core_v2` qua Vault `Reallocate` không gián đoạn.
-
-### Pha 3 — Mở rộng B2B, `AstroLock` Self-Repaying Credit & Mainnet (2–3 tuần)
-- **M8 — `adp_astrolock` (Vay `aUSD` từ LP NFT đang khóa trên `AstroLock`):**
-  - Chuyển quyền sở hữu Lock làm tài sản bảo đảm (`TransferLockOwnership`), tự động trỏ `SetFeeRecipient` để Keeper thu phí swap GnoSwap trả bớt nợ (`Self-Repaying Loan`).
-- **M9 — B2B Vault Factory & Curator Portal:**
-  - Triển khai `vault_factory_v1` cho phép DAO/Quỹ bên thứ 3 mở Vault riêng với doanh thu chia sẻ `80/20` on-chain và dashboard quản lý Cap / Timelock.
-- **M10 — 1-Click Leverage Router & Sẵn sàng `gnoland-1` Mainnet:**
-  - Tích hợp GnoSwap router cho phép Loop đòn bẩy `GNOT`/`wETH`/`sALP` chỉ trong 1 popup Adena, kèm Multisig/Timelock chuyển giao `Admin` trước khi deploy mainnet.
+### Upcoming Milestones
+1. **Mainnet Beta Activation:** Complete GPAS activation for the remaining 9 `astrolend_beta` realms and execute `.\scripts\deploy-mainnet.ps1 -Bootstrap` to initialize `stGNOT` and `aUSDb` markets on `gnoland-1`.
+2. **Ecosystem Builder Storage Grants:** Fund onboarding grants via `storage_grants_v2` for Gno.land gaming, social, and orderbook projects adopting `ttl_v2`.
+3. **B2B Curated Vault Factory & Governance Decentralization:** Enable permissionless third-party DAO vaults (`80/20` curator/platform split), complete external third-party audits, and hand over admin powers to multisig timelock governance.
 
 ---
 
-## 4. Chiến Lược Kiểm Thử, Fuzzing & Cổng Kiểm Duyệt Go-Live (Security Gates)
+## 4. Testing, Differential Fuzzing & Security Gates
 
-Trước khi chuyển sang Pha tiếp theo hoặc lên Mainnet, mọi bản build **bắt buộc vượt qua 100% các cổng sau**:
+### 4.1 Smart Contract & Math Parity Verification
+- **Gno Unit & Filetests (`gno test -v -p 1`):** Full coverage across `fp`, `math`, `ttl_v2`, `core_v1`, `irm_adaptive`, `oracle_adapter`, `adp_perp_lp`, `adp_stgnot_v2`, `adp_astrolock_v2`, `swap_desk_v2`, `registry`, `vault_v2`, `router_v3`, `storage_vault_v2`, `bounty_dutch_v2`, `storage_grants_v2`, and `storage_registry`.
+- **Go Differential Math Fuzzers (`offchain/pkg/mathfuzz`):**
+  - `FuzzWExpAccuracy`: Verifies pure-integer `WExp(x)` against IEEE-754 `math.Exp` within `< 1e-13` relative error.
+  - `FuzzAdaptiveIRMConservation`: Verifies rate clamping inside `[r_min, r_max]` and monotonic interest accrual.
+  - `FuzzVirtualSharesInflation`: Verifies first-depositor inflation resistance with $V_{\text{shares}} = 10^6, V_{\text{assets}} = 1$.
+  - `FuzzLiquidationLIFAndBadDebt`: Verifies `InsuranceReserve` priority absorption before isolated debt socialization.
 
-### 4.1 Cổng Kiểm thử Toán học & Smart Contract
-- **Gno Unit & Filetests (`gno test -v ./p/astrolend/... ./r/astrolend/...`):** Phủ `100%` các nhánh lỗi (tràn số, chia cho 0, bụi vị thế, làm tròn sai hướng, reentrancy, unauthorized cross-realm caller).
-- **Go Math Parity Fuzzers (`go test -fuzz=... ./pkg/mathfuzz`):**
-  - `FuzzWExpAccuracy`: So sánh `WExp(x)` thuần nguyên với `math.Exp` IEEE-754 trên hàng triệu mẫu ngẫu nhiên ($x \in [-40\text{ WAD}, +100\text{ WAD}]$), sai số tương đối phải `< 1e-13`.
-  - `FuzzAdaptiveIRMConservation`: Kiểm tra `r_target` luôn bị kẹp trong `[r_min, r_max]` và lãi tích lũy đơn điệu theo $\Delta t$ & $u$.
-  - `FuzzVirtualSharesInflation`: Khẳng định kẻ gửi đầu tiên không thể tạo lãi suất ảo > 1 wei gây lỗ cho người gửi thứ hai.
-  - `FuzzLiquidationLIFAndBadDebt`: Khẳng định sau thanh lý toàn bộ, `InsuranceReserve` luôn được trừ trước khi xã hội hóa và tổng nợ toàn market khớp `TotalBorrowAssets`.
-
-### 4.2 Cổng Kiểm thử GnoVM Gas, PoR & Vận hành Thực tế trên `onyx-1`
-- **Gas Benchmark trên `onyx-1`:** Mọi hàm cốt lõi (`Supply`, `Withdraw`, `Borrow`, `Liquidate`, Vault `Deposit`/`Withdraw`) phải chạy dư giả dưới trần gas block (`<= 120M gas`), không dính lỗi OOG như bài học `ausd_v3`.
-- **Diễn tập PoR Circuit Breaker:** Giả lập `WETH_BRIDGE` giảm tỷ lệ bảo chứng xuống `99.5%` $\implies$ `core_v1.Borrow` trên `wETH/aUSD` phải revert ngay lập tức, trong khi `Repay`, `Liquidate`, và toàn bộ thị trường `GNOT/aUSD` vẫn hoạt động bình thường `100%`.
-- **Solvency Check liên tục:** `astrolend-solvency /solvency` phải báo `"healthy": true` và `"invariants.all_ok": true` liên tục trước khi công bố rộng rãi.
+### 4.2 Operational & Solvency Gates
+- **PoR Circuit Breaker Isolation:** Verified on `onyx-1` that pausing a bridged reserve halts bridged borrowing in 1 block while keeping `Repay`, `Liquidate`, `GNOT`, and `stGNOT` markets `100%` operational.
+- **24/7 Solvency Verification:** `astrolend-solvency` continuously validates all core, vault, swap-desk, storage-vault, and PoR invariants before public release upgrades.

@@ -1,135 +1,160 @@
-# AstroLend — 3-Layer Modular Isolated Lending, Curated Vaults & 1-Click Leverage on Gno.land
+# AstroLend — Gno Storage Market & Modular Isolated Lending on Gno.land
 
-**AstroLend** is a 3-layer modular isolated money market, curated yield vault (`alAUSD`), and atomic flash-looping router built natively in **Gno (`v1.9`)** for **Gno.land** (`onyx-1` Testnet → `gnoland-1` Mainnet). It acts as the central liquidity router linking **AstroOracle (`oracle_v2` + `por_v2`)**, **AstroUSD (`aUSD`)**, **AstroPerpetual (`sALP`/`ALP`)**, and **AstroLock (`locker`)**.
+**AstroLend** combines **Gno.land's first Liquid Storage Deposit Market (`stGNOT`)**, a permissionless **Expiring-State (`ttl_v2`) Dutch-Auction Sweeper Network**, and a **3-Layer Modular Isolated Lending & Prime Vault Protocol** built natively in **Gno** for **Gno.land** (`gnoland-1` Mainnet Beta & `onyx-1` Testnet).
 
-- **Live Web dApp (v2 + Portfolio + 1-Click Loop/Unwind):** [https://lend.astroteam.site](https://lend.astroteam.site)
+- **Live Web dApp (Storage Market, Markets, Prime Vault, Portfolio & Guides):** [https://lend.astroteam.site](https://lend.astroteam.site)
 - **Live Indexer Snapshot API:** [https://lend.astroteam.site/api/indexer/v1/overview](https://lend.astroteam.site/api/indexer/v1/overview)
-- **Live Solvency Proof API:** [https://lend.astroteam.site/api/solvency/solvency](https://lend.astroteam.site/api/solvency/solvency)
-- **Ecosystem Partners:** [AstroUSD (`stable.astroteam.site`)](https://stable.astroteam.site) · [AstroOracle (`www.astroteam.site`)](https://www.astroteam.site)
+- **Live Solvency & PoR Proof API:** [https://lend.astroteam.site/api/solvency/solvency](https://lend.astroteam.site/api/solvency/solvency)
+- **Connected Ecosystem Partners:** [AstroUSD (`stable.astroteam.site`)](https://stable.astroteam.site) · [AstroOracle (`www.astroteam.site`)](https://www.astroteam.site)
 
 ---
 
-## 1. Problems Solved & 3-Layer Architecture
+## 1. Core Innovation: Gno Storage Market
 
-Legacy lending protocols combine all collateral and debt inside a single monolithic pool—if one volatile collateral asset crashes or an oracle lags, losses ripple across every depositor, and protocol upgrades require painful manual user migrations. AstroLend eliminates contagion via strict pair isolation while preserving seamless passive yield via Curated Vaults.
+On Gno.land, every byte written to on-chain state requires locking **GNOT** as a **Storage Deposit**. While this prevents unbounded state bloat, it creates two structural bottlenecks: data-intensive dApps (on-chain games, social platforms, orderbooks) must lock scarce treasury capital to scale users, while expired temporary records trap GNOT in bloated state indefinitely.
+
+**Gno Storage Market** turns that protocol-level constraint into a two-sided, composable capital market directly integrated into AstroLend:
+
+![Gno Storage Market Architecture](docs/gno-storage-market-core-innovation.png)
+
+1. **Liquid Storage Paymaster (`storage_vault_v2` · `stGNOT`):** GNOT holders pool liquidity to sponsor Storage Deposits across Gno.land dApps and receive **`stGNOT`**, a liquid GRC-20 receipt token whose exchange rate accrues recurring storage lease fees and reclaimed deposits.
+2. **Zero-Upfront Storage Grants & Credit Lines (`storage_grants_v2`, `storage_registry`):** Builders receive sponsored Storage Deposit capacity without locking up their own GNOT treasury, paying predictable lease fees in `aUSD` or `GNOT` scaled to active state consumption.
+3. **Expiring State (`ttl_v2`) & Dutch-Auction State Sweeping (`bounty_dutch_v2`):** Any Gno realm can import the reusable pure package `p/.../ttl_v2` to attach deadlines to ephemeral state (filled orders, ended game sessions, expired posts). Once expired, permissionless sweepers prune stale state, unlock trapped GNOT back to the Storage Vault, and earn a dynamically escalating Dutch-auction bounty.
+4. **Self-Repaying `stGNOT` Credit (`adp_stgnot_v2`):** `stGNOT` plugs directly into AstroLend's isolated lending core as collateral, enabling holders to borrow `aUSD` liquidity while ongoing storage-market yield continuously strengthens their position.
+
+---
+
+## 2. 3-Layer Modular Lending & Architecture
+
+Legacy lending protocols combine every collateral and debt asset inside a single shared pool—so one compromised bridge or volatile asset creates bad debt for all depositors. AstroLend isolates every collateral/borrow pair while unifying passive liquidity through Curated Vaults and Atomic Routing.
 
 ```mermaid
 flowchart LR
     Oracle["AstroOracle + PoR v2<br/>Ed25519 Signed Feeds & Reserves"] --> L2
-    AUSD["AstroUSD (aUSD)<br/>Decentralized Stablecoin"] --> L3
-    Perp["AstroPerpetual (sALP / ALP)<br/>Senior & Junior Perp LP"] --> L2
+    AUSD["AstroUSD (aUSDb / aUSD)<br/>Decentralized Stablecoin"] --> L3
+    Perp["AstroPerp v2<br/>Perp LP Collateral (aLLP)"] --> L2
+    DApps["Gno.land dApps<br/>Sponsored Storage & ttl_v2"] --> Storage
 
-    subgraph AstroLend["AstroLend 3-Layer Modular Protocol (astrolend_v2)"]
-        L3["Layer 3: vault_v1 (alAUSD, 24h Timelock)<br/>& router_v1 (1-Click Leverage / Deleverage)"] --> L2
-        L2["Layer 2: irm_adaptive · oracle_adapter<br/>adp_perp_lp · swap_desk_v1 · registry"] --> L1
-        L1["Layer 1: core_v1 Immutable Core Ledger<br/>5 Isolated Markets · Virtual Shares · 0.05% Flash Loans"]
+    subgraph AstroLend["AstroLend & Gno Storage Market (gnoland-1 Beta)"]
+        L3["Layer 4: vault_v2 (Prime Vault, 24h Timelock)<br/>router_v3 (1-Click Loop & Reverse Unwind)"] --> L2
+        Storage["Storage Market Suite<br/>storage_vault_v2 (stGNOT) · bounty_dutch_v2<br/>storage_grants_v2 · storage_registry"] --> L2
+        L2["Layer 3: irm_adaptive · oracle_adapter<br/>adp_perp_lp · adp_stgnot_v2 · swap_desk_v2 · registry"] --> L1
+        L1["Layer 2: core_v1 Immutable Isolated Core<br/>Independent Markets · Virtual Shares · 0.05% Flash Loans"] --> L0
+        L0["Layer 1: Pure Packages (p/)<br/>fp · types · interfaces · math · ttl_v2 · storage_if"]
     end
 ```
 
-### Layer Breakdown
-- **Layer 1 Pure Math & Interfaces (`gno/p/astrolend/*`):** 128-bit/192-bit deterministic integer arithmetic (`fp`), SHA-256 market IDs & error taxonomy (`types`), cross-realm adapter traits (`interfaces`), and Virtual Shares (`1e6` / `1e6`), Adaptive IRM, Dynamic LIF (capped at `15%`), and Health Factor math (`math`).
-- **Layer 2 Immutable Core (`gno/r/astrolend/core_v1`):** Acyclic isolated-market accounting kernel (`Supply`, `Withdraw`, `SupplyCollateral`, `Borrow`, `Repay`, `Liquidate`, `FlashLoan`), two-step bad debt absorption (market `insurance_reserve` absorbs losses before socialized reduction), physical custody balance checks, and 7 on-chain `CheckInvariants()` assertions.
-- **Layer 3 Pluggable Modules (`gno/r/astrolend/{irm_adaptive,oracle_adapter,adp_perp_lp,swap_desk_v1,registry}`):**
-  - `irm_adaptive`: Stateful Adaptive Curve IRM automatically steering each market toward `90%` target utilization.
-  - `oracle_adapter`: Pull-based multi-signer Ed25519 signature verification (`oracle_v2`), Proof-of-Reserve circuit breaker (`por_v2`), and `$1.00` fixed `AUSD/USD` peg with `$0.985` `USDC/USD` depeg guard.
-  - `adp_perp_lp`: Reads live Senior (`sALP`) and Junior (`ALP`) tranche NAV directly from `astroperp_v3/lp_vault` and enforces withdrawal cooldown checks.
-  - `swap_desk_v1`: Atomic fixed-spread (`20 bps`) liquidity desk enabling slippage-bounded `LeverageLong` and `Deleverage` without external DEX dependencies.
-- **Layer 4 Vaults & 1-Click Router (`gno/r/astrolend/{vault_v1,router_v1}`):**
-  - `vault_v1` (`AstroLend Prime aUSD` / `alAUSD`): `MAX_MARKETS_PER_VAULT = 5`, Asymmetric Timelock (`86400s` to raise caps/fees, `0s` to cut exposure or `EmergencyDeallocate`), dual non-double-counting fees (`0.5%` Mgmt + `10%` Perf on net yield only), and zero-migration `Reallocate` across core versions.
-  - `router_v1`: Single-popup atomic Flash-Looping (`LeverageLong`) and unwinding (`Deleverage` in both `close_to_ausd` and `keep_collateral` modes).
-
 ---
 
-## 2. Live `onyx-1` Deployment Registry (`astrolend_v2`)
+## 3. Gno.land Mainnet (`gnoland-1`) Production Contract Registry
 
-Deployed & bootstrapped on `2026-12-15T01:39:45Z` (source: [`web/public/deployment-onyx.json`](web/public/deployment-onyx.json)):
+All **19 production contracts** under namespace `nym-astro000` (`prefix: astrolend_beta`) are deployed on **Gno.land Mainnet (`gnoland-1`, `https://rpc.gno.land:443`)**. Current GPAS status: **10/19 `LIVE`** (all 6 pure packages plus `core_v1`, `registry`, `bounty_dutch_v2`, and `storage_registry`) and **9/19 `INERT`** (awaiting GPAS approver activation before final mainnet bootstrap).
 
-| Level | Package / Realm | `onyx-1` Package Path | Derived Address | Height | Status |
-| :---: | :--- | :--- | :--- | :---: | :---: |
-| L1 | `fp` | `gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/fp` | — | — | `active` |
-| L1 | `types` | `gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/types` | — | — | `active` |
-| L1 | `interfaces` | `gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/interfaces` | — | — | `active` |
-| L1 | `math` | `gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/math` | — | — | `active` |
-| L2 | `core_v1` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/core_v1` | `g1qrtwzp7ee7r7sa7fc255rtjypay9yay8d5p3lq` | `1867052` | `active` |
-| L3 | `irm_adaptive` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/irm_adaptive` | `g14xf0hq6u0e4s04mptppea2ttyfu427l7qtrylg` | `1867064` | `active` |
-| L3 | `oracle_adapter` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/oracle_adapter` | `g1v0u0qa9vnmlnvxlx9ngf0y740j2rzukc7vtgra` | `1867077` | `active` |
-| L3 | `adp_perp_lp` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/adp_perp_lp` | `g1pu6vkhcyycnjmxm3tq98n7fr4tgpu0naa6rn2d` | `1867090` | `active` |
-| L3 | `swap_desk_v1` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/swap_desk_v1` | `g1vc9mfpn99m3w3wmcrg3p9rkw4dkxk02su08eqz` | `1867104` | `active` |
-| L3 | `registry` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/registry` | `g19gd93klvlmyrxd7sqqhklg3cnv7sqhnrjaddwm` | `1867116` | `active` |
-| L4 | `vault_v1` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/vault_v1` | `g15gxwlts7t4mpzfde3mtxq0jjlwppkfxpc0ut89` | `1867129` | `active` |
-| L4 | `router_v1` | `gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v2/router_v1` | `g1wmn4uj556rzedx59cmlr2jwqfd6g3hxk6r0ak6` | `1867141` | `active` |
+### Pure Packages (`p/` — 6 Packages · All `LIVE`)
 
-- **Connected Ecosystem Realms:** `ausd_v3` (`ausd`, `mock_weth`, `mock_ibcusdc`), `astrooracle/{oracle_v2,por_v2}`, `astroperp_v3/{lp_vault,engine}`.
+| Package | Role | Mainnet URL | Block | GPAS |
+| :--- | :--- | :--- | :---: | :---: |
+| `fp` | 128-bit/192-bit fixed-point arithmetic (`WExp`, `MulDivUp/Down`) | https://gno.land/p/nym-astro000/astrolend_beta/fp | `2342503` | `LIVE` |
+| `types` | Market IDs, parameters, storage & error taxonomy | https://gno.land/p/nym-astro000/astrolend_beta/types | `2342506` | `LIVE` |
+| `interfaces` | Standard cross-realm traits (`AssetAdapter`, `IRM`, `PriceOracle`, `FlashLoanReceiver`) | https://gno.land/p/nym-astro000/astrolend_beta/interfaces | `2342510` | `LIVE` |
+| `math` | Virtual shares, Adaptive IRM curve, Dynamic LIF & Health Factor | https://gno.land/p/nym-astro000/astrolend_beta/math | `2342514` | `LIVE` |
+| `ttl_v2` | Reusable Expiring State (TTL) library for Gno realms | https://gno.land/p/nym-astro000/astrolend_beta/ttl_v2 | `2342518` | `LIVE` |
+| `storage_if` | Standard Storage Pool, Lease & Sweeper interfaces | https://gno.land/p/nym-astro000/astrolend_beta/storage_if | `2342521` | `LIVE` |
 
----
+### Gno Storage Market Production Realms (`r/` — 5 Realms)
 
-## 3. Isolated Markets & Live On-Chain Proof
+| Realm | Role | Mainnet URL | Derived Address | Block | GPAS |
+| :--- | :--- | :--- | :--- | :---: | :---: |
+| `bounty_dutch_v2` | Dutch-auction escalating sweeper bounty controller | https://gno.land/r/nym-astro000/astrolend_beta/bounty_dutch_v2 | `g1skyzl2jcx7l5nmh2lwuh6zsu48v4xp06z0p4u8` | `2342547` | `LIVE` |
+| `storage_registry` | Registry of enrolled dApps and TTL realms | https://gno.land/r/nym-astro000/astrolend_beta/storage_registry | `g1zc57dpg47zjcgehye9e7tvudc6ddqeh75z46lr` | `2342572` | `LIVE` |
+| `storage_vault_v2` | Liquid Storage Vault (`stGNOT` GRC-20 & lease ledger) | https://gno.land/r/nym-astro000/astrolend_beta/storage_vault_v2 | `g1ya7qyjez2vqtkh9ysg4fzcskfya7f7d0qndslj` | `2342550` | `INERT` |
+| `adp_stgnot_v2` | `stGNOT` collateral adapter (Self-Repaying Storage Credit) | https://gno.land/r/nym-astro000/astrolend_beta/adp_stgnot_v2 | `g1dkaddvg3uqvnwl6vxc9edtepetjvpygkxuyvn9` | `2342565` | `INERT` |
+| `storage_grants_v2` | Sponsored Storage Deposit grants & credit lines | https://gno.land/r/nym-astro000/astrolend_beta/storage_grants_v2 | `g10hvs8t7yvxyzqe48gjhm839ft6al8scnna7366` | `2342568` | `INERT` |
 
-| Market Pair | Market ID | LLTV | Reserve Cut | Oracle / Safety Guard |
-| :--- | :--- | :---: | :---: | :--- |
-| **`wETH / aUSD`** | `84dcdd7a7c7bf56ab45b9d869a317dec` | `82%` | `10%` | `ETH/USD` (`oracle_v2`) + PoR `WETH_BRIDGE` |
-| **`GNOT / aUSD`** | `c5bcd0da74da1efdba91130aaceae067` | `75%` | `10%` | `GNOT/USD` (`oracle_v2`) |
-| **`aUSD / GNOT`** | `d8f8c81b4fad0371debeca6c0e9c703f` | `75%` | `10%` | `AUSD/USD` (`$1.00` peg + `$0.985` USDC guard) |
-| **`sALP / aUSD`** *(Senior Perp LP)* | `002664c4c093f2295c73436caa82b33d` | `70%` | `12%` | `perp_nav_v1` (`adp_perp_lp` live NAV + cooldown) |
-| **`ALP / aUSD`** *(Junior Perp LP)* | `c1a26baa32d62ff0b49f51a7ee12514b` | `60%` | `15%` | `perp_nav_v1` (`adp_perp_lp` live NAV + cooldown) |
+### Core Lending, Prime Vault & 1-Click Router Realms (`r/` — 8 Realms)
 
-- **Proven Atomic `LeverageLong` on `onyx-1`:** Height `1867405` (`V32/XWx8LjrRMMuqgfO6uYv/uYH4C7KjdWm62ZEuwxQ=`, `373,138,821` gas) — opened a `2.0x` position on `sALP / aUSD` (`999.999999 sALP` total collateral, `500.25 aUSD` borrowed including `0.25 aUSD` flash fee) in one transaction, followed by `SetAuthorization(false)` (`1867407`) with `CheckInvariants()` balanced across `core_v1`, `vault_v1`, and `swap_desk_v1`.
-- **Prime Vault Parity:** Seeded `5,000 aUSD` at exact `1:1` share issuance (`5,000 alAUSD`), earning real borrower interest continuously from `wETH/aUSD`.
+| Realm | Role | Mainnet URL | Derived Address | Block | GPAS |
+| :--- | :--- | :--- | :--- | :---: | :---: |
+| `core_v1` | Immutable isolated lending core & virtual share accounting | https://gno.land/r/nym-astro000/astrolend_beta/core_v1 | `g1r0m44xwtncc339wyp3yzfuptdmta3hmm42ezr9` | `2342525` | `LIVE` |
+| `registry` | Protocol market registry & adapter allowlist | https://gno.land/r/nym-astro000/astrolend_beta/registry | `g17m4zs7w8gkjq77cu4r3hpjgzkuafwnxmgrq5s6` | `2342543` | `LIVE` |
+| `irm_adaptive` | Adaptive Curve IRM (`90%` target utilization) | https://gno.land/r/nym-astro000/astrolend_beta/irm_adaptive | `g12ka6qsrrxz98dr9w7796rne9rpswgfcvdrvyl3` | `2342529` | `INERT` |
+| `oracle_adapter` | Pull-based Ed25519 AstroOracle + `por_v2` Circuit Breaker | https://gno.land/r/nym-astro000/astrolend_beta/oracle_adapter | `g14a3nw0j820z7kwkrsz6ntzrcshskr6786l2wky` | `2342532` | `INERT` |
+| `adp_perp_lp` | AstroPerp v2 LP tranche collateral adapter | https://gno.land/r/nym-astro000/astrolend_beta/adp_perp_lp | `g1dp666q8yh2969mnk2fnt95jehxu2nzytkgtgqf` | `2342536` | `INERT` |
+| `swap_desk_v2` | Slippage-bounded swap desk for loops & liquidations | https://gno.land/r/nym-astro000/astrolend_beta/swap_desk_v2 | `g1amnmpker57lpyqcwxaks8yry79v9d6t07zfc5y` | `2342539` | `INERT` |
+| `vault_v2` | Curated Prime Yield Vault with 24h asymmetric timelock | https://gno.land/r/nym-astro000/astrolend_beta/vault_v2 | `g10dvgq9fdg4997xr72jwq87cxqmmhyxmnghkdja` | `2342554` | `INERT` |
+| `router_v3` | 1-Click atomic Flash-Loop & Reverse-Unwind router | https://gno.land/r/nym-astro000/astrolend_beta/router_v3 | `g1rcp7du9uc6t32kgz5xadcjjmakfgp2j8wfjgtt` | `2342558` | `INERT` |
+
+### Integrated Upstream Dependencies (`gnoland-1` · All `LIVE`)
+
+- **AstroUSD (`aUSDb`):** [`ausd`](https://gno.land/r/nym-astro000/astrousd_beta/ausd) · [`cdp_engine`](https://gno.land/r/nym-astro000/astrousd_beta/cdp_engine) · [`stability_pool`](https://gno.land/r/nym-astro000/astrousd_beta/stability_pool) · [`psm`](https://gno.land/r/nym-astro000/astrousd_beta/psm)
+- **AstroOracle & PoR v2:** [`types_v2`](https://gno.land/p/nym-astro000/astrooracle/types_v2) · [`oracle_v2`](https://gno.land/r/nym-astro000/astrooracle/oracle_v2) · [`por_v2`](https://gno.land/r/nym-astro000/astrooracle/por_v2)
+- **AstroPerp v2:** [`math`](https://gno.land/p/nym-astro000/astroperp_v2/math) · [`types`](https://gno.land/p/nym-astro000/astroperp_v2/types) · [`lp_vault`](https://gno.land/r/nym-astro000/astroperp_v2/lp_vault) · [`engine`](https://gno.land/r/nym-astro000/astroperp_v2/engine)
+
+> **Interactive Testnet (`onyx-1`):** A full interactive deployment (`astrolend_v3`, plus optional `adp_astrolock_v2` for `AstroLock` LP NFT loans) runs live on `onyx-1` and powers the default interactive experience at [https://lend.astroteam.site](https://lend.astroteam.site) (manifest: `web/public/deployment-onyx.json`).
 
 ---
 
 ## 4. Product Surface, SDK & Off-Chain Services
 
 - **Multilingual Web dApp (`web/`, EN / VI / ZH / TR):**
-  - **Overview & Earn (`alAUSD`):** Live TVL/borrow KPIs, Vault allocation caps, 1-click `aUSD` deposit & redemption.
-  - **Isolated Markets & `1-Click Loop` / `1-Click Unwind`:** Supports partial/full debt unwinds (`25%–100%`) in both **`Close to aUSD`** and **`Repay & Keep Collateral`** modes, selectable slippage tolerance (`0.5% / 1.0% / 2.0%`), live `Swap Desk Liquidity` & spread guards, and simulated post-action Health Factor & Liquidation Price.
-  - **Portfolio Command Center:** Combined Net Worth, Weighted Net APY, collateral/leverage risk cards with deep-link quick actions, Vault + Direct Supply overview, 6 token balances, persistent Recent Activity log, and cross-page **Read-Only Watch Mode** (inspect any `g1...` address or live demo wallet without connecting Adena).
-  - **Risk & Docs:** Real-time invariant monitor, PoR backing status, interactive 4-tab documentation center.
-- **TypeScript SDK (`sdk/ts/`):** Zero-dependency `@astrolend/sdk` with lossless `uint64` ABCI `vm/qeval` decoders, BigInt `math.ts` (`quoteFlashLoop`, `quoteDeleverage`, `healthFactorWad`, `liquidationPriceUsd8`), AstroOracle pull-price fetcher, and single-popup Adena multi-message builders (`GAS_PRESETS` calibrated from live `onyx-1` benchmarks, `450M` gas for `leverageLong`/`deleverage`).
-- **Off-Chain Pure Go Services (`offchain/`, `CGO_ENABLED=0`):**
-  - `astrolend-indexer` (`127.0.0.1:8195`): Polls markets, vault, Perp LP NAVs, PoR, and invariants into `/api/indexer/v1/overview`.
-  - `astrolend-keeper` (`127.0.0.1:8194`): Periodic `AccrueInterest`, vault fee harvests, and liquidation monitor (`DRY_RUN=true` safe default).
-  - `astrolend-solvency` (`127.0.0.1:8196`): Continuous core, vault & swap-desk invariant monitor + PoR guard status at `/api/solvency/solvency`.
+  - **Overview & Documentation:** High-level introduction to Gno Storage Market, isolated lending, PoR safeguards, and interactive 4-step illustrated product guides (`/docs/guides`).
+  - **Gno Storage Market (`/storage`):** Live `stGNOT` exchange rate, pooled GNOT sponsorship capacity, builder storage credit lines, pending Dutch-auction TTL sweeps, and `stGNOT` yield tracking.
+  - **Prime Vault (`/earn`) & Isolated Markets (`/markets`):** One-click passive `aUSD` deposits, isolated borrow/supply markets with utilization curves, `1-Click Loop` / `1-Click Unwind` (`Close to aUSD` or `Keep Collateral`), and clean conditional `My Position` earnings/debt views.
+  - **Portfolio & Risk Monitor (`/portfolio`, `/risk`):** Net Worth & APY summary, Storage `stGNOT` valuation, read-only **Watch Mode** (`g1...`), live Proof-of-Reserve status, and 24/7 solvency invariants.
+- **TypeScript SDK (`sdk/ts/`):** Zero-dependency `@astrolend/sdk` with lossless `uint64` ABCI decoders, deterministic BigInt math helpers, AstroOracle Pull-API client, and single-popup Adena transaction builders. See [`sdk/ts/README.md`](sdk/ts/README.md).
+- **Off-Chain Pure-Go Services (`offchain/`):** Static `CGO_ENABLED=0` binaries for `astrolend-indexer`, `astrolend-keeper` (liquidations, interest accrual, and TTL Dutch-auction sweeping), and `astrolend-solvency`. See [`offchain/README.md`](offchain/README.md).
 
 ---
 
-## 5. Verification, Testing & Deployment
+## 5. Security Hardening, Testing & Build Commands
+
+Every production contract and off-chain component underwent multi-wave security hardening ahead of `gnoland-1` submission:
+- **Share-Inflation & Rounding Protection:** Virtual offsets ($V_{\text{shares}} = 10^6, V_{\text{assets}} = 1$), checked 128-bit/192-bit integer arithmetic, and strict protocol-favorable rounding across `core_v1`, `vault_v2`, and `storage_vault_v2`.
+- **Oracle & PoR Isolation:** Single-verify signed Ed25519 price updates with freshness bounds and `por_v2` bridge circuit breakers (`Repay` and native `GNOT` / `stGNOT` markets always remain unaffected).
+- **Bounded Sweeper Bounties & Grants:** Per-realm storage grant caps, epoch rent accounting, and bounded Dutch-auction payout curves to prevent bounty draining or griefing.
 
 ```powershell
-# 1. Run Gno contract & math test suites
+# 1. Run Gno unit & filetest suites
 cd gno
-gno test -v -p 1 ./p/astrolend/fp ./p/astrolend/math ./r/astrolend/core_v1 ./r/astrolend/irm_adaptive ./r/astrolend/oracle_adapter ./r/astrolend/adp_perp_lp ./r/astrolend/swap_desk_v1 ./r/astrolend/registry ./r/astrolend/vault_v1 ./r/astrolend/router_v1
+gno test -v -p 1 ./p/astrolend/fp ./p/astrolend/math ./p/astrolend/ttl_v2 ./r/astrolend/core_v1 ./r/astrolend/irm_adaptive ./r/astrolend/oracle_adapter ./r/astrolend/adp_perp_lp ./r/astrolend/adp_stgnot_v2 ./r/astrolend/adp_astrolock_v2 ./r/astrolend/swap_desk_v2 ./r/astrolend/registry ./r/astrolend/vault_v2 ./r/astrolend/router_v3 ./r/astrolend/bounty_dutch_v2 ./r/astrolend/storage_vault_v2 ./r/astrolend/storage_grants_v2 ./r/astrolend/storage_registry
 
 # 2. Run Pure Go off-chain tests & differential fuzzers
 cd ..\offchain
 go test -count=1 -v ./...
 
-# 3. Run TypeScript SDK unit tests & build
+# 3. Run TypeScript SDK typecheck & unit tests
 cd ..\sdk\ts
-npm install; npm test
+npm install; npm run typecheck; npm test
 
 # 4. Typecheck & build Web dApp
 cd ..\web
 npm install; npm run typecheck; npm run build
 
-# 5. Stage Onyx-1 packages / Build static Linux VPS artifacts
+# 5. Stage Mainnet Beta / Onyx packages or verify live GPAS status
 cd ..
-.\scripts\deploy-onyx.ps1 -StageOnly
-.\scripts\build-vps.ps1
+.\scripts\deploy-mainnet.ps1 -CheckGPAS
+.\scripts\deploy-mainnet.ps1 -StageOnly
 ```
 
 ---
 
-## 6. Commercial Revenue Model & Roadmap
+## 6. Protocol Economics & Roadmap
 
-- **6 Real-Yield Revenue Streams:** Protocol Reserve Cut (`10%–15%`), Liquidation Insurance Split (`20%` of LIF), Flash-Loan Fee (`0.05%`), Prime Vault Dual Fees (`0.5%` Mgmt + `10%` Perf on net yield), B2B White-Label Vaults (`80%` Curator / `20%` Platform), and Swap Desk Spreads (`0.20%`) + Future LP Credit Fees.
-- **Execution Track:**
-  1. **Done (`astrolend_v2` + Unwind & Portfolio UX):** 3-layer core, `adp_perp_lp`, `swap_desk_v1`, `router_v1` `LeverageLong`/`Deleverage`, `1-Click Unwind` UI, `Portfolio` Watch Mode, and full `EN/VI/ZH/TR` Docs.
-  2. **Phase 1 (Next):** Same-block verified oracle price caching (target `< 200M` loop gas), funded live Keeper (`DRY_RUN=false`), PoR & liquidation chaos drills, VPS watchdogs.
-  3. **Phase 2:** `adp_astrolock` Self-Repaying LP loans + `router_v1` GnoSwap AMM / AstroUSD PSM aggregation.
-  4. **Phase 3–4:** B2B Vault Factory (`80/20`), Multisig Timelock handover, differential fuzzing (`1M+` runs), external security audit & guarded `gnoland-1` Mainnet launch.
+- **Sustainable Real-Yield Fee Streams (Zero Inflationary Emissions):**
+  1. **Storage Lease Fees & Grant Spreads:** Recurring `aUSD` / `GNOT` storage usage fees paid by enrolled dApps accrue primarily to `stGNOT` holders alongside a transparent protocol treasury cut.
+  2. **Dutch-Auction Reclamation Efficiency:** Open sweepers discover the lowest gas-plus-margin cost to unlock expired Storage Deposits back into the vault.
+  3. **Isolated Lending & Vault Fees:** Market reserve cuts (`10%–15%`), liquidation insurance reserve splits (`20%` of LIF), flash-loan fees (`0.05%`), Prime Vault dual fees on net realized yield, and atomic swap-desk execution spreads.
+- **Execution Roadmap:**
+  1. **Done (`onyx-1` Live & `gnoland-1` Beta Submitted):** Modular 3-layer core, 4-layer Gno Storage Market suite, multi-wave security hardening, and deployment of all **19 production contracts** on `gnoland-1` (`10/19 LIVE`).
+  2. **Next (Mainnet Beta Activation):** Complete GPAS approval for the remaining 9 `astrolend_beta` realms, bootstrap live `stGNOT` and `aUSDb` markets, and enable mainnet Sweeper Keepers.
+  3. **Ecosystem Growth:** Launch builder TTL onboarding grants for Gno.land gaming, social, and orderbook teams to adopt `ttl_v2` and sponsored Storage Deposits.
+  4. **Decentralization & Scale:** Permissionless B2B White-Label Curated Vaults, external third-party audit, and multisig timelock governance handover.
+
+---
 
 ## Further Reading
 
-- [Technical Specification](docs/TECHNICAL_SPEC.md)
-- [Development Plan & Commercial Model](docs/DEVELOPMENT_PLAN.md)
+- [Technical Specification (`docs/TECHNICAL_SPEC.md`)](docs/TECHNICAL_SPEC.md)
+- [Development Plan & Commercial Model (`docs/DEVELOPMENT_PLAN.md`)](docs/DEVELOPMENT_PLAN.md)
+- [TypeScript SDK Documentation (`sdk/ts/README.md`)](sdk/ts/README.md)
+- [Off-Chain Indexer, Keeper & Solvency Services (`offchain/README.md`)](offchain/README.md)
