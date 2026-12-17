@@ -271,4 +271,10 @@ test("Adena 1-popup manifest builders & gnokey CLI", async () => {
   const harvestStgTx = cl.buildStGnotHarvestRepayTx({ caller: ALICE, marketId: "mkt_stgnot" });
   assert.equal(harvestStgTx.messages[0]!.value.pkg_path, cl.stGnotAdapterRealm);
   assert.equal(harvestStgTx.messages[0]!.value.func, "HarvestAndRepay");
+
+  const defaultClient = new AstroLendClient();
+  assert.equal(defaultClient.config.id, "mainnet");
+  assert.equal(defaultClient.config.chainId, "gnoland-1");
+  assert.equal(defaultClient.config.tokens.ausd.symbol, "aUSDb");
+  assert.equal(defaultClient.config.realms.ttlDemo, "");
 });

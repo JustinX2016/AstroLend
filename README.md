@@ -48,7 +48,7 @@ flowchart LR
 
 ## 3. Gno.land Mainnet (`gnoland-1`) Production Contract Registry
 
-All **19 production contracts** under namespace `nym-astro000` (`prefix: astrolend_beta`) are deployed on **Gno.land Mainnet (`gnoland-1`, `https://rpc.gno.land:443`)**. Current GPAS status: **10/19 `LIVE`** (all 6 pure packages plus `core_v1`, `registry`, `bounty_dutch_v2`, and `storage_registry`) and **9/19 `INERT`** (awaiting GPAS approver activation before final mainnet bootstrap).
+All **19 production contracts** under namespace `nym-astro000` (`prefix: astrolend_beta`) are deployed and bootstrapped on **Gno.land Mainnet (`gnoland-1`, `https://rpc.gno.land:443`)**. Current GPAS status: **19/19 `LIVE`** with **5 isolated markets** (`GNOT / aUSDb`, `aUSDb / GNOT`, `sALP / aUSDb`, `ALP / aUSDb`, `stGNOT / aUSDb`), **Prime Vault (`vault_v2`)**, **Swap Desk (`swap_desk_v2`)**, and **Gno Storage Market v2** initialized on-chain.
 
 ### Pure Packages (`p/` — 6 Packages · All `LIVE`)
 
@@ -61,28 +61,28 @@ All **19 production contracts** under namespace `nym-astro000` (`prefix: astrole
 | `ttl_v2` | Reusable Expiring State (TTL) library for Gno realms | https://gno.land/p/nym-astro000/astrolend_beta/ttl_v2 | `2342518` | `LIVE` |
 | `storage_if` | Standard Storage Pool, Lease & Sweeper interfaces | https://gno.land/p/nym-astro000/astrolend_beta/storage_if | `2342521` | `LIVE` |
 
-### Gno Storage Market Production Realms (`r/` — 5 Realms)
+### Gno Storage Market Production Realms (`r/` — 5 Realms · All `LIVE`)
 
 | Realm | Role | Mainnet URL | Derived Address | Block | GPAS |
 | :--- | :--- | :--- | :--- | :---: | :---: |
 | `bounty_dutch_v2` | Dutch-auction escalating sweeper bounty controller | https://gno.land/r/nym-astro000/astrolend_beta/bounty_dutch_v2 | `g1skyzl2jcx7l5nmh2lwuh6zsu48v4xp06z0p4u8` | `2342547` | `LIVE` |
 | `storage_registry` | Registry of enrolled dApps and TTL realms | https://gno.land/r/nym-astro000/astrolend_beta/storage_registry | `g1zc57dpg47zjcgehye9e7tvudc6ddqeh75z46lr` | `2342572` | `LIVE` |
-| `storage_vault_v2` | Liquid Storage Vault (`stGNOT` GRC-20 & lease ledger) | https://gno.land/r/nym-astro000/astrolend_beta/storage_vault_v2 | `g1ya7qyjez2vqtkh9ysg4fzcskfya7f7d0qndslj` | `2342550` | `INERT` |
-| `adp_stgnot_v2` | `stGNOT` collateral adapter (Self-Repaying Storage Credit) | https://gno.land/r/nym-astro000/astrolend_beta/adp_stgnot_v2 | `g1dkaddvg3uqvnwl6vxc9edtepetjvpygkxuyvn9` | `2342565` | `INERT` |
-| `storage_grants_v2` | Sponsored Storage Deposit grants & credit lines | https://gno.land/r/nym-astro000/astrolend_beta/storage_grants_v2 | `g10hvs8t7yvxyzqe48gjhm839ft6al8scnna7366` | `2342568` | `INERT` |
+| `storage_vault_v2` | Liquid Storage Vault (`stGNOT` GRC-20 & lease ledger) | https://gno.land/r/nym-astro000/astrolend_beta/storage_vault_v2 | `g1ya7qyjez2vqtkh9ysg4fzcskfya7f7d0qndslj` | `2342550` | `LIVE` |
+| `adp_stgnot_v2` | `stGNOT` collateral adapter (Self-Repaying Storage Credit) | https://gno.land/r/nym-astro000/astrolend_beta/adp_stgnot_v2 | `g1dkaddvg3uqvnwl6vxc9edtepetjvpygkxuyvn9` | `2342565` | `LIVE` |
+| `storage_grants_v2` | Sponsored Storage Deposit grants & credit lines | https://gno.land/r/nym-astro000/astrolend_beta/storage_grants_v2 | `g10hvs8t7yvxyzqe48gjhm839ft6al8scnna7366` | `2342568` | `LIVE` |
 
-### Core Lending, Prime Vault & 1-Click Router Realms (`r/` — 8 Realms)
+### Core Lending, Prime Vault & 1-Click Router Realms (`r/` — 8 Realms · All `LIVE`)
 
 | Realm | Role | Mainnet URL | Derived Address | Block | GPAS |
 | :--- | :--- | :--- | :--- | :---: | :---: |
 | `core_v1` | Immutable isolated lending core & virtual share accounting | https://gno.land/r/nym-astro000/astrolend_beta/core_v1 | `g1r0m44xwtncc339wyp3yzfuptdmta3hmm42ezr9` | `2342525` | `LIVE` |
 | `registry` | Protocol market registry & adapter allowlist | https://gno.land/r/nym-astro000/astrolend_beta/registry | `g17m4zs7w8gkjq77cu4r3hpjgzkuafwnxmgrq5s6` | `2342543` | `LIVE` |
-| `irm_adaptive` | Adaptive Curve IRM (`90%` target utilization) | https://gno.land/r/nym-astro000/astrolend_beta/irm_adaptive | `g12ka6qsrrxz98dr9w7796rne9rpswgfcvdrvyl3` | `2342529` | `INERT` |
-| `oracle_adapter` | Pull-based Ed25519 AstroOracle + `por_v2` Circuit Breaker | https://gno.land/r/nym-astro000/astrolend_beta/oracle_adapter | `g14a3nw0j820z7kwkrsz6ntzrcshskr6786l2wky` | `2342532` | `INERT` |
-| `adp_perp_lp` | AstroPerp v2 LP tranche collateral adapter | https://gno.land/r/nym-astro000/astrolend_beta/adp_perp_lp | `g1dp666q8yh2969mnk2fnt95jehxu2nzytkgtgqf` | `2342536` | `INERT` |
-| `swap_desk_v2` | Slippage-bounded swap desk for loops & liquidations | https://gno.land/r/nym-astro000/astrolend_beta/swap_desk_v2 | `g1amnmpker57lpyqcwxaks8yry79v9d6t07zfc5y` | `2342539` | `INERT` |
-| `vault_v2` | Curated Prime Yield Vault with 24h asymmetric timelock | https://gno.land/r/nym-astro000/astrolend_beta/vault_v2 | `g10dvgq9fdg4997xr72jwq87cxqmmhyxmnghkdja` | `2342554` | `INERT` |
-| `router_v3` | 1-Click atomic Flash-Loop & Reverse-Unwind router | https://gno.land/r/nym-astro000/astrolend_beta/router_v3 | `g1rcp7du9uc6t32kgz5xadcjjmakfgp2j8wfjgtt` | `2342558` | `INERT` |
+| `irm_adaptive` | Adaptive Curve IRM (`90%` target utilization) | https://gno.land/r/nym-astro000/astrolend_beta/irm_adaptive | `g12ka6qsrrxz98dr9w7796rne9rpswgfcvdrvyl3` | `2342529` | `LIVE` |
+| `oracle_adapter` | Pull-based Ed25519 AstroOracle + `por_v2` Circuit Breaker | https://gno.land/r/nym-astro000/astrolend_beta/oracle_adapter | `g14a3nw0j820z7kwkrsz6ntzrcshskr6786l2wky` | `2342532` | `LIVE` |
+| `adp_perp_lp` | AstroPerp v2 LP tranche collateral adapter | https://gno.land/r/nym-astro000/astrolend_beta/adp_perp_lp | `g1dp666q8yh2969mnk2fnt95jehxu2nzytkgtgqf` | `2342536` | `LIVE` |
+| `swap_desk_v2` | Slippage-bounded swap desk for loops & liquidations | https://gno.land/r/nym-astro000/astrolend_beta/swap_desk_v2 | `g1amnmpker57lpyqcwxaks8yry79v9d6t07zfc5y` | `2342539` | `LIVE` |
+| `vault_v2` | Curated Prime Yield Vault with 24h asymmetric timelock | https://gno.land/r/nym-astro000/astrolend_beta/vault_v2 | `g10dvgq9fdg4997xr72jwq87cxqmmhyxmnghkdja` | `2342554` | `LIVE` |
+| `router_v3` | 1-Click atomic Flash-Loop & Reverse-Unwind router | https://gno.land/r/nym-astro000/astrolend_beta/router_v3 | `g1rcp7du9uc6t32kgz5xadcjjmakfgp2j8wfjgtt` | `2342558` | `LIVE` |
 
 ### Integrated Upstream Dependencies (`gnoland-1` · All `LIVE`)
 
@@ -90,7 +90,7 @@ All **19 production contracts** under namespace `nym-astro000` (`prefix: astrole
 - **AstroOracle & PoR v2:** [`types_v2`](https://gno.land/p/nym-astro000/astrooracle/types_v2) · [`oracle_v2`](https://gno.land/r/nym-astro000/astrooracle/oracle_v2) · [`por_v2`](https://gno.land/r/nym-astro000/astrooracle/por_v2)
 - **AstroPerp v2:** [`math`](https://gno.land/p/nym-astro000/astroperp_v2/math) · [`types`](https://gno.land/p/nym-astro000/astroperp_v2/types) · [`lp_vault`](https://gno.land/r/nym-astro000/astroperp_v2/lp_vault) · [`engine`](https://gno.land/r/nym-astro000/astroperp_v2/engine)
 
-> **Interactive Testnet (`onyx-1`):** A full interactive deployment (`astrolend_v3`, plus optional `adp_astrolock_v2` for `AstroLock` LP NFT loans) runs live on `onyx-1` and powers the default interactive experience at [https://lend.astroteam.site](https://lend.astroteam.site) (manifest: `web/public/deployment-onyx.json`).
+> **Mainnet Default & Testnet Switcher:** [https://lend.astroteam.site](https://lend.astroteam.site) and `@astrolend/sdk` default to **Gno.land Mainnet (`gnoland-1`, `web/public/deployment-mainnet.json`)**. An interactive **Testnet (`onyx-1`, `astrolend_v3`)** remains selectable directly in the Web UI Header switcher (`web/public/deployment-onyx.json`).
 
 ---
 
@@ -145,10 +145,9 @@ cd ..
   2. **Dutch-Auction Reclamation Efficiency:** Open sweepers discover the lowest gas-plus-margin cost to unlock expired Storage Deposits back into the vault.
   3. **Isolated Lending & Vault Fees:** Market reserve cuts (`10%–15%`), liquidation insurance reserve splits (`20%` of LIF), flash-loan fees (`0.05%`), Prime Vault dual fees on net realized yield, and atomic swap-desk execution spreads.
 - **Execution Roadmap:**
-  1. **Done (`onyx-1` Live & `gnoland-1` Beta Submitted):** Modular 3-layer core, 4-layer Gno Storage Market suite, multi-wave security hardening, and deployment of all **19 production contracts** on `gnoland-1` (`10/19 LIVE`).
-  2. **Next (Mainnet Beta Activation):** Complete GPAS approval for the remaining 9 `astrolend_beta` realms, bootstrap live `stGNOT` and `aUSDb` markets, and enable mainnet Sweeper Keepers.
-  3. **Ecosystem Growth:** Launch builder TTL onboarding grants for Gno.land gaming, social, and orderbook teams to adopt `ttl_v2` and sponsored Storage Deposits.
-  4. **Decentralization & Scale:** Permissionless B2B White-Label Curated Vaults, external third-party audit, and multisig timelock governance handover.
+  1. **Done (`gnoland-1` Mainnet Beta Live & `onyx-1` Testnet):** Modular 3-layer core, 4-layer Gno Storage Market suite, multi-wave security hardening, GPAS activation of all **19/19 production contracts** on `gnoland-1`, on-chain bootstrap of 5 isolated markets + `stGNOT` / `aUSDb` modules, and Mainnet-default Web UI & SDK.
+  2. **Next (Ecosystem Growth & Sweepers):** Enable funded Mainnet Sweeper Keepers (`DRY_RUN=false` with dedicated Mainnet keeper wallet) and launch builder `ttl_v2` onboarding grants via `storage_grants_v2`.
+  3. **Decentralization & Scale:** Permissionless B2B White-Label Curated Vaults (`80/20` split), external third-party audit, and multisig timelock governance handover.
 
 ---
 

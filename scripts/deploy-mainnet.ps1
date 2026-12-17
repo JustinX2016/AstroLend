@@ -667,7 +667,7 @@ foreach ($dep in @($OraclePath, $PorPath, $AusdPath, $PerpLpVaultPath, $PerpEngi
 
 $ExistingManifestPath = Join-Path $RepoRoot "web\public\deployment-mainnet.json"
 $ExistingRecords = @{}
-if ($OnlySet.Count -gt 0 -and (Test-Path $ExistingManifestPath)) {
+if (Test-Path $ExistingManifestPath) {
     $prevManifest = ([System.IO.File]::ReadAllText($ExistingManifestPath, $Utf8NoBom)) | ConvertFrom-Json
     if ($prevManifest -and $prevManifest.packages) {
         foreach ($rec in $prevManifest.packages) {
@@ -681,6 +681,8 @@ Write-Host "=== [5/5] Deploying 21 AstroLend Beta packages (L1 -> L5) to $ChainI
 
 $DeploymentRecords = New-Object System.Collections.Generic.List[object]
 $AllActive = $true
+$ProductionActive = $true
+$TTLDemoLive = $false
 
 foreach ($item in $AstroLendDag) {
     $pkgPath = "gno.land/$($item.Kind)/$Namespace/$Prefix/$($item.Rel)"
@@ -689,13 +691,19 @@ foreach ($item in $AstroLendDag) {
     if ($OnlySet.Count -gt 0 -and -not $OnlySet.Contains($item.Rel)) {
         if ($ExistingRecords.ContainsKey($pkgPath)) {
             $prevRec = $ExistingRecords[$pkgPath]
-            if ($prevRec.status -ne "active" -and $prevRec.status -ne "live") { $AllActive = $false }
+            if ($prevRec.status -ne "active" -and $prevRec.status -ne "live") {
+                $AllActive = $false
+                if ($item.Rel -ne "ttl_demo_v2") { $ProductionActive = $false }
+            } elseif ($item.Rel -eq "ttl_demo_v2") {
+                $TTLDemoLive = $true
+            }
             $DeploymentRecords.Add([ordered]@{
                 pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = $prevRec.status; height = $prevRec.height; txHash = $prevRec.txHash; gasUsed = $prevRec.gasUsed; gasFee = $prevRec.gasFee
             })
             Write-Host "[KEEP] L$($item.Level) preserved existing record: $pkgPath (status=$($prevRec.status))" -ForegroundColor DarkGray
         } else {
             $AllActive = $false
+            if ($item.Rel -ne "ttl_demo_v2") { $ProductionActive = $false }
             Write-Host "[SKIP] L$($item.Level) excluded by -Only: $pkgPath" -ForegroundColor DarkGray
         }
         continue
@@ -705,14 +713,19 @@ foreach ($item in $AstroLendDag) {
         $curMeta = Get-PackageMeta -PkgPath $pkgPath
         if ($curMeta.status -eq "live") {
             Write-Host "[SKIP] L$($item.Level) already live: $pkgPath" -ForegroundColor Yellow
+            if ($item.Rel -eq "ttl_demo_v2") { $TTLDemoLive = $true }
+            $prevTxHash = if ($ExistingRecords.ContainsKey($pkgPath)) { $ExistingRecords[$pkgPath].txHash } else { "" }
+            $prevGas = if ($ExistingRecords.ContainsKey($pkgPath)) { $ExistingRecords[$pkgPath].gasUsed } else { 0 }
+            $recHeight = if ($curMeta.height -gt 0) { $curMeta.height } elseif ($ExistingRecords.ContainsKey($pkgPath)) { $ExistingRecords[$pkgPath].height } else { 0 }
             $DeploymentRecords.Add([ordered]@{
-                pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "active"; height = $curMeta.height; txHash = ""; gasUsed = 0; gasFee = $item.GasFee
+                pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "active"; height = $recHeight; txHash = $prevTxHash; gasUsed = $prevGas; gasFee = $item.GasFee
             })
             continue
         }
         if ($curMeta.status -eq "inert") {
             Write-Host "[INERT] L$($item.Level) already parked inert on-chain (height=$($curMeta.height)): $pkgPath" -ForegroundColor Cyan
             $AllActive = $false
+            if ($item.Rel -ne "ttl_demo_v2") { $ProductionActive = $false }
             $prevTxHash = if ($ExistingRecords.ContainsKey($pkgPath)) { $ExistingRecords[$pkgPath].txHash } else { "" }
             $prevGas = if ($ExistingRecords.ContainsKey($pkgPath)) { $ExistingRecords[$pkgPath].gasUsed } else { 0 }
             $DeploymentRecords.Add([ordered]@{
@@ -743,6 +756,7 @@ foreach ($item in $AstroLendDag) {
 
     if ($SimulateOnly) {
         $AllActive = $false
+        if ($item.Rel -ne "ttl_demo_v2") { $ProductionActive = $false }
         $DeploymentRecords.Add([ordered]@{
             pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "simulated"; height = 0; txHash = ""; gasUsed = 0; gasFee = $item.GasFee
         })
@@ -757,12 +771,14 @@ foreach ($item in $AstroLendDag) {
     $postMeta = Get-PackageMeta -PkgPath $pkgPath
     if ($postMeta.status -eq "live") {
         Write-Host "[ACTIVE] L$($item.Level) $pkgPath (Height=$txHeight TX=$txHash Gas=$txGas)" -ForegroundColor Green
+        if ($item.Rel -eq "ttl_demo_v2") { $TTLDemoLive = $true }
         $DeploymentRecords.Add([ordered]@{
             pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "active"; height = $txHeight; txHash = $txHash; gasUsed = $txGas; gasFee = $item.GasFee
         })
     } elseif ($AllowInert) {
         Write-Host "[PARKED (inert)] L$($item.Level) $pkgPath (Height=$txHeight TX=$txHash Gas=$txGas)" -ForegroundColor Cyan
         $AllActive = $false
+        if ($item.Rel -ne "ttl_demo_v2") { $ProductionActive = $false }
         $DeploymentRecords.Add([ordered]@{
             pkgPath = $pkgPath; level = $item.Level; kind = $item.Kind; status = "inert"; height = $txHeight; txHash = $txHash; gasUsed = $txGas; gasFee = $item.GasFee
         })
@@ -829,7 +845,7 @@ ASTROLEND_ADAPTER_REALM=$AdapterPath
 ASTROLEND_ADP_PERP_LP_REALM=$AdpPerpLpPath
 ASTROLEND_ADP_ASTROLOCK_REALM=
 ASTROLEND_STORAGE_POOL_REALM=
-ASTROLEND_TTL_DEMO_REALM=$TTLDemoPath
+ASTROLEND_TTL_DEMO_REALM=$(if ($TTLDemoLive) { $TTLDemoPath } else { "" })
 ASTROLEND_BOUNTY_DUTCH_REALM=$BountyDutchPath
 ASTROLEND_STORAGE_VAULT_REALM=$StorageVaultPath
 ASTROLEND_ADP_STGNOT_REALM=$AdpStgnotPath
@@ -845,7 +861,7 @@ ASTROLEND_POR_REALM=$PorPath
 ASTROLEND_PERP_LP_VAULT_REALM=$PerpLpVaultPath
 ASTROLEND_PERP_ENGINE_REALM=$PerpEnginePath
 ASTROLEND_POR_RESERVES=
-ASTROLEND_ORACLE_PULL=http://127.0.0.1:8791/api/pull,https://www.astroteam.site/api/pull
+ASTROLEND_ORACLE_PULL=http://127.0.0.1:18080,https://lend.astroteam.site/api/mainnet-pull
 ASTROLEND_CORE_ADDR=$CoreAddr
 ASTROLEND_VAULT_ADDR=$VaultAddr
 ASTROLEND_DESK_ADDR=$DeskAddr
@@ -869,7 +885,7 @@ ASTROLEND_STORAGE_GRANTS_ADDR=$StorageGrantsAddr
         perpPrefix       = $PerpPrefix
         oracleNamespace  = $OracleNamespace
         perpNamespace    = $PerpNamespace
-        submissionStatus = if ($AllActive) { "active" } else { "inert" }
+        submissionStatus = if ($ProductionActive) { "active" } else { "inert" }
         deployedAtUtc    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         realms           = [ordered]@{
             coreV1           = $CorePath
@@ -888,8 +904,8 @@ ASTROLEND_STORAGE_GRANTS_ADDR=$StorageGrantsAddr
             vaultV2          = $VaultPath
             router           = $RouterPath
             routerV3         = $RouterPath
-            ttlDemo          = $TTLDemoPath
-            ttlDemoV2        = $TTLDemoPath
+            ttlDemo          = if ($TTLDemoLive) { $TTLDemoPath } else { "" }
+            ttlDemoV2        = if ($TTLDemoLive) { $TTLDemoPath } else { "" }
             bountyDutch      = $BountyDutchPath
             bountyDutchV2    = $BountyDutchPath
             storageVault     = $StorageVaultPath
@@ -956,8 +972,8 @@ if ($Bootstrap) {
         Write-Host "[SKIP BOOTSTRAP] -SimulateOnly is enabled." -ForegroundColor Yellow
         exit 0
     }
-    if (-not $AllActive) {
-        Write-Host "[SKIP BOOTSTRAP] Packages are still inert on GPAS. Re-run with -Bootstrap after all 21 packages become live." -ForegroundColor Yellow
+    if (-not $ProductionActive) {
+        Write-Host "[SKIP BOOTSTRAP] Production packages are still inert on GPAS. Re-run with -Bootstrap after all 19 production packages become live." -ForegroundColor Yellow
         exit 0
     }
 
@@ -1019,7 +1035,7 @@ if ($Bootstrap) {
     if ((Query-RealmEval "$CorePath.HasOracle(`"perp_nav_v1`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $AdpPerpLpPath -Func "RegisterInCore" -CallArgs @()
     }
-    if ((Query-RealmEval "$CorePath.HasOracle(`"stgnot_nav_v1`")") -notmatch '\(true\s+bool\)') {
+    if ((Query-RealmEval "$CorePath.HasOracle(`"stgnot_nav_v2`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $AdpStgnotPath -Func "RegisterInCore" -CallArgs @()
     }
 
@@ -1050,13 +1066,18 @@ if ($Bootstrap) {
     if ((Query-RealmEval "$StorageVaultPath.IsShareOperatorAuthorized(`"$AdpStgnotAddr`")") -notmatch '\(true\s+bool\)') {
         Invoke-RealmCall -PkgPath $StorageVaultPath -Func "AuthorizeShareOperator" -CallArgs @($AdpStgnotAddr, "true")
     }
-    foreach ($prPath in @($TTLShowcasePath, $TTLDemoPath)) {
+    $prunablePaths = New-Object System.Collections.Generic.List[string]
+    $prunablePaths.Add($TTLShowcasePath)
+    if ($TTLDemoLive) { $prunablePaths.Add($TTLDemoPath) }
+    foreach ($prPath in $prunablePaths) {
         if ((Query-RealmEval "$StorageVaultPath.IsPrunableApproved(`"$prPath`")") -notmatch '\(true\s+bool\)') {
             Invoke-RealmCall -PkgPath $StorageVaultPath -Func "ApprovePrunableRealm" -CallArgs @($prPath, "true")
         }
     }
-    if ((Query-RealmEval "$StorageVaultPath.IsSponsorApproved(`"$Namespace`")") -notmatch '\(true\s+bool\)') {
-        Invoke-RealmCall -PkgPath $StorageVaultPath -Func "ApproveSponsor" -CallArgs @($Namespace, "true")
+    $adminOut = Query-RealmEval "$StorageVaultPath.Admin()"
+    $SponsorAdminAddr = if ($adminOut -match '(g1[a-z0-9]{38})') { $Matches[1] } else { "" }
+    if ($SponsorAdminAddr -and (Query-RealmEval "$StorageVaultPath.IsSponsorApproved(`"$SponsorAdminAddr`")") -notmatch '\(true\s+bool\)') {
+        Invoke-RealmCall -PkgPath $StorageVaultPath -Func "ApproveSponsor" -CallArgs @($SponsorAdminAddr, "true")
     }
     $sRegJson = Extract-QuotedString (Query-RealmEval "$StorageRegistryPath.ExportStorageRegistryJSON()")
     if ($sRegJson -notmatch [regex]::Escape($StorageVaultPath) -or $sRegJson -notmatch [regex]::Escape($StorageGrantsPath)) {
@@ -1102,8 +1123,8 @@ if ($Bootstrap) {
     if ($mktsJSON -notmatch '"coll_asset":"stgnot"') {
         Invoke-RealmCall -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @(
             "1", "ausd", $AusdRegKey, "6",
-            "2", "stgnot", "stgnot", "9",
-            "stgnot_nav_v1", "STGNOT/USD", "AUSD/USD", "", "", "adaptive_v1",
+            "2", "stgnot", "stgnot_v2", "9",
+            "stgnot_nav_v2", "STGNOT/USD", "AUSD/USD", "", "", "adaptive_v1",
             "6000", "50000000000", "40000000000", "1000"
         )
     }
@@ -1169,6 +1190,13 @@ if ($Bootstrap) {
     } else {
         Write-Host "Re-run with -GovernanceAdmin <offline-g1-addr> (or manually call ProposeAdmin/AcceptAdmin, TransferAdmin, SetGuardian, SetCurator) to rotate privileges off the deployer EOA." -ForegroundColor Yellow
     }
+
+    $DeployManifest.bootstrappedAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    $manifestJson = ($DeployManifest | ConvertTo-Json -Depth 6) + "`n"
+    Write-Utf8NoBom -Path $ExistingManifestPath -Content $manifestJson
+    Write-Host "Updated $ExistingManifestPath (bootstrappedAtUtc=$($DeployManifest.bootstrappedAtUtc))" -ForegroundColor Green
+    Write-Utf8NoBom -Path $PrimaryDeployJsonPath -Content $manifestJson
+    Write-Host "Updated $PrimaryDeployJsonPath" -ForegroundColor Green
 
     Write-Host "Mainnet Beta bootstrap completed successfully." -ForegroundColor Green
 }

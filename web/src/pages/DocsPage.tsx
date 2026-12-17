@@ -909,8 +909,8 @@ await executeManifest(window.adena, sweepTx, { expectedChainId: "${net.chainId}"
                 <h2 className="text-xl font-bold text-slate-900">{doc.roadmapTitle}</h2>
                 <p className="mt-1 text-sm text-slate-600">{doc.roadmapSubtitle}</p>
               </div>
-              <Badge tone="info">
-                <Flame size={12} /> Onyx-1 → gnoland-1
+              <Badge tone="ok">
+                <Flame size={12} /> gnoland-1 Mainnet Live
               </Badge>
             </div>
             <div className="mt-5 space-y-4">

@@ -176,13 +176,13 @@ export function buildDefaultTokens(
       decimals: 9,
       kind: 2,
       realmPath: realms.storageVault ?? realms.storageVaultV2 ?? realms.storageVaultV1 ?? "",
-      registryKey: "stgnot",
+      registryKey: realms.adpStgnot?.endsWith("/adp_stgnot_v2") ? "stgnot_v2" : "stgnot",
       oracleFeedId: "STGNOT/USD",
     },
   };
 }
 
-export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig {
+export function getNetworkPreset(id: NetworkId = "mainnet"): AstroLendNetworkConfig {
   if (id === "mainnet") {
     const baseRealms = buildRealmsForNamespace(
       MAINNET_NAMESPACE,
@@ -197,6 +197,9 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       ...baseRealms,
       mockWeth: "",
       mockIbcUsdc: "",
+      ttlDemo: "",
+      ttlDemoV2: "",
+      ttlDemoV1: "",
       storagePool: "",
       storagePoolV2: "",
       storagePoolV1: "",
@@ -211,7 +214,7 @@ export function getNetworkPreset(id: NetworkId = "onyx"): AstroLendNetworkConfig
       chainId: "gnoland-1",
       rpcUrl: "https://rpc.gno.land:443",
       gnowebUrl: "https://gno.land",
-      oraclePullUrl: "https://www.astroteam.site/api/pull",
+      oraclePullUrl: "https://lend.astroteam.site/api/mainnet-pull",
       oraclePorUrl: "https://www.astroteam.site/api/por",
       namespace: MAINNET_NAMESPACE,
       prefix: MAINNET_ASTROLEND_PREFIX,

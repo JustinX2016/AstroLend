@@ -27,7 +27,7 @@ export interface OverviewVisualsCopy {
 
 export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
   en: {
-    heroTrustPills: ["Onyx-1 Live", "24h / 0s Timelock", "100% Solvency Verified"],
+    heroTrustPills: ["gnoland-1 Mainnet Live", "24h / 0s Timelock", "100% Solvency Verified"],
     heroCaptionTag: "3-Layer Protocol Topology",
     heroCaptionTitle: "Immutable Core · Pluggable Engines · Curated Vaults",
     heroCaptionSub: "Isolated liquidity architecture built natively on Gno.land",
@@ -89,7 +89,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         imageAlt: "Minimalist silver and Astro Blue orbital purification ring recycling pale frosted cubes into a central glowing blue crystal prism",
       },
     ],
-    bottomCtaTitle: "Inspect live Onyx-1 positions or dive into full technical documentation",
+    bottomCtaTitle: "Inspect live gnoland-1 Mainnet positions or dive into full technical documentation",
     bottomCtaSubtitle:
       "Explore any wallet in Read-Only Watch Mode on Portfolio or review verified realm contracts, economics, and TypeScript SDK guides.",
     bottomCtaPortfolio: "Open Portfolio Watch",
@@ -97,7 +97,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
   },
 
   vi: {
-    heroTrustPills: ["Đang chạy Onyx-1", "Khóa 24h / 0s", "Minh bạch Thanh toán 100%"],
+    heroTrustPills: ["Đang chạy Mainnet gnoland-1", "Khóa 24h / 0s", "Minh bạch Thanh toán 100%"],
     heroCaptionTag: "Cấu trúc Mô-đun 3 Tầng",
     heroCaptionTitle: "Lõi Bất biến · Mô-đun Rời · Curated Vaults",
     heroCaptionSub: "Kiến trúc thanh khoản cô lập được xây dựng thuần Gno.land",
@@ -159,7 +159,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         imageAlt: "Vòng tinh lọc pha lê bạc và xanh Astro biến các khối băng mờ cũ thành tinh thể xanh rực sáng ở tâm",
       },
     ],
-    bottomCtaTitle: "Kiểm tra vị thế thực tế trên Onyx-1 hoặc đọc tài liệu đầy đủ",
+    bottomCtaTitle: "Kiểm tra vị thế thực tế trên gnoland-1 Mainnet hoặc đọc tài liệu đầy đủ",
     bottomCtaSubtitle:
       "Thử chế độ Xem Ví Demo ở mục Danh mục ngay cả khi chưa kết nối ví, hoặc xem chi tiết mô hình kinh tế và SDK lập trình.",
     bottomCtaPortfolio: "Mở Danh mục Xem trước",
@@ -167,7 +167,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
   },
 
   zh: {
-    heroTrustPills: ["Onyx-1 实时运行", "24h / 0s 时间锁", "100% 偿付能力验证"],
+    heroTrustPills: ["gnoland-1 主网运行中", "24h / 0s 时间锁", "100% 偿付能力验证"],
     heroCaptionTag: "三层协议拓扑结构",
     heroCaptionTitle: "不可变核心 · 可插拔引擎 · 策展收益金库",
     heroCaptionSub: "基于 Gno.land 原生构建的风险隔离流动性底层",
@@ -229,7 +229,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         imageAlt: "银色与皇室蓝玻璃环形净化轨道将淡化冰晶重新凝练为中心发光的蓝色水晶棱镜",
       },
     ],
-    bottomCtaTitle: "立即查看 Onyx-1 链上实时仓位或查阅完整项目文档",
+    bottomCtaTitle: "立即查看 gnoland-1 主网链上实时仓位或查阅完整项目文档",
     bottomCtaSubtitle:
       "可在「我的资产」中免连接钱包体验只读观察模式，或在文档中心了解架构细节、经济模型与 TypeScript SDK。",
     bottomCtaPortfolio: "打开资产观察",
@@ -237,7 +237,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
   },
 
   tr: {
-    heroTrustPills: ["Onyx-1 Canlı", "24s / 0sn Kilit", "%100 Ödeme Gücü Kanıtlı"],
+    heroTrustPills: ["gnoland-1 Mainnet Aktif", "24s / 0sn Kilit", "%100 Ödeme Gücü Kanıtlı"],
     heroCaptionTag: "3 Katmanlı Protokol Yapısı",
     heroCaptionTitle: "Değişmez Çekirdek · Tak-Çıkar Motorlar · Küratör Kasaları",
     heroCaptionSub: "Gno.land üzerinde yerel olarak geliştirilen izole likidite mimarisi",
@@ -299,7 +299,7 @@ export const OVERVIEW_VISUALS: Record<Locale, OverviewVisualsCopy> = {
         imageAlt: "Soluk buzlu küpleri merkezdeki parlayan mavi kristal prizmaya dönüştüren gümüş ve Astro Mavisi yörünge halkası",
       },
     ],
-    bottomCtaTitle: "Canlı Onyx-1 pozisyonlarını inceleyin veya teknik dokümanlara geçin",
+    bottomCtaTitle: "Canlı gnoland-1 Mainnet pozisyonlarını inceleyin veya teknik dokümanlara geçin",
     bottomCtaSubtitle:
       "Portföy sekmesinde cüzdan bağlamadan Salt Okunur İzleme Modunu deneyin ya da ekonomi ve SDK rehberini inceleyin.",
     bottomCtaPortfolio: "Portföy İzlemeyi Aç",

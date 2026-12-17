@@ -76,6 +76,7 @@ export interface ProtocolBalances {
 
 export interface SolvencySnapshot {
   schema?: string;
+  chain_id?: string;
   healthy: boolean;
   attestation_hex?: string;
   alerts?: string[];
@@ -90,6 +91,8 @@ export interface SolvencySnapshot {
 }
 
 export interface AppContextValue {
+  networkId: NetworkId;
+  setNetworkId: (id: NetworkId) => void;
   net: AstroLendNetworkConfig;
   directRpcUrl: string;
   client: AstroLendClient;
@@ -291,27 +294,50 @@ const PREVIEW_VAULT: VaultOverview = {
 
 const AppCtx = createContext<AppContextValue | null>(null);
 
-const rawEnvNetwork = String(
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NETWORK ?? "onyx"
-).toLowerCase();
-const INITIAL_NETWORK: NetworkId =
-  rawEnvNetwork === "mainnet" || rawEnvNetwork === "local" || rawEnvNetwork === "onyx"
-    ? rawEnvNetwork
-    : "onyx";
+const NETWORK_STORAGE_KEY = "astrolend_network_v2";
+
+function parseNetworkId(raw: string | null | undefined): NetworkId | null {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (s === "mainnet" || s === "onyx" || s === "local") return s;
+  return null;
+}
+
+function resolveInitialNetwork(): NetworkId {
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = parseNetworkId(params.get("net"));
+    if (fromQuery) return fromQuery;
+  }
+  const fromEnv = parseNetworkId(
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NETWORK
+  );
+  if (fromEnv) return fromEnv;
+  if (typeof window !== "undefined") {
+    try {
+      const fromStorage = parseNetworkId(window.localStorage.getItem(NETWORK_STORAGE_KEY));
+      if (fromStorage) return fromStorage;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return "mainnet";
+}
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [baseNet, setBaseNet] = useState<AstroLendNetworkConfig>(() => getNetworkPreset(INITIAL_NETWORK));
+  const [networkId, setNetworkIdState] = useState<NetworkId>(resolveInitialNetwork);
+  const [baseNet, setBaseNet] = useState<AstroLendNetworkConfig>(() => getNetworkPreset(networkId));
   const [manifestLoaded, setManifestLoaded] = useState(false);
   const [manifestError, setManifestError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    setManifestLoaded(false);
     const loadManifest = async () => {
-      const preset = getNetworkPreset(INITIAL_NETWORK);
+      const preset = getNetworkPreset(networkId);
       const candidates =
-        INITIAL_NETWORK === "onyx"
-          ? ["/deployment-onyx.json", "/deployment.json"]
-          : INITIAL_NETWORK === "mainnet"
+        networkId === "onyx"
+          ? ["/deployment-onyx.json"]
+          : networkId === "mainnet"
             ? ["/deployment-mainnet.json", "/deployment.json"]
             : ["/deployment.json"];
       let lastError: string | null = null;
@@ -352,16 +378,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [networkId]);
 
   const directRpcUrl = baseNet.rpcUrl;
   const net = useMemo<AstroLendNetworkConfig>(() => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return {
-      ...baseNet,
-      rpcUrl: origin ? `${origin}/api/onyx-rpc` : baseNet.rpcUrl,
-      oraclePullUrl: origin ? `${origin}/api/pull` : baseNet.oraclePullUrl,
-    };
+    if (!origin) return baseNet;
+    if (baseNet.id === "mainnet") {
+      return {
+        ...baseNet,
+        rpcUrl: `${origin}/api/mainnet-rpc`,
+        oraclePullUrl: `${origin}/api/mainnet-pull`,
+      };
+    }
+    if (baseNet.id === "onyx") {
+      return {
+        ...baseNet,
+        rpcUrl: `${origin}/api/onyx-rpc`,
+        oraclePullUrl: `${origin}/api/pull`,
+      };
+    }
+    return baseNet;
   }, [baseNet]);
 
   const client = useMemo(() => new AstroLendClient({ network: net }), [net]);
@@ -424,10 +461,67 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const inFlightRef = useRef(false);
   const hasSyncedLiveRef = useRef(false);
+  const syncEpochRef = useRef(0);
   const marketsRef = useRef<MarketOverview[]>([]);
   useEffect(() => {
     marketsRef.current = markets;
   }, [markets]);
+
+  const setNetworkId = useCallback(
+    (nextId: NetworkId) => {
+      if (nextId === networkId) return;
+      syncEpochRef.current += 1;
+      inFlightRef.current = false;
+      hasSyncedLiveRef.current = false;
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(NETWORK_STORAGE_KEY, nextId);
+        } catch {
+          // ignore storage errors
+        }
+        try {
+          const url = new URL(window.location.href);
+          if (url.searchParams.has("net")) {
+            url.searchParams.set("net", nextId);
+            window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+          }
+        } catch {
+          // ignore URL errors
+        }
+      }
+      setManifestLoaded(false);
+      setManifestError(null);
+      setLiveOnChain(false);
+      setInitialSyncDone(false);
+      setLoading(true);
+      marketsRef.current = [];
+      setMarkets([]);
+      setVault(null);
+      setRegistry(null);
+      setOracleAdapter(null);
+      setPor(null);
+      setSolvency(null);
+      setSwapDesk(null);
+      setAstroLockAdapter(null);
+      setStoragePool(null);
+      setStorageVault(null);
+      setStGnotAdapter(null);
+      setStorageGrants(null);
+      setStorageRegistry(null);
+      setTtlShowcase(null);
+      setTtlBoard(null);
+      setStorageLender(null);
+      setStorageVaultLender(null);
+      setStGnotPendingYield(0n);
+      setDegradedSubsystems([]);
+      setPricesUsd8({});
+      setPositions({});
+      setRouterActive(false);
+      setBaseNet(getNetworkPreset(nextId));
+      setNetworkIdState(nextId);
+    },
+    [networkId]
+  );
 
   const historyStorageKey = adena.address
     ? `astrolend_tx_history_${net.chainId}_${adena.address}`
@@ -552,6 +646,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     if (inFlightRef.current) return;
+    const epoch = syncEpochRef.current;
     inFlightRef.current = true;
     setLoading(true);
     try {
@@ -560,22 +655,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       let solvSnap: SolvencySnapshot | null = null;
 
-      // Primary path: single HTTP overview call to Go indexer + solvency monitor
+      // Primary path: single HTTP overview call to Go indexer + solvency monitor (only when matching active chain)
       try {
         const [idxRes, solvRes] = await Promise.all([
           fetch("/api/indexer/v1/overview", { signal: AbortSignal.timeout(6000) }),
           fetch("/api/solvency/solvency", { signal: AbortSignal.timeout(6000) }).catch(() => null),
         ]);
+        if (syncEpochRef.current !== epoch) return;
         if (solvRes?.ok) {
           const solvRaw = await solvRes.text();
-          solvSnap = parseJSONLossless<SolvencySnapshot>(solvRaw);
-          setSolvency(solvSnap);
+          const parsedSolv = parseJSONLossless<SolvencySnapshot>(solvRaw);
+          if (!parsedSolv.chain_id || parsedSolv.chain_id === net.chainId) {
+            solvSnap = parsedSolv;
+            setSolvency(solvSnap);
+          }
         }
         if (idxRes.ok) {
           const rawText = await idxRes.text();
           const idx = parseJSONLossless<Record<string, unknown>>(rawText);
+          const idxChain = String(idx.chain_id ?? "");
           const rawMarkets = Array.isArray(idx.markets) ? idx.markets : [];
-          if (rawMarkets.length > 0) {
+          if (idxChain === net.chainId && rawMarkets.length > 0) {
             nextMarkets = rawMarkets.map((m) => decodeMarket(m as Record<string, unknown>));
             marketsRef.current = nextMarkets;
             setMarkets(nextMarkets);
@@ -687,17 +787,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       if (syncedViaIndexer) {
+        if (syncEpochRef.current !== epoch) return;
         if (routerRealm) {
           client
             .qevalJSON(`${routerRealm}.ExportRouterJSON()`)
-            .then(() => setRouterActive(true))
+            .then(() => {
+              if (syncEpochRef.current === epoch) setRouterActive(true);
+            })
             .catch(() => {});
         }
         if (client.swapDeskRealm) {
           client
             .getSwapDesk()
             .then((deskSnap) => {
-              if (deskSnap) setSwapDesk(deskSnap);
+              if (deskSnap && syncEpochRef.current === epoch) setSwapDesk(deskSnap);
             })
             .catch(() => {});
         }
@@ -705,15 +808,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // Secondary fallback: direct RPC queries (e.g. local gnodev)
+      // Secondary fallback: direct RPC queries (e.g. local gnodev or when UI toggles to another network)
       try {
         const pullPrices = await client.oracle.fetchPricesUsd8({ maxAgeSec: 300 });
+        if (syncEpochRef.current !== epoch) return;
         setPricesUsd8((prev) => ({ ...prev, "AUSD/USD": 100_000_000n, ...pullPrices }));
       } catch {
         // retain previous pull prices
       }
       try {
         const porSnap = await client.getPoRSnapshot();
+        if (syncEpochRef.current !== epoch) return;
         setPor(porSnap);
       } catch {
         // preserve previous PoR
@@ -726,6 +831,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         client.getOracleAdapter(),
         client.checkInvariants(),
       ]);
+      if (syncEpochRef.current !== epoch) return;
 
       hasSyncedLiveRef.current = true;
       setLiveOnChain(true);
@@ -851,6 +957,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       await refreshAccount(undefined, nextMarkets);
     } catch {
+      if (syncEpochRef.current !== epoch) return;
       // Only fall back to preview mode if initial sync has NEVER succeeded
       if (!hasSyncedLiveRef.current) {
         setMarkets(PREVIEW_MARKETS);
@@ -859,13 +966,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setRouterActive(false);
       }
     } finally {
-      inFlightRef.current = false;
-      setLastSync(Date.now());
-      setInitialSyncDone(true);
-      setLoading(false);
+      if (syncEpochRef.current === epoch) {
+        inFlightRef.current = false;
+        setLastSync(Date.now());
+        setInitialSyncDone(true);
+        setLoading(false);
+      }
     }
   }, [
     client,
+    net.chainId,
     net.realms.adpPerpLp,
     net.realms.adpAstroLock,
     storagePoolRealm,
@@ -935,6 +1045,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppCtx.Provider
       value={{
+        networkId,
+        setNetworkId,
         net,
         directRpcUrl,
         client,

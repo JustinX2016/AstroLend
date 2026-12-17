@@ -577,7 +577,7 @@ export class AstroLendClient {
     this.config =
       typeof opts.network === "object"
         ? opts.network
-        : getNetworkPreset(opts.network ?? "onyx");
+        : getNetworkPreset(opts.network ?? "mainnet");
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.fetchImpl = opts.fetch ?? ((input, init) => fetch(input, init));
     this.oracle = new AstroOracleFetcher({

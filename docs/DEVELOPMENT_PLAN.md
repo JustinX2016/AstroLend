@@ -97,7 +97,7 @@ AstroLend/
 
 | Service | Local Bind Port | Role & Upstream Source |
 | :--- | :---: | :--- |
-| `astrooracle-api` | `:8791` | Local signed oracle Pull-API (`http://127.0.0.1:8791/api/pull`) |
+| `astrooracle-api` (Mainnet / Onyx) | `:18080` / `:8791` | Signed AstroOracle Pull-API (`gnoland-1` on `:18080`, `onyx-1` on `:8791`) |
 | `astrolend-keeper` | `:8194` | Autonomous block keeper (`AccrueInterest`, liquidations, and expired TTL sweeps) |
 | `astrolend-indexer` | `:8195` | Consolidated JSON snapshot API powering [lend.astroteam.site](https://lend.astroteam.site) |
 | `astrolend-solvency` | `:8196` | Real-time core, vault, swap-desk, storage-vault & `por_v2` invariant verifier |
@@ -108,21 +108,20 @@ AstroLend/
 
 ```mermaid
 flowchart LR
-    P1["Phase 1-3 (Done)<br/>Core + Vault + Router + 4-Layer Storage Market<br/>Deployed & Verified on onyx-1"] --> P4["Phase 4 (Active)<br/>Multi-Wave Security Hardening<br/>19 Mainnet Contracts Deployed (10/19 LIVE)"]
-    P4 --> P5["Phase 5 (Next)<br/>Complete GPAS Activation<br/>gnoland-1 Bootstrap & Builder Grants"]
+    P1["Phase 1-3 (Done)<br/>Core + Vault + Router + 4-Layer Storage Market<br/>Verified on onyx-1"] --> P4["Phase 4 (Done)<br/>Multi-Wave Security Hardening<br/>19/19 Production Contracts LIVE & Bootstrapped on gnoland-1"]
+    P4 --> P5["Phase 5 (Next)<br/>Funded Mainnet Keeper<br/>Builder Storage Grants via storage_grants_v2"]
     P5 --> P6["Phase 6 (Scale)<br/>B2B White-Label Vault Factory<br/>External Audit & Multisig Handover"]
 ```
 
 ### Completed Milestones
-- **Core Lending, Vault & 1-Click Routing (`onyx-1` Live):** Deployed isolated markets, `vault_v2`, `swap_desk_v2`, `router_v3` (`LeverageLong` / `Deleverage` with `Close to aUSD` & `Keep Collateral`), `adp_perp_lp`, and `adp_astrolock_v2`.
-- **4-Layer Gno Storage Market Suite:** Implemented `ttl_v2`, `storage_if`, `storage_vault_v2` (`stGNOT`), `bounty_dutch_v2`, `adp_stgnot_v2`, `storage_grants_v2`, and `storage_registry`.
-- **Off-Chain Automation & Multilingual UX:** Shipped pure-Go indexer/keeper/solvency services with systemd watchdog auto-recovery, `@astrolend/sdk`, and EN/VI/ZH/TR Web UI with illustrated step-by-step product guides.
-- **Security Hardening & `gnoland-1` Mainnet Beta Deployment:** Completed multi-wave contract, economics, and off-chain audits; deployed all **19 production contracts** under `nym-astro000/astrolend_beta` (`10/19` already `LIVE` via GPAS).
+- **Core Lending, Vault & 1-Click Routing (`gnoland-1` & `onyx-1` Live):** Deployed isolated markets, `vault_v2`, `swap_desk_v2`, `router_v3` (`LeverageLong` / `Deleverage` with `Close to aUSD` & `Keep Collateral`), and `adp_perp_lp` (plus `adp_astrolock_v2` on `onyx-1`).
+- **4-Layer Gno Storage Market Suite:** Implemented and activated `ttl_v2`, `storage_if`, `storage_vault_v2` (`stGNOT`), `bounty_dutch_v2`, `adp_stgnot_v2`, `storage_grants_v2`, and `storage_registry`.
+- **Off-Chain Automation & Multilingual UX:** Shipped pure-Go indexer/keeper/solvency services with systemd watchdog auto-recovery, `@astrolend/sdk` (defaulting to `gnoland-1` Mainnet), and EN/VI/ZH/TR Web UI with Mainnet/Onyx network switcher and illustrated step-by-step product guides.
+- **Security Hardening & `gnoland-1` Mainnet Beta Launch:** Completed multi-wave contract, economics, and off-chain audits; achieved **19/19 `LIVE`** GPAS approval under `nym-astro000/astrolend_beta` and bootstrapped all 5 isolated markets (`GNOT/aUSDb`, `aUSDb/GNOT`, `sALP/aUSDb`, `ALP/aUSDb`, `stGNOT/aUSDb`) + Storage Suite v2 on `gnoland-1`.
 
 ### Upcoming Milestones
-1. **Mainnet Beta Activation:** Complete GPAS activation for the remaining 9 `astrolend_beta` realms and execute `.\scripts\deploy-mainnet.ps1 -Bootstrap` to initialize `stGNOT` and `aUSDb` markets on `gnoland-1`.
-2. **Ecosystem Builder Storage Grants:** Fund onboarding grants via `storage_grants_v2` for Gno.land gaming, social, and orderbook projects adopting `ttl_v2`.
-3. **B2B Curated Vault Factory & Governance Decentralization:** Enable permissionless third-party DAO vaults (`80/20` curator/platform split), complete external third-party audits, and hand over admin powers to multisig timelock governance.
+1. **Mainnet Autonomous Keeper & Builder Grants:** Provision a dedicated funded `gnoland-1` keeper wallet (`DRY_RUN=false`) for live liquidations and `ttl_v2` sweeps, and fund onboarding grants via `storage_grants_v2` for Gno.land gaming, social, and orderbook teams.
+2. **B2B Curated Vault Factory & Governance Decentralization:** Enable permissionless third-party DAO vaults (`80/20` curator/platform split), complete external third-party audits, and hand over admin powers to multisig timelock governance.
 
 ---
 

@@ -397,7 +397,7 @@ export const USER_GUIDES: Record<Locale, UserGuidesCopy> = {
             bullets: [
               "Under dApp Leases & Showcase, specify your target realm, GNOT storage budget, and initial aUSD rent buffer.",
               "Under DAO Grants & Rev-Share, ecosystem DAOs fund builder programs and recoup costs automatically from app revenue.",
-              "Use the live Storage Lease showcase tabs to test expiring records directly on Onyx-1.",
+              "Use the live Storage Lease showcase tabs to test expiring records directly on Gno.land Mainnet (or switch to Onyx-1 Testnet).",
             ],
             tip: "Check Lease Health (stay above 160%) and top up aUSD rent before long runs.",
             visualKey: "storage_3",
@@ -1039,7 +1039,7 @@ export const USER_GUIDES: Record<Locale, UserGuidesCopy> = {
             bullets: [
               "在「dApp 租约与演示」中填写目标合约路径、所需 GNOT 存储容量和初期 aUSD 租金缓冲。",
               "在「DAO 资助与收入回流」中，DAO 可设立预算上限并从应用收入中自动收回成本。",
-              "可直接使用交互式 TTL 面板在 Onyx-1 上写入带过期时间的测试记录。",
+              "可直接使用交互式 TTL 面板在 Gno.land 主网 (或切换至 Onyx-1 测试网) 写入带过期时间的测试记录。",
             ],
             tip: "请保持租约健康度高于 160%，并定期补充 aUSD 租金缓冲。",
             visualKey: "storage_3",
@@ -1360,7 +1360,7 @@ export const USER_GUIDES: Record<Locale, UserGuidesCopy> = {
             bullets: [
               "dApp Kiraları sekmesinde hedef uygulamayı, GNOT bütçesini ve aUSD kira tamponunu tanımlayın.",
               "DAO Hibeleri sekmesinde limitli programlar oluşturup uygulama gelirinden otomatik geri tahsil edin.",
-              "Canlı TTL vitrininden süreli veri yazımını Onyx-1 üzerinde test edin.",
+              "Canlı TTL vitrininden süreli veri yazımını Gno.land Mainnet (veya Onyx-1 Testnet) üzerinde test edin.",
             ],
             tip: "Kira sağlığını %160 üzerinde tutmak için gerektiğinde aUSD tamponu ekleyin.",
             visualKey: "storage_3",

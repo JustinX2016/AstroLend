@@ -29,7 +29,7 @@ interface HeaderProps {
 export function Header({ tab, docsTab, onNavigate }: HeaderProps) {
   const { t, locale, setLocale, locales } = useI18n();
   const guidesCopy = USER_GUIDES[locale] ?? USER_GUIDES.en;
-  const { adena, net, liveOnChain, initialSyncDone, loading, refresh } = useApp();
+  const { networkId, setNetworkId, adena, net, liveOnChain, initialSyncDone, loading, refresh } = useApp();
   const [moreOpen, setMoreOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -84,11 +84,16 @@ export function Header({ tab, docsTab, onNavigate }: HeaderProps) {
     ? "bg-[#0B63F6]"
     : "bg-slate-400";
 
+  const activeNetworkLiveLabel =
+    net.id === "mainnet" ? t.common.liveOnOnyx : "Live on Onyx-1";
+
   const statusTitle = liveOnChain
-    ? `${t.common.liveOnOnyx} · ${t.common.refresh}`
+    ? `${activeNetworkLiveLabel} · ${t.common.refresh}`
     : initialSyncDone
     ? `${t.common.previewMode} · ${t.common.refresh}`
     : t.common.syncing;
+
+  const switchNetworkLabel = t.common.switchNetwork.replace(/onyx-1|gnoland-1/gi, net.chainId);
 
   const mobileLinks: Array<{ key: string; tab: PageTab; docsTab?: DocsTab; label: string }> = [
     { key: "overview", tab: "overview", label: t.nav.overview },
@@ -251,18 +256,31 @@ export function Header({ tab, docsTab, onNavigate }: HeaderProps) {
           </nav>
         </div>
 
-        {/* Right: Merged Network Status+Refresh, Language, Wallet, Mobile Menu */}
+        {/* Right: Network Switcher+Status+Refresh, Language, Wallet, Mobile Menu */}
         <div className="flex items-center gap-1.5 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={() => void refresh()}
+          <div
             title={statusTitle}
-            className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-[#BFDBFE] hover:text-[#0B63F6] sm:inline-flex"
+            className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:border-[#BFDBFE] sm:inline-flex"
           >
-            <span className={cx("h-2 w-2 rounded-full", statusDotClass)} />
-            <span className="num">{net.chainId}</span>
-            <RefreshCw size={12} className={cx("text-slate-400", loading && "animate-spin text-[#0B63F6]")} />
-          </button>
+            <span className={cx("h-2 w-2 shrink-0 rounded-full", statusDotClass)} />
+            <select
+              aria-label="Network"
+              value={networkId === "local" ? "mainnet" : networkId}
+              onChange={(e) => setNetworkId(e.target.value as "mainnet" | "onyx")}
+              className="num bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
+            >
+              <option value="mainnet">gnoland-1 (Mainnet)</option>
+              <option value="onyx">onyx-1 (Testnet)</option>
+            </select>
+            <button
+              type="button"
+              aria-label={t.common.refresh}
+              onClick={() => void refresh()}
+              className="rounded-full p-0.5 text-slate-400 transition hover:text-[#0B63F6]"
+            >
+              <RefreshCw size={12} className={cx(loading && "animate-spin text-[#0B63F6]")} />
+            </button>
+          </div>
 
           <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1.5">
             <Globe size={13} className="hidden text-slate-400 sm:block" />
@@ -286,7 +304,7 @@ export function Header({ tab, docsTab, onNavigate }: HeaderProps) {
               onClick={() => void adena.switchNetwork(net.chainId)}
               className="btn-danger px-3 py-1.5 text-xs"
             >
-              {t.common.switchNetwork}
+              {switchNetworkLabel}
             </button>
           ) : adena.connected ? (
             <button
@@ -349,11 +367,19 @@ export function Header({ tab, docsTab, onNavigate }: HeaderProps) {
               );
             })}
           </div>
-          <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs text-slate-500">
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <span className={cx("h-2 w-2 rounded-full", statusDotClass)} />
-              <span className="num">{net.chainId}</span> ·{" "}
-              {liveOnChain ? t.common.liveOnOnyx : t.common.previewMode}
+              <select
+                aria-label="Mobile Network"
+                value={networkId === "local" ? "mainnet" : networkId}
+                onChange={(e) => setNetworkId(e.target.value as "mainnet" | "onyx")}
+                className="num bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
+              >
+                <option value="mainnet">gnoland-1 (Mainnet)</option>
+                <option value="onyx">onyx-1 (Testnet)</option>
+              </select>
+              <span className="hidden xs:inline">· {liveOnChain ? activeNetworkLiveLabel : t.common.previewMode}</span>
             </span>
             <button
               type="button"
