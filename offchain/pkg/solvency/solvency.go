@@ -63,7 +63,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.HighUtilAlertBps == 0 {
 		cfg.HighUtilAlertBps = 9_500
 	}
-	if len(cfg.RequiredReserves) == 0 {
+	if cfg.RequiredReserves == nil {
 		cfg.RequiredReserves = []string{"WETH_BRIDGE", "IBCUSDC_BRIDGE"}
 	}
 	if cfg.CORSOrigin == "" {

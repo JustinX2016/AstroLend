@@ -57,7 +57,7 @@ func TestIndexerPollAndHTTP(t *testing.T) {
 				val = wrapQeval(`{"address":"g1sv1","bounty_policy_id":"dutch_linear_v1","total_gnot_assets":500000000,"total_leased_gnot":100000000,"leases":[]}`)
 			case strings.Contains(expr, "ExportLeasesJSON"):
 				val = wrapQeval(`{"total":0,"leases":[]}`)
-			case strings.Contains(expr, "ExportGrantsJSON"):
+			case strings.Contains(expr, "ExportGrantsJSON(0, 100)"):
 				val = wrapQeval(`{"address":"g1grants","platform_fee_bps":500,"total_funded_ausd":100000000,"programs":[],"sponsored_leases":[]}`)
 			case strings.Contains(expr, "ExportStorageRegistryJSON"):
 				val = wrapQeval(`{"version":2,"active_vault":"gno.land/r/astrolend/storage_vault_v1","active_grants":"gno.land/r/astrolend/storage_grants_v1"}`)

@@ -824,10 +824,12 @@ export class AstroLendClient {
     return v ? BigInt(v) : 0n;
   }
 
-  async getStorageGrants(): Promise<StorageGrantsOverview | null> {
+  async getStorageGrants(offset = 0, limit = 100): Promise<StorageGrantsOverview | null> {
     const gr = this.storageGrantsRealm;
     if (!gr) return null;
-    return decodeStorageGrants(await this.qevalJSON<JsonObj>(`${gr}.ExportGrantsJSON()`));
+    const off = assertSafeInt(offset, "offset", 0, 10_000);
+    const lim = assertSafeInt(limit, "limit", 1, 200);
+    return decodeStorageGrants(await this.qevalJSON<JsonObj>(`${gr}.ExportGrantsJSON(${off}, ${lim})`));
   }
 
   async getStorageRegistry(): Promise<StorageRegistryOverview | null> {

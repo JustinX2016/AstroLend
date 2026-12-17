@@ -37,7 +37,11 @@ func main() {
 	adpStgnotRealm := flag.String("adp-stgnot", envOr("ASTROLEND_ADP_STGNOT_REALM", ""), "adp_stgnot_v2 realm path")
 	storageGrantsRealm := flag.String("storage-grants", envOr("ASTROLEND_STORAGE_GRANTS_REALM", ""), "storage_grants_v2 realm path")
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", ""), "por_v2 realm path")
-	reservesCSV := flag.String("reserves", envOr("ASTROLEND_POR_RESERVES", "WETH_BRIDGE,IBCUSDC_BRIDGE"), "comma-separated required PoR reserve IDs")
+	defaultReserves := "WETH_BRIDGE,IBCUSDC_BRIDGE"
+	if envRes, ok := os.LookupEnv("ASTROLEND_POR_RESERVES"); ok {
+		defaultReserves = strings.TrimSpace(envRes)
+	}
+	reservesCSV := flag.String("reserves", defaultReserves, "comma-separated required PoR reserve IDs (empty = only market-referenced reserves)")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_SOLVENCY_LISTEN", "127.0.0.1:8196"), "HTTP listen address")
 	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "https://lend.astroteam.site"), "CORS Access-Control-Allow-Origin")
 	pollSec := flag.Int("poll-sec", 30, "solvency check interval seconds")
@@ -65,7 +69,7 @@ func main() {
 		logger.Fatalf("gno client: %v", err)
 	}
 
-	var reserves []string
+	reserves := make([]string, 0)
 	for _, r := range strings.Split(*reservesCSV, ",") {
 		if t := strings.TrimSpace(r); t != "" {
 			reserves = append(reserves, t)

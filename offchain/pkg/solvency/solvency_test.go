@@ -97,3 +97,64 @@ func TestSolvencyReport(t *testing.T) {
 		t.Fatalf("expected /solvency 503 when unhealthy, got %d", recSolv.Code)
 	}
 }
+
+func TestSolvencyEmptyRequiredReservesMainnetBeta(t *testing.T) {
+	now := time.Unix(1797516850, 0).UTC()
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "status":
+			_, _ = w.Write([]byte(`{"result":{"node_info":{"network":"gnoland-1"},"sync_info":{"latest_block_height":"2349388","latest_block_time":"` + now.Format(time.RFC3339) + `"}}}`))
+		case "abci_query":
+			rawData, _ := base64.StdEncoding.DecodeString(req.Params["data"].(string))
+			expr := string(rawData)
+			var val string
+			switch {
+			case strings.Contains(expr, "CheckInvariantsJSON"):
+				val = wrapStr(`{"ok":true,"error":""}`)
+			case strings.Contains(expr, "ExportVaultJSON"):
+				val = wrapStr(`{"total_assets":0,"total_supply":0,"idle_assets":0}`)
+			case strings.Contains(expr, "ExportMarketsJSON"):
+				val = wrapStr(`{"markets":[{"market_id":"8c5d","loan_asset":"ausd","coll_asset":"ugnot","coll_por_reserve_id":"","loan_por_reserve_id":"","coll_feed_id":"GNOT/USD","loan_feed_id":"AUSD/USD","total_supply_assets":0,"total_borrow_assets":0,"insurance_reserve":0}]}`)
+			case strings.Contains(expr, "ExportOracleAdapterJSON"):
+				val = wrapStr(`{"paused":false,"oracle_v2_paused":false,"feeds":[{"feed_id":"GNOT/USD","is_safe_mode":true}]}`)
+			case strings.Contains(expr, "ExportPoRJSON"):
+				val = wrapStr(`{"chain_id":"gnoland-1","block_height":2349388,"block_time":1797516850,"reserves":[]}`)
+			}
+			b64 := base64.StdEncoding.EncodeToString([]byte(val))
+			_, _ = w.Write([]byte(`{"result":{"response":{"ResponseBase":{"Data":"` + b64 + `"}}}}`))
+		}
+	}))
+	defer rpc.Close()
+
+	gnoCl, _ := gno.NewClient([]string{rpc.URL}, 2*time.Second)
+	svc, err := New(Config{
+		GnoClient:          gnoCl,
+		CoreRealm:          "gno.land/r/nym-astro000/astrolend_beta/core_v1",
+		VaultRealm:         "gno.land/r/nym-astro000/astrolend_beta/vault_v2",
+		OracleAdapterRealm: "gno.land/r/nym-astro000/astrolend_beta/oracle_adapter",
+		PoRRealm:           "gno.land/r/nym-astro000/astrooracle/por_v2",
+		RequiredReserves:   []string{},
+		Now:                func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rep, err := svc.CheckOnce(context.Background())
+	if err != nil {
+		t.Fatalf("CheckOnce: %v", err)
+	}
+	if !rep.Healthy || rep.ChainID != "gnoland-1" || len(rep.Bridges) != 0 {
+		t.Fatalf("expected healthy gnoland-1 report with 0 required bridges, got %+v", rep)
+	}
+	h := svc.Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/solvency", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected /solvency 200 on healthy gnoland-1 beta, got %d %s", rec.Code, rec.Body.String())
+	}
+}

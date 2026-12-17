@@ -332,7 +332,7 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 	storageGrantsInv := prev.StorageGrantsInvariant
 	if s.cfg.StorageGrantsRealm != "" {
 		var grTmp store.StorageGrantsSnapshot
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageGrantsRealm+".ExportGrantsJSON()", &grTmp); err != nil {
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.StorageGrantsRealm+".ExportGrantsJSON(0, 100)", &grTmp); err != nil {
 			s.cfg.Logger.Printf("indexer: warn storage_grants export: %v", err)
 			degraded = append(degraded, "storage_grants")
 		} else {
