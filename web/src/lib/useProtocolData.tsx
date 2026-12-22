@@ -10,6 +10,7 @@ import {
   decodeStorageGrants,
   decodeStoragePool,
   decodeStorageRegistry,
+  decodeSwapDesk,
   decodeTTLBoard,
   decodeTTLShowcase,
   decodeVault,
@@ -60,6 +61,7 @@ export interface PendingTxRequest {
   summary: TxSummaryItem[];
   feedId?: string;
   loanFeedId?: string;
+  oracleVersion?: "v2" | "v3";
   build: (caller: string, packedObs: string) => TxManifest;
 }
 
@@ -651,6 +653,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       let syncedViaIndexer = false;
+      let lastIdxHasSwapDesk = false;
+      let lastIdxRouterActive: boolean | undefined = undefined;
       let nextMarkets: MarketOverview[] = marketsRef.current;
 
       let solvSnap: SolvencySnapshot | null = null;
@@ -697,6 +701,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
             if (idx.oracle_adapter && typeof idx.oracle_adapter === "object") {
               setOracleAdapter(decodeOracleAdapter(idx.oracle_adapter as Record<string, unknown>));
+            }
+            if (idx.swap_desk && typeof idx.swap_desk === "object") {
+              setSwapDesk(decodeSwapDesk(idx.swap_desk as Record<string, unknown>));
+              lastIdxHasSwapDesk = true;
+            }
+            if (typeof idx.router_active === "boolean") {
+              setRouterActive(idx.router_active);
+              lastIdxRouterActive = idx.router_active;
             }
             if (idx.astro_lock && typeof idx.astro_lock === "object") {
               const lockSnap = decodeAstroLockAdapter(idx.astro_lock as Record<string, unknown>);
@@ -788,7 +800,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       if (syncedViaIndexer) {
         if (syncEpochRef.current !== epoch) return;
-        if (routerRealm) {
+        const hasIndexedRouter = typeof lastIdxRouterActive === "boolean";
+        const hasIndexedDesk = lastIdxHasSwapDesk;
+        if (!hasIndexedRouter && routerRealm) {
           client
             .qevalJSON(`${routerRealm}.ExportRouterJSON()`)
             .then(() => {
@@ -796,7 +810,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             })
             .catch(() => {});
         }
-        if (client.swapDeskRealm) {
+        if (!hasIndexedDesk && client.swapDeskRealm) {
           client
             .getSwapDesk()
             .then((deskSnap) => {
@@ -810,7 +824,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Secondary fallback: direct RPC queries (e.g. local gnodev or when UI toggles to another network)
       try {
-        const pullPrices = await client.oracle.fetchPricesUsd8({ maxAgeSec: 300 });
+        const pullPrices = await client.oracle.fetchPricesUsd8({ maxAgeSec: 300, version: net.oracleVersion });
         if (syncEpochRef.current !== epoch) return;
         setPricesUsd8((prev) => ({ ...prev, "AUSD/USD": 100_000_000n, ...pullPrices }));
       } catch {

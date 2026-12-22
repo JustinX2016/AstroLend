@@ -68,6 +68,7 @@ export function buildRealmsForNamespace(
     ttlShowcaseV2: `${ast}/ttl_showcase_v2`,
     ttlShowcaseV1: `${ast}/ttl_showcase_v2`,
     oracleV2: `${oraBase}/oracle_v2`,
+    oracleV3: `${oraBase}/oracle_v3`,
     porV2: `${oraBase}/por_v2`,
     ausd: `${ausdBase}/ausd`,
     mockWeth: `${ausdBase}/mock_bridged/mock_weth`,
@@ -80,7 +81,7 @@ export function buildRealmsForNamespace(
 }
 
 export function buildDefaultTokens(
-  realms: ReturnType<typeof buildRealmsForNamespace>,
+  realms: ReturnType<typeof buildRealmsForNamespace> & { storageVaultV3?: string },
   regKeys?: Record<string, string>,
   tokenOverrides?: { ausdSymbol?: string; ausdName?: string }
 ): Record<string, TokenConfig> {
@@ -136,7 +137,7 @@ export function buildDefaultTokens(
       decimals: 6,
       kind: 2,
       realmPath: realms.perpLpVault ?? "",
-      registryKey: "salp",
+      registryKey: realms.adpPerpLp?.endsWith("/adp_perp_lp_v2") ? "salp_v2" : "salp",
       oracleFeedId: "SALP/USD",
     },
     alp: {
@@ -146,7 +147,7 @@ export function buildDefaultTokens(
       decimals: 6,
       kind: 2,
       realmPath: realms.perpLpVault ?? "",
-      registryKey: "alp",
+      registryKey: realms.adpPerpLp?.endsWith("/adp_perp_lp_v2") ? "alp_v2" : "alp",
       oracleFeedId: "ALP/USD",
     },
     allp: {
@@ -175,8 +176,12 @@ export function buildDefaultTokens(
       name: "Liquid Staked Storage GNOT",
       decimals: 9,
       kind: 2,
-      realmPath: realms.storageVault ?? realms.storageVaultV2 ?? realms.storageVaultV1 ?? "",
-      registryKey: realms.adpStgnot?.endsWith("/adp_stgnot_v2") ? "stgnot_v2" : "stgnot",
+      realmPath: realms.storageVault ?? realms.storageVaultV3 ?? realms.storageVaultV2 ?? realms.storageVaultV1 ?? "",
+      registryKey: realms.adpStgnot?.endsWith("/adp_stgnot_v3")
+        ? "stgnot_v3"
+        : realms.adpStgnot?.endsWith("/adp_stgnot_v2")
+        ? "stgnot_v2"
+        : "stgnot",
       oracleFeedId: "STGNOT/USD",
     },
   };
@@ -272,6 +277,7 @@ export function getNetworkPreset(id: NetworkId = "mainnet"): AstroLendNetworkCon
       ttlShowcaseV2: "gno.land/r/astrolend/ttl_showcase_v2",
       ttlShowcaseV1: "gno.land/r/astrolend/ttl_showcase_v2",
       oracleV2: "gno.land/r/astrooracle/oracle_v2",
+      oracleV3: "gno.land/r/astrooracle/oracle_v3",
       porV2: "gno.land/r/astrooracle/por_v2",
       ausd: "gno.land/r/ausd/ausd",
       mockWeth: "gno.land/r/ausd/mock_bridged/mock_weth",
@@ -362,11 +368,15 @@ export function applyDeploymentManifest(
     }
   }
   const realms = { ...derived, ...overrideRealms };
+  const oracleVersion =
+    manifest.oracleVersion ??
+    (realms.oracleAdapter?.endsWith("/oracle_adapter_v3") ? "v3" : (base.oracleVersion ?? "v2"));
   return {
     ...base,
     chainId: manifest.chainId || base.chainId,
     rpcUrl: sanitizeHttpUrl(manifest.rpcUrl, base.rpcUrl),
     gnowebUrl: sanitizeHttpUrl(manifest.gnowebUrl, base.gnowebUrl),
+    oracleVersion,
     namespace: ns,
     prefix,
     ausdPrefix,

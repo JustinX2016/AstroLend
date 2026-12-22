@@ -1,4 +1,5 @@
 export type NetworkId = "mainnet" | "onyx" | "local";
+export type OracleVersion = "v2" | "v3";
 export type AssetKind = 0 | 1 | 2; // 0 = NativeUgnot, 1 = GRC20, 2 = CustomAdapter
 export type Amount = bigint | number | string;
 
@@ -6,17 +7,20 @@ export interface AstroLendRealms {
   coreV1: string;
   irmAdaptive: string;
   oracleAdapter: string;
+  oracleAdapterV3?: string;
   registry: string;
   vaultV1: string;
   vault?: string;
   vaultV2?: string;
   vaultLegacyV1?: string;
   oracleV2: string;
+  oracleV3?: string;
   porV2: string;
   ausd: string;
   mockWeth?: string;
   mockIbcUsdc?: string;
   adpPerpLp?: string;
+  adpPerpLpV2?: string;
   adpAstroLock?: string;
   adpAstroLockV2?: string;
   adpAstroLockV1?: string;
@@ -26,8 +30,10 @@ export interface AstroLendRealms {
   swapDeskV1?: string;
   swapDesk?: string;
   swapDeskV2?: string;
+  swapDeskV3?: string;
   swapDeskLegacyV1?: string;
   router?: string;
+  routerV4?: string;
   routerV3?: string;
   routerV2?: string;
   routerV1?: string;
@@ -37,16 +43,20 @@ export interface AstroLendRealms {
   bountyDutchV2?: string;
   bountyDutchV1?: string;
   storageVault?: string;
+  storageVaultV3?: string;
   storageVaultV2?: string;
   storageVaultV1?: string;
   adpStgnot?: string;
+  adpStgnotV3?: string;
   adpStgnotV2?: string;
   adpStgnotV1?: string;
   storageGrants?: string;
+  storageGrantsV3?: string;
   storageGrantsV2?: string;
   storageGrantsV1?: string;
   storageRegistry?: string;
   ttlShowcase?: string;
+  ttlShowcaseV3?: string;
   ttlShowcaseV2?: string;
   ttlShowcaseV1?: string;
   perpLpVault?: string;
@@ -75,6 +85,7 @@ export interface AstroLendNetworkConfig {
   gnowebUrl: string;
   oraclePullUrl: string;
   oraclePorUrl: string;
+  oracleVersion?: OracleVersion;
   indexerUrl?: string;
   solvencyUrl?: string;
   namespace: string;
@@ -96,6 +107,7 @@ export interface DeploymentManifest {
   ausdName?: string;
   perpPrefix?: string;
   oracleNamespace?: string;
+  oracleVersion?: OracleVersion;
   perpNamespace?: string;
   lockNamespace?: string;
   submissionStatus?: string;
@@ -230,8 +242,10 @@ export interface OracleFeedPolicyView {
 }
 
 export interface OracleAdapterOverview {
+  oracleVersion?: OracleVersion;
   paused: boolean;
   oracleV2Paused: boolean;
+  oracleV3Paused?: boolean;
   feeds: OracleFeedPolicyView[];
 }
 
@@ -493,7 +507,40 @@ export interface AllPricesResponse {
   feeds: PriceBundle[];
 }
 
+export interface V3FeedLeaf {
+  feed_id: number;
+  feed_name: string;
+  price: number;
+  decimals: number;
+  flags: number;
+}
+
+export interface PullV3Response {
+  chain_id?: string;
+  realm_path?: string;
+  committee_epoch: number;
+  timestamp: number;
+  merkle_root_hex: string;
+  signer_count: number;
+  threshold?: number;
+  feed: V3FeedLeaf;
+  pull_base64: string;
+}
+
+export interface BatchV3Response {
+  chain_id?: string;
+  realm_path?: string;
+  committee_epoch: number;
+  timestamp: number;
+  merkle_root_hex: string;
+  signer_count: number;
+  threshold?: number;
+  feeds: V3FeedLeaf[];
+  batch_base64: string;
+}
+
 export interface PullOptions {
+  version?: OracleVersion;
   fresh?: boolean;
   maxAgeSec?: number;
   minSigners?: number;

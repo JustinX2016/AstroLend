@@ -43,7 +43,9 @@ type Config struct {
 	CoreRealm            string
 	VaultRealm           string
 	OracleAdapterRealm   string
+	OracleVersion        string // "v2" (default) or "v3"
 	OracleV2Realm        string
+	OracleV3Realm        string
 	AdpPerpLpRealm       string
 	AdpAstroLockRealm    string
 	StoragePoolRealm     string
@@ -259,8 +261,28 @@ func (s *Service) TickOnce(ctx context.Context, now time.Time) (TickReport, erro
 	var stGnotDebtors []stGnotDebtor
 	txSent := 0
 
-	// 0. Auto-push stale on-chain oracle_v2 feeds when Pull API has fresh quorum bundles
-	if s.cfg.OracleV2Realm != "" && len(prices) > 0 {
+	// 0. Auto-push stale on-chain oracle feeds when Pull API has fresh quorum bundles
+	if s.cfg.OracleVersion == "v3" && s.cfg.OracleV3Realm != "" && s.cfg.OracleClient != nil {
+		anyStale := false
+		for _, f := range oraSnap.Feeds {
+			if f.FixedUSD8 == 0 && f.IsSafeMode {
+				anyStale = true
+				break
+			}
+		}
+		if anyStale && txSent < s.cfg.MaxTxPerTick && s.shouldPushOracle("v3_batch", now) && s.shouldAttempt("orapush:v3_batch", now) {
+			if batch, err := s.cfg.OracleClient.FetchV3Batch(ctx); err == nil && batch.BatchBase64 != "" {
+				txSent++
+				s.markOraclePushed("v3_batch", now)
+				if err := s.execCall(ctx, s.cfg.OracleV3Realm, "UpdateBatchBase64", []string{batch.BatchBase64}, "", GasOraclePush); err != nil {
+					s.recordFailure("orapush:v3_batch", now)
+					s.cfg.Logger.Printf("keeper: oracle_v3 UpdateBatchBase64 error: %v", err)
+				} else {
+					s.clearFailure("orapush:v3_batch")
+				}
+			}
+		}
+	} else if s.cfg.OracleV2Realm != "" && len(prices) > 0 {
 		for _, f := range oraSnap.Feeds {
 			if txSent >= s.cfg.MaxTxPerTick {
 				break

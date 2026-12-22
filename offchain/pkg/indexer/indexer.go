@@ -39,6 +39,8 @@ type Config struct {
 	VaultRealm           string
 	RegistryRealm        string
 	OracleAdapterRealm   string
+	SwapDeskRealm        string
+	RouterRealm          string
 	AdpPerpLpRealm       string
 	AdpAstroLockRealm    string
 	StoragePoolRealm     string
@@ -161,6 +163,24 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		}
 	}
 
+	swapDeskSnap := prev.SwapDesk
+	if s.cfg.SwapDeskRealm != "" {
+		var tmpDesk store.SwapDeskSnapshot
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.SwapDeskRealm+".ExportSwapDeskJSON()", &tmpDesk); err != nil {
+			s.cfg.Logger.Printf("indexer: warn swap_desk export: %v", err)
+		} else {
+			swapDeskSnap = &tmpDesk
+		}
+	}
+
+	routerActive := prev.RouterActive
+	if s.cfg.RouterRealm != "" {
+		var tmpRouter json.RawMessage
+		if err := s.cfg.GnoClient.QEvalJSON(ctx, s.cfg.RouterRealm+".ExportRouterJSON()", &tmpRouter); err == nil {
+			routerActive = true
+		}
+	}
+
 	porSnap := prev.PoR
 	if s.cfg.PoRRealm != "" {
 		raw, err := s.cfg.GnoClient.QEval(ctx, s.cfg.PoRRealm+".ExportPoRJSON()")
@@ -277,9 +297,11 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		totalTVL += m.TVLUSD8
 		totalBorrow += assetsToUSD8(m.TotalBorrowAssets, m.LoanDecimals, m.LoanPriceUSD8)
 
-		var posResp store.BorrowPositionsResponse
-		if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, 0, 1)`, s.cfg.CoreRealm, m.MarketID), &posResp); err == nil {
-			m.BorrowerCount = posResp.Total
+		if m.TotalBorrowShares > 0 {
+			var posResp store.BorrowPositionsResponse
+			if err := s.cfg.GnoClient.QEvalJSON(ctx, fmt.Sprintf(`%s.ExportBorrowPositionsJSON(%q, 0, 1)`, s.cfg.CoreRealm, m.MarketID), &posResp); err == nil {
+				m.BorrowerCount = posResp.Total
+			}
 		}
 	}
 
@@ -313,8 +335,10 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 			s.cfg.Logger.Printf("indexer: warn storage_vault export: %v", err)
 			degraded = append(degraded, "storage_vault")
 		} else {
-			if paginated, errL := s.fetchStorageLeasesFrom(ctx, s.cfg.StorageVaultRealm); errL == nil && len(paginated) > 0 {
-				svTmp.Leases = paginated
+			if svTmp.ActiveLeaseCount > 0 || len(svTmp.Leases) > 0 {
+				if paginated, errL := s.fetchStorageLeasesFrom(ctx, s.cfg.StorageVaultRealm); errL == nil && len(paginated) > 0 {
+					svTmp.Leases = paginated
+				}
 			}
 			storageVaultSnap = &svTmp
 		}
@@ -392,6 +416,8 @@ func (s *Service) PollOnce(ctx context.Context) (store.ProtocolSnapshot, error) 
 		Vault:                  vaultSnap,
 		Registry:               regSnap,
 		OracleAdapter:          oraSnap,
+		SwapDesk:               swapDeskSnap,
+		RouterActive:           routerActive,
 		AstroLock:              lockSnap,
 		StoragePool:            storagePoolSnap,
 		StorageVault:           storageVaultSnap,

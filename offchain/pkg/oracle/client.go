@@ -156,9 +156,43 @@ func (s PoRRealmState) AssertBridgeHealthyAt(id string, wallClockUnix int64) (bo
 	return true, "ok"
 }
 
+type V3FeedLeaf struct {
+	FeedID   uint16 `json:"feed_id"`
+	FeedName string `json:"feed_name"`
+	Price    uint64 `json:"price"`
+	Decimals uint8  `json:"decimals"`
+	Flags    uint8  `json:"flags"`
+}
+
+type V3BatchBundle struct {
+	ChainID        string       `json:"chain_id"`
+	RealmPath      string       `json:"realm_path"`
+	CommitteeEpoch uint64       `json:"committee_epoch"`
+	Timestamp      int64        `json:"timestamp"`
+	MerkleRootHex  string       `json:"merkle_root_hex"`
+	SignerCount    int          `json:"signer_count"`
+	Threshold      int          `json:"threshold"`
+	Feeds          []V3FeedLeaf `json:"feeds"`
+	BatchBase64    string       `json:"batch_base64"`
+}
+
+type V3PullResponse struct {
+	ChainID        string     `json:"chain_id"`
+	RealmPath      string     `json:"realm_path"`
+	CommitteeEpoch uint64     `json:"committee_epoch"`
+	Timestamp      int64      `json:"timestamp"`
+	MerkleRootHex  string     `json:"merkle_root_hex"`
+	SignerCount    int        `json:"signer_count"`
+	Threshold      int        `json:"threshold"`
+	Feed           V3FeedLeaf `json:"feed"`
+	PullBase64     string     `json:"pull_base64"`
+}
+
 type Config struct {
 	PullURLs          []string
 	PoRURLs           []string
+	OracleVersion     string // "v2" (default) or "v3"
+	IncludeV3Pulls    bool   // when OracleVersion=="v3", FetchAllPrices also fetches /v3/pull/<feed> proofs
 	ExpectedChainID   string
 	ExpectedRealmPath string
 	Timeout           time.Duration
@@ -170,6 +204,8 @@ type Config struct {
 type Client struct {
 	pullURLs          []string
 	porURLs           []string
+	oracleVersion     string
+	includeV3Pulls    bool
 	expectedChainID   string
 	expectedRealmPath string
 	http              *http.Client
@@ -200,9 +236,15 @@ func normalizeURLs(in []string) []string {
 }
 
 func NewClient(cfg Config) (*Client, error) {
+	ver := strings.ToLower(strings.TrimSpace(cfg.OracleVersion))
+	if ver == "" {
+		ver = "v2"
+	}
 	c := &Client{
 		pullURLs:          normalizeURLs(cfg.PullURLs),
 		porURLs:           normalizeURLs(cfg.PoRURLs),
+		oracleVersion:     ver,
+		includeV3Pulls:    cfg.IncludeV3Pulls,
 		expectedChainID:   strings.TrimSpace(cfg.ExpectedChainID),
 		expectedRealmPath: strings.TrimSpace(cfg.ExpectedRealmPath),
 		maxPriceAge:       cfg.MaxPriceAge,
@@ -280,7 +322,113 @@ func (c *Client) priceQuery() string {
 	return ""
 }
 
+func (c *Client) checkV3Meta(chainID, realmPath string, ts int64, signerCount, threshold int, label string) error {
+	if c.expectedChainID != "" && chainID != c.expectedChainID {
+		return fmt.Errorf("%w: %s unexpected chain_id %q (want %q)", ErrInvalidBundle, label, chainID, c.expectedChainID)
+	}
+	if c.expectedRealmPath != "" && realmPath != c.expectedRealmPath {
+		return fmt.Errorf("%w: %s unexpected realm_path %q (want %q)", ErrInvalidBundle, label, realmPath, c.expectedRealmPath)
+	}
+	if threshold <= 0 {
+		threshold = 2
+	}
+	if signerCount < threshold {
+		return fmt.Errorf("%w: %s invalid quorum signer_count=%d threshold=%d", ErrInvalidBundle, label, signerCount, threshold)
+	}
+	if ts <= 0 {
+		return fmt.Errorf("%w: %s non-positive timestamp", ErrInvalidBundle, label)
+	}
+	if c.maxPriceAge > 0 {
+		age := c.now().Unix() - ts
+		if age < -30 {
+			return fmt.Errorf("%w: %s timestamp too far in future (skew=%ds)", ErrInvalidBundle, label, -age)
+		}
+		if age > int64(c.maxPriceAge/time.Second) {
+			return fmt.Errorf("%w: %s age %ds > %s", ErrStaleBundle, label, age, c.maxPriceAge)
+		}
+	}
+	return nil
+}
+
+func (c *Client) FetchV3Batch(ctx context.Context) (V3BatchBundle, error) {
+	if len(c.pullURLs) == 0 {
+		return V3BatchBundle{}, ErrNoEndpoints
+	}
+	var lastErr error
+	for _, base := range c.pullURLs {
+		if ctx.Err() != nil {
+			return V3BatchBundle{}, ctx.Err()
+		}
+		var b V3BatchBundle
+		if err := c.getJSON(ctx, base+"/v3/batch", &b); err != nil {
+			lastErr = err
+			continue
+		}
+		if strings.TrimSpace(b.BatchBase64) == "" || len(b.Feeds) == 0 {
+			lastErr = fmt.Errorf("%w: empty v3 batch from %s", ErrInvalidBundle, base)
+			continue
+		}
+		if err := c.checkV3Meta(b.ChainID, b.RealmPath, b.Timestamp, b.SignerCount, b.Threshold, "v3/batch"); err != nil {
+			lastErr = err
+			continue
+		}
+		return b, nil
+	}
+	return V3BatchBundle{}, fmt.Errorf("oracle: all pull endpoints failed for v3/batch: %w", lastErr)
+}
+
+func (c *Client) FetchV3Pull(ctx context.Context, feedID string) (PriceBundle, error) {
+	if len(c.pullURLs) == 0 {
+		return PriceBundle{}, ErrNoEndpoints
+	}
+	feedID = strings.TrimSpace(feedID)
+	if feedID == "" {
+		return PriceBundle{}, fmt.Errorf("%w: empty feed id", ErrInvalidBundle)
+	}
+	var lastErr error
+	for _, base := range c.pullURLs {
+		if ctx.Err() != nil {
+			return PriceBundle{}, ctx.Err()
+		}
+		var r V3PullResponse
+		if err := c.getJSON(ctx, base+"/v3/pull/"+url.PathEscape(feedID), &r); err != nil {
+			lastErr = err
+			continue
+		}
+		if !strings.EqualFold(r.Feed.FeedName, feedID) {
+			lastErr = fmt.Errorf("%w: %s returned feed %q for %q", ErrInvalidBundle, base, r.Feed.FeedName, feedID)
+			continue
+		}
+		if r.Feed.Decimals != RequiredDecimals || r.Feed.Price == 0 || strings.TrimSpace(r.PullBase64) == "" {
+			lastErr = fmt.Errorf("%w: %s invalid v3 pull leaf for %s", ErrInvalidBundle, base, feedID)
+			continue
+		}
+		thr := r.Threshold
+		if thr <= 0 {
+			thr = 2
+		}
+		if err := c.checkV3Meta(r.ChainID, r.RealmPath, r.Timestamp, r.SignerCount, thr, feedID); err != nil {
+			lastErr = err
+			continue
+		}
+		return PriceBundle{
+			FeedID:             r.Feed.FeedName,
+			Decimals:           r.Feed.Decimals,
+			MedianPrice:        r.Feed.Price,
+			MedianTimestamp:    r.Timestamp,
+			SignerCount:        r.SignerCount,
+			Threshold:          thr,
+			QuorumMet:          true,
+			PackedObservations: r.PullBase64,
+		}, nil
+	}
+	return PriceBundle{}, fmt.Errorf("oracle: all pull endpoints failed for v3 %s: %w", feedID, lastErr)
+}
+
 func (c *Client) FetchPrice(ctx context.Context, feedID string) (PriceBundle, error) {
+	if c.oracleVersion == "v3" {
+		return c.FetchV3Pull(ctx, feedID)
+	}
 	if len(c.pullURLs) == 0 {
 		return PriceBundle{}, ErrNoEndpoints
 	}
@@ -312,6 +460,42 @@ func (c *Client) FetchPrice(ctx context.Context, feedID string) (PriceBundle, er
 }
 
 func (c *Client) FetchAllPrices(ctx context.Context) (map[string]PriceBundle, error) {
+	if c.oracleVersion == "v3" {
+		batch, err := c.FetchV3Batch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		thr := batch.Threshold
+		if thr <= 0 {
+			thr = 2
+		}
+		out := make(map[string]PriceBundle, len(batch.Feeds))
+		for _, f := range batch.Feeds {
+			if f.FeedName == "" || f.Decimals != RequiredDecimals || f.Price == 0 {
+				continue
+			}
+			key := strings.ToUpper(f.FeedName)
+			if c.includeV3Pulls {
+				if pb, pErr := c.FetchV3Pull(ctx, f.FeedName); pErr == nil {
+					out[key] = pb
+					continue
+				}
+			}
+			out[key] = PriceBundle{
+				FeedID:          f.FeedName,
+				Decimals:        f.Decimals,
+				MedianPrice:     f.Price,
+				MedianTimestamp: batch.Timestamp,
+				SignerCount:     batch.SignerCount,
+				Threshold:       thr,
+				QuorumMet:       true,
+			}
+		}
+		if len(out) == 0 {
+			return nil, fmt.Errorf("%w: no valid feeds in v3 batch", ErrInvalidBundle)
+		}
+		return out, nil
+	}
 	if len(c.pullURLs) == 0 {
 		return nil, ErrNoEndpoints
 	}

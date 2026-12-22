@@ -49,7 +49,8 @@
                    "mockIbcUsdc":  "",
                    "perpLpVault":  "gno.land/r/nym-astro000/astroperp_v2/lp_vault",
                    "perpEngine":  "gno.land/r/nym-astro000/astroperp_v2/engine",
-                   "astroswap":  ""
+                   "astroswap":  "",
+                   "oracleV3":  "gno.land/r/nym-astro000/astrooracle/oracle_v3"
                },
     "addresses":  {
                       "coreV1":  "g1r0m44xwtncc339wyp3yzfuptdmta3hmm42ezr9",
@@ -292,5 +293,93 @@
                          "gasFee":  "300000ugnot"
                      }
                  ],
-    "bootstrappedAtUtc":  "2026-12-17T14:11:42Z"
+    "bootstrappedAtUtc":  "2026-12-17T14:11:42Z",
+    "v3Upgrade":  {
+                      "oracleVersion":  "v3",
+                      "oracleV3":  "gno.land/r/nym-astro000/astrooracle/oracle_v3",
+                      "status":  "inert",
+                      "submittedAtUtc":  "2026-12-22T10:23:29Z",
+                      "packages":  [
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/oracle_adapter_v3",
+                                           "address":  "g16e9q9w823p97ph3swrlmfgpqnresayn5zydm6f",
+                                           "level":  3,
+                                           "status":  "inert",
+                                           "height":  2456214,
+                                           "txHash":  "eQMMkIQJBJWGFG+JV/8gwiahGZIFcJ9R8BZfStKMKQM=",
+                                           "gasUsed":  28692375,
+                                           "gasFee":  "350000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/adp_perp_lp_v2",
+                                           "address":  "g14clgrpv90uwpw2r2x27004k8c954ls6tk32gx2",
+                                           "level":  3,
+                                           "status":  "inert",
+                                           "height":  2456218,
+                                           "txHash":  "ivCXuxC3DuOEiREOEh2E5Pd15TfTGf5DbC35WouRmtk=",
+                                           "gasUsed":  38119027,
+                                           "gasFee":  "350000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/swap_desk_v3",
+                                           "address":  "g1kly9pf7vswr655vjuxjwpwrcxtd3n2jxmr34kd",
+                                           "level":  3,
+                                           "status":  "inert",
+                                           "height":  2456222,
+                                           "txHash":  "7F1/mIPoYH5+UIU9F9XjfMXPrwMdJfDwFSCTF1kprKg=",
+                                           "gasUsed":  40343372,
+                                           "gasFee":  "400000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/storage_vault_v3",
+                                           "address":  "g13ze36ckeg6myqq7gmwhk0r8rx5qglc7m9k87a2",
+                                           "level":  3,
+                                           "status":  "inert",
+                                           "height":  2456227,
+                                           "txHash":  "HBcI+Q7yg4wl4Up9qLtrJYj+D0Y9JUMVLkyXZ5cvlGg=",
+                                           "gasUsed":  104171906,
+                                           "gasFee":  "650000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/router_v4",
+                                           "address":  "g1m4cagc7x7687z405rpyhmkerxnvcavjku2d95r",
+                                           "level":  4,
+                                           "status":  "inert",
+                                           "height":  2456231,
+                                           "txHash":  "yzQ5LIgPnzYpsMN5i48P0krTjUlEOapRZ5mqS/neMAs=",
+                                           "gasUsed":  27062410,
+                                           "gasFee":  "350000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/adp_stgnot_v3",
+                                           "address":  "g162ef7w5qxcfn6p52ptgf9ps93me07ngwh9vcxh",
+                                           "level":  4,
+                                           "status":  "inert",
+                                           "height":  2456235,
+                                           "txHash":  "cHJFfgEu/SO8FvTXvjuD/S09XBYZK5igZ/MWZpc3JqI=",
+                                           "gasUsed":  55601103,
+                                           "gasFee":  "450000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/storage_grants_v3",
+                                           "address":  "g13as829dz3hmrd8gjw2luqzn2r3kuks9ft52y7w",
+                                           "level":  4,
+                                           "status":  "inert",
+                                           "height":  2456238,
+                                           "txHash":  "2VvXhrLtSB5l05oZpqLg1lenceYAvVlwJwLsPxOujOw=",
+                                           "gasUsed":  35007113,
+                                           "gasFee":  "450000ugnot"
+                                       },
+                                       {
+                                           "pkgPath":  "gno.land/r/nym-astro000/astrolend_beta/ttl_showcase_v3",
+                                           "address":  "g1pv2aarhts28w0ksja7v7q752pz3r0c7wca2rzc",
+                                           "level":  5,
+                                           "status":  "inert",
+                                           "height":  2456242,
+                                           "txHash":  "YNfTxCARM9HmSD2ZPAGfrfVn7syHUJd56VIRXao38I0=",
+                                           "gasUsed":  22332750,
+                                           "gasFee":  "350000ugnot"
+                                       }
+                                   ]
+                  }
 }

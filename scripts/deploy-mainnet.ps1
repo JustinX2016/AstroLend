@@ -49,7 +49,8 @@ param(
     [switch]$StageOnly,
     [switch]$SimulateOnly,
     [switch]$CheckGPAS,
-    [switch]$Bootstrap
+    [switch]$Bootstrap,
+    [switch]$UpgradeV3
 )
 
 Set-StrictMode -Version Latest
@@ -118,8 +119,22 @@ $AstroLendDag = @(
     @{ Level = 5; Kind = "r"; Rel = "ttl_showcase_v2";  GasWanted = "200000000"; GasFee = "300000ugnot" }
 )
 
+$AstroLendV3UpgradeDag = @(
+    # Level 3: Oracle V3 Adapters, Swap Desk V3 & Storage Vault V3
+    @{ Level = 3; Kind = "r"; Rel = "oracle_adapter_v3"; GasWanted = "220000000"; GasFee = "350000ugnot" },
+    @{ Level = 3; Kind = "r"; Rel = "adp_perp_lp_v2";    GasWanted = "240000000"; GasFee = "350000ugnot" },
+    @{ Level = 3; Kind = "r"; Rel = "swap_desk_v3";      GasWanted = "260000000"; GasFee = "400000ugnot" },
+    @{ Level = 3; Kind = "r"; Rel = "storage_vault_v3";  GasWanted = "420000000"; GasFee = "650000ugnot" },
+    # Level 4: Router V4, stGNOT Adapter V3 & Storage Grants V3
+    @{ Level = 4; Kind = "r"; Rel = "router_v4";         GasWanted = "240000000"; GasFee = "350000ugnot" },
+    @{ Level = 4; Kind = "r"; Rel = "adp_stgnot_v3";     GasWanted = "280000000"; GasFee = "450000ugnot" },
+    @{ Level = 4; Kind = "r"; Rel = "storage_grants_v3"; GasWanted = "280000000"; GasFee = "450000ugnot" },
+    # Level 5: TTL Showcase V3
+    @{ Level = 5; Kind = "r"; Rel = "ttl_showcase_v3";   GasWanted = "220000000"; GasFee = "350000ugnot" }
+)
+
 $missingPkgs = @()
-foreach ($item in $AstroLendDag) {
+foreach ($item in ($AstroLendDag + $(if ($UpgradeV3) { $AstroLendV3UpgradeDag } else { @() }))) {
     $srcPath = Join-Path $GnoRoot ("$($item.Kind)\astrolend\" + $item.Rel.Replace("/", "\"))
     if (-not (Test-Path (Join-Path $srcPath "gnomod.toml"))) {
         $missingPkgs += "gno.land/$($item.Kind)/astrolend/$($item.Rel) (missing $srcPath\gnomod.toml)"
@@ -241,6 +256,9 @@ if ($CheckGPAS) {
     $upstreamSpecs = @(
         @{ Group = "Oracle"; RequiredForSubmit = $true;  Path = "gno.land/p/$OracleNamespace/astrooracle/types_v2" },
         @{ Group = "Oracle"; RequiredForSubmit = $true;  Path = "gno.land/r/$OracleNamespace/astrooracle/oracle_v2" },
+        @{ Group = "Oracle"; RequiredForSubmit = $false; Path = "gno.land/r/$OracleNamespace/astrooracle/oracle_v3" },
+        @{ Group = "Oracle"; RequiredForSubmit = $false; Path = "gno.land/r/$OracleNamespace/astrooracle/committee" },
+        @{ Group = "Oracle"; RequiredForSubmit = $false; Path = "gno.land/r/$OracleNamespace/astrooracle/fee_escrow" },
         @{ Group = "Oracle"; RequiredForSubmit = $true;  Path = "gno.land/r/$OracleNamespace/astrooracle/por_v2" },
         @{ Group = "aUSD";   RequiredForSubmit = $true;  Path = "gno.land/p/$AusdNamespace/$AusdPrefix/fp" },
         @{ Group = "aUSD";   RequiredForSubmit = $true;  Path = "gno.land/p/$AusdNamespace/$AusdPrefix/types" },
@@ -290,8 +308,26 @@ if ($CheckGPAS) {
         Write-Host ("  [L{0}] {1,-6} {2}{3}" -f $item.Level, $meta.status.ToUpperInvariant(), $pkgPath, $extraStr) -ForegroundColor $color
     }
 
+    Write-Host "`n--- AstroLend Beta V3 Upgrade Realms ($Namespace/$Prefix, 8 realms) ---" -ForegroundColor Yellow
+    $v3Live = 0; $v3Inert = 0; $v3Absent = 0
+    foreach ($item in $AstroLendV3UpgradeDag) {
+        $pkgPath = "gno.land/$($item.Kind)/$Namespace/$Prefix/$($item.Rel)"
+        $meta = Get-PackageMeta -PkgPath $pkgPath
+        $color = switch ($meta.status) {
+            "live"  { $v3Live++; "Green" }
+            "inert" { $v3Inert++; "Yellow" }
+            default { $v3Absent++; "DarkGray" }
+        }
+        $extra = @()
+        if ($meta.height -gt 0) { $extra += "height=$($meta.height)" }
+        if ($meta.reason) { $extra += $meta.reason }
+        $extraStr = if ($extra.Count -gt 0) { " ($($extra -join '; '))" } else { "" }
+        Write-Host ("  [L{0}] {1,-6} {2}{3}" -f $item.Level, $meta.status.ToUpperInvariant(), $pkgPath, $extraStr) -ForegroundColor $color
+    }
+
     Write-Host "`n--- GPAS Verdict ---" -ForegroundColor Cyan
-    Write-Host "  AstroLend Beta status: $liveCount live, $inertCount inert, $absentCount absent (total $($AstroLendDag.Count))"
+    Write-Host "  AstroLend Beta V2 base : $liveCount live, $inertCount inert, $absentCount absent (total $($AstroLendDag.Count))"
+    Write-Host "  AstroLend Beta V3 add  : $v3Live live, $v3Inert inert, $v3Absent absent (total $($AstroLendV3UpgradeDag.Count))"
     if ($ausdTypesLive -and $ausdTokenLive -and $allRequiredLive) {
         Write-Host "  READY: Upstream minimum dependencies (including $AusdPrefix/types & $AusdPrefix/ausd) are LIVE." -ForegroundColor Green
         if (-not $ausdCdpLive) {
@@ -346,8 +382,7 @@ if (-not $SkipTests) {
     Write-Host "=== [1/5] Pre-flight gno test across 18 Mainnet Beta tested packages ===" -ForegroundColor Cyan
     Push-Location $GnoRoot
     try {
-        Invoke-Native -FilePath $GnoBin -Arguments @(
-            "test", "-v", "-p", "1",
+        $testPkgs = @(
             "./p/astrolend/fp", "./p/astrolend/math", "./p/astrolend/ttl_v2",
             "./r/astrolend/core_v1", "./r/astrolend/irm_adaptive",
             "./r/astrolend/oracle_adapter", "./r/astrolend/adp_perp_lp",
@@ -358,6 +393,17 @@ if (-not $SkipTests) {
             "./r/astrolend/storage_grants_v2", "./r/astrolend/storage_registry",
             "./r/astrolend/ttl_showcase_v2"
         )
+        if ($UpgradeV3) {
+            $testPkgs += @(
+                "./p/astrooracle/codec_v3", "./p/astrooracle/verifier_v3",
+                "./r/astrooracle/committee", "./r/astrooracle/fee_escrow", "./r/astrooracle/oracle_v3",
+                "./r/astrolend/oracle_adapter_v3", "./r/astrolend/adp_perp_lp_v2",
+                "./r/astrolend/swap_desk_v3", "./r/astrolend/router_v4",
+                "./r/astrolend/storage_vault_v3", "./r/astrolend/adp_stgnot_v3",
+                "./r/astrolend/storage_grants_v3", "./r/astrolend/ttl_showcase_v3"
+            )
+        }
+        Invoke-Native -FilePath $GnoBin -Arguments (@("test", "-v", "-p", "1") + $testPkgs)
     } finally {
         Pop-Location
     }
@@ -384,13 +430,18 @@ foreach ($mirrorRoot in @("p\nt", "r\nt", "p\onbloc", "p\moul")) {
     }
 }
 
-# 2b. Live AstroOracle v2 + por_v2 mirrors
+# 2b. Live AstroOracle v2 + v3 + por_v2 mirrors
 foreach ($oracleRel in @(
     "p\astrooracle\types_v2",
     "p\astrooracle\verifier_v2",
     "p\astrooracle\ringbuf_v2",
     "p\astrooracle\gnoswap_twap",
+    "p\astrooracle\codec_v3",
+    "p\astrooracle\verifier_v3",
+    "r\astrooracle\committee",
+    "r\astrooracle\fee_escrow",
     "r\astrooracle\oracle_v2",
+    "r\astrooracle\oracle_v3",
     "r\astrooracle\por_v2"
 )) {
     $src = Join-Path $GnoRoot $oracleRel
@@ -434,12 +485,20 @@ foreach ($perpRel in @(
     }
 }
 
-# 2d. Stage 21 AstroLend Mainnet Beta packages
+# 2d. Stage 21 AstroLend Mainnet Beta packages (+ 8 V3 upgrade realms when -UpgradeV3)
 foreach ($item in $AstroLendDag) {
     $relWin = $item.Rel.Replace("/", "\")
     $src = Join-Path $GnoRoot "$($item.Kind)\astrolend\$relWin"
     $dst = Join-Path $StageRoot "$($item.Kind)\$Namespace\$Prefix\$relWin"
     Copy-StageDir -SourceDir $src -DestDir $dst -Transform $RewriteAstroLend
+}
+if ($UpgradeV3) {
+    foreach ($item in $AstroLendV3UpgradeDag) {
+        $relWin = $item.Rel.Replace("/", "\")
+        $src = Join-Path $GnoRoot "$($item.Kind)\astrolend\$relWin"
+        $dst = Join-Path $StageRoot "$($item.Kind)\$Namespace\$Prefix\$relWin"
+        Copy-StageDir -SourceDir $src -DestDir $dst -Transform $RewriteAstroLend
+    }
 }
 
 Write-Host "=== [3/5] Scanning staged AstroLend files for unrewritten import paths ===" -ForegroundColor Cyan
@@ -677,6 +736,393 @@ if (Test-Path $ExistingManifestPath) {
 }
 
 $simFlag = if ($SimulateOnly) { "only" } else { "test" }
+
+if ($UpgradeV3) {
+    $OracleV3Path       = "gno.land/r/$OracleNamespace/astrooracle/oracle_v3"
+    $CorePath           = "gno.land/r/$Namespace/$Prefix/core_v1"
+    $VaultPath          = "gno.land/r/$Namespace/$Prefix/vault_v2"
+    $RegistryPath       = "gno.land/r/$Namespace/$Prefix/registry"
+    $BountyDutchPath    = "gno.land/r/$Namespace/$Prefix/bounty_dutch_v2"
+    $StorageRegPath     = "gno.land/r/$Namespace/$Prefix/storage_registry"
+
+    $AdapterV3Path      = "gno.land/r/$Namespace/$Prefix/oracle_adapter_v3"
+    $AdpPerpV2Path      = "gno.land/r/$Namespace/$Prefix/adp_perp_lp_v2"
+    $DeskV3Path         = "gno.land/r/$Namespace/$Prefix/swap_desk_v3"
+    $StorageVaultV3Path = "gno.land/r/$Namespace/$Prefix/storage_vault_v3"
+    $RouterV4Path       = "gno.land/r/$Namespace/$Prefix/router_v4"
+    $AdpStgnotV3Path    = "gno.land/r/$Namespace/$Prefix/adp_stgnot_v3"
+    $GrantsV3Path       = "gno.land/r/$Namespace/$Prefix/storage_grants_v3"
+    $ShowcaseV3Path     = "gno.land/r/$Namespace/$Prefix/ttl_showcase_v3"
+
+    $AdapterV3Addr      = Derive-GnoPkgAddress $AdapterV3Path
+    $AdpPerpV2Addr      = Derive-GnoPkgAddress $AdpPerpV2Path
+    $DeskV3Addr         = Derive-GnoPkgAddress $DeskV3Path
+    $StorageVaultV3Addr = Derive-GnoPkgAddress $StorageVaultV3Path
+    $RouterV4Addr       = Derive-GnoPkgAddress $RouterV4Path
+    $AdpStgnotV3Addr    = Derive-GnoPkgAddress $AdpStgnotV3Path
+    $GrantsV3Addr       = Derive-GnoPkgAddress $GrantsV3Path
+    $ShowcaseV3Addr     = Derive-GnoPkgAddress $ShowcaseV3Path
+
+    $oracleV3Meta = Get-PackageMeta -PkgPath $OracleV3Path
+    if ($oracleV3Meta.status -ne "live") {
+        throw "Required upstream oracle_v3 is not live on ${ChainID}: $OracleV3Path (status=$($oracleV3Meta.status))"
+    }
+
+    Write-Host "=== [5/5] Submitting 8 AstroLend Oracle V3 upgrade realms to $ChainID ($Remote) [simulate=$simFlag, allowInert=$AllowInert] ===" -ForegroundColor Cyan
+    $V3Records = New-Object System.Collections.Generic.List[object]
+    $AllV3Live = $true
+
+    $PrevV3Map = @{}
+    if (Test-Path $ExistingManifestPath) {
+        $pm = ([System.IO.File]::ReadAllText($ExistingManifestPath, $Utf8NoBom)) | ConvertFrom-Json
+        if ($pm -and $pm.PSObject.Properties["v3Upgrade"] -and $pm.v3Upgrade -and $pm.v3Upgrade.packages) {
+            foreach ($rec in $pm.v3Upgrade.packages) {
+                if ($rec.pkgPath) { $PrevV3Map[$rec.pkgPath] = $rec }
+            }
+        }
+    }
+
+    foreach ($item in $AstroLendV3UpgradeDag) {
+        $pkgPath = "gno.land/$($item.Kind)/$Namespace/$Prefix/$($item.Rel)"
+        $pkgDir  = Join-Path $StageRoot ("$($item.Kind)\$Namespace\$Prefix\" + $item.Rel.Replace("/", "\"))
+        $derived = Derive-GnoPkgAddress $pkgPath
+
+        if (-not $SimulateOnly) {
+            $curMeta = Get-PackageMeta -PkgPath $pkgPath
+            if ($curMeta.status -eq "live") {
+                Write-Host "[ACTIVE] L$($item.Level) already live: $pkgPath" -ForegroundColor Green
+                $prevTx = if ($PrevV3Map.ContainsKey($pkgPath)) { $PrevV3Map[$pkgPath].txHash } else { "" }
+                $prevGas = if ($PrevV3Map.ContainsKey($pkgPath)) { $PrevV3Map[$pkgPath].gasUsed } else { 0 }
+                $ht = if ($curMeta.height -gt 0) { $curMeta.height } elseif ($PrevV3Map.ContainsKey($pkgPath)) { $PrevV3Map[$pkgPath].height } else { 0 }
+                $V3Records.Add([ordered]@{ pkgPath = $pkgPath; address = $derived; level = $item.Level; status = "active"; height = $ht; txHash = $prevTx; gasUsed = $prevGas; gasFee = $item.GasFee })
+                continue
+            }
+            if ($curMeta.status -eq "inert") {
+                Write-Host "[INERT] L$($item.Level) already parked inert (height=$($curMeta.height)): $pkgPath" -ForegroundColor Cyan
+                $AllV3Live = $false
+                $prevTx = if ($PrevV3Map.ContainsKey($pkgPath)) { $PrevV3Map[$pkgPath].txHash } else { "" }
+                $prevGas = if ($PrevV3Map.ContainsKey($pkgPath)) { $PrevV3Map[$pkgPath].gasUsed } else { 0 }
+                $V3Records.Add([ordered]@{ pkgPath = $pkgPath; address = $derived; level = $item.Level; status = "inert"; height = $curMeta.height; txHash = $prevTx; gasUsed = $prevGas; gasFee = $item.GasFee })
+                continue
+            }
+        }
+
+        $addArgs = @(
+            "maketx", "addpkg",
+            "-pkgpath=$pkgPath",
+            "-pkgdir=$pkgDir",
+            "-chainid=$ChainID",
+            "-remote=$Remote",
+            "-gas-fee=$($item.GasFee)",
+            "-gas-wanted=$($item.GasWanted)",
+            "-simulate=$simFlag"
+        )
+        if (-not $SimulateOnly) { $addArgs += "-broadcast" }
+        if ($MaxDeposit) { $addArgs += "-max-deposit=$MaxDeposit" }
+        $addArgs += @("--", $KeyName)
+
+        Write-Host "[ADD]  L$($item.Level) $pkgPath (gas-wanted=$($item.GasWanted), gas-fee=$($item.GasFee))" -ForegroundColor Green
+        $txOut = Invoke-GnoKeyTx -TxArgs $addArgs
+        if ($SimulateOnly) {
+            $AllV3Live = $false
+            $V3Records.Add([ordered]@{ pkgPath = $pkgPath; address = $derived; level = $item.Level; status = "simulated"; height = 0; txHash = ""; gasUsed = 0; gasFee = $item.GasFee })
+            continue
+        }
+        $txHeight = if ($txOut -match 'HEIGHT:\s*(\d+)') { [int64]$Matches[1] } else { 0 }
+        $txHash   = if ($txOut -match 'TX HASH:\s*([^\r\n]+)') { $Matches[1].Trim() } else { "" }
+        $txGas    = if ($txOut -match 'GAS USED:\s*(\d+)') { [int64]$Matches[1] } else { 0 }
+        Start-Sleep -Seconds 5
+        $postMeta = Get-PackageMeta -PkgPath $pkgPath
+        if ($postMeta.status -eq "live") {
+            Write-Host "[ACTIVE] L$($item.Level) $pkgPath (Height=$txHeight TX=$txHash Gas=$txGas)" -ForegroundColor Green
+            $V3Records.Add([ordered]@{ pkgPath = $pkgPath; address = $derived; level = $item.Level; status = "active"; height = $txHeight; txHash = $txHash; gasUsed = $txGas; gasFee = $item.GasFee })
+        } elseif ($AllowInert) {
+            Write-Host "[PARKED (inert)] L$($item.Level) $pkgPath (Height=$txHeight TX=$txHash Gas=$txGas)" -ForegroundColor Cyan
+            $AllV3Live = $false
+            $V3Records.Add([ordered]@{ pkgPath = $pkgPath; address = $derived; level = $item.Level; status = "inert"; height = $txHeight; txHash = $txHash; gasUsed = $txGas; gasFee = $item.GasFee })
+        } else {
+            throw "V3 realm $pkgPath remained $($postMeta.status) and -AllowInert is false."
+        }
+    }
+
+    if ($SimulateOnly) {
+        Write-Host "UpgradeV3 -SimulateOnly complete." -ForegroundColor Green
+        exit 0
+    }
+
+    # Update manifest preserving active v2 pointers until ALL 8 V3 realms are LIVE and bootstrapped
+    $manifestObj = ([System.IO.File]::ReadAllText($ExistingManifestPath, $Utf8NoBom)) | ConvertFrom-Json
+    $v3Section = [ordered]@{
+        oracleVersion   = "v3"
+        oracleV3        = $OracleV3Path
+        status          = if ($AllV3Live) { "active" } else { "inert" }
+        submittedAtUtc  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        packages        = $V3Records
+    }
+    if (-not $manifestObj.realms.PSObject.Properties["oracleV3"]) {
+        $manifestObj.realms | Add-Member -NotePropertyName "oracleV3" -NotePropertyValue $OracleV3Path
+    } else {
+        $manifestObj.realms.oracleV3 = $OracleV3Path
+    }
+    if ($manifestObj.PSObject.Properties["v3Upgrade"]) {
+        $manifestObj.v3Upgrade = $v3Section
+    } else {
+        $manifestObj | Add-Member -NotePropertyName "v3Upgrade" -NotePropertyValue $v3Section
+    }
+
+    $PrimaryDeployJsonPath = Join-Path $RepoRoot "web\public\deployment.json"
+
+    if ($Bootstrap -and $AllV3Live) {
+        Write-Host "=== Bootstrapping AstroLend Oracle V3 Realms & Migrating Zero-TVL Markets ===" -ForegroundColor Cyan
+        function Invoke-V3Call {
+            param([string]$PkgPath, [string]$Func, [string[]]$CallArgs)
+            $callCmd = @("maketx", "call", "-pkgpath=$PkgPath", "-func=$Func")
+            foreach ($ca in $CallArgs) { $callCmd += "-args=$ca" }
+            $callCmd += @("-chainid=$ChainID", "-remote=$Remote", "-gas-fee=$CallGasFee", "-gas-wanted=$CallGasWanted", "-simulate=test", "-broadcast")
+            if ($MaxDeposit) { $callCmd += "-max-deposit=$MaxDeposit" }
+            $callCmd += @("--", $KeyName)
+            Write-Host "[CALL] $PkgPath.$Func($($CallArgs -join ', '))" -ForegroundColor Green
+            $null = Invoke-GnoKeyTx -TxArgs $callCmd
+        }
+
+        $AusdRegKey = Extract-QuotedString (Query-RealmEval "$AusdPath.GetRegistryKey()")
+
+        # 1. Authorize V3 modules in core_v1
+        foreach ($modAddr in @($AdapterV3Addr, $AdpPerpV2Addr, $AdpStgnotV3Addr, $RouterV4Addr)) {
+            if ((Query-RealmEval "$CorePath.IsModuleAuthorized(`"$modAddr`")") -notmatch '\(true\s+bool\)') {
+                Invoke-V3Call -PkgPath $CorePath -Func "AuthorizeModule" -CallArgs @($modAddr, "true")
+            }
+        }
+        if ((Query-RealmEval "$CorePath.IsUgnotForwarder(`"$RouterV4Addr`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $CorePath -Func "AuthorizeUgnotForwarder" -CallArgs @($RouterV4Addr, "true")
+        }
+
+        # 2. Configure oracle_adapter_v3 + register astro_oracle_v3
+        foreach ($feed in @("ETH/USD", "GNOT/USD")) {
+            Invoke-V3Call -PkgPath $AdapterV3Path -Func "ConfigureFeed" -CallArgs @($feed, "300", "3600", "0")
+        }
+        Invoke-V3Call -PkgPath $AdapterV3Path -Func "ConfigureFeed" -CallArgs @("USDC/USD", "3600", "3600", "0")
+        Invoke-V3Call -PkgPath $AdapterV3Path -Func "ConfigureFixedPegFeed" -CallArgs @("AUSD/USD", "100000000", "USDC/USD", "98500000")
+        if ((Query-RealmEval "$CorePath.HasOracle(`"astro_oracle_v3`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $AdapterV3Path -Func "RegisterInCore" -CallArgs @("astro_oracle_v3")
+        }
+
+        # 3. Configure adp_perp_lp_v2 & adp_stgnot_v3
+        $perpMktsObj = Extract-QuotedString (Query-RealmEval "$PerpEnginePath.ExportMarketsJSON()") | ConvertFrom-Json
+        $perpIds = @($perpMktsObj.markets | ForEach-Object { $_.market_id } | Where-Object { $_ })
+        if ($perpIds.Count -gt 0) {
+            Invoke-V3Call -PkgPath $AdpPerpV2Path -Func "SetTrackedMarketsCSV" -CallArgs @(($perpIds -join ","))
+        }
+        if ((Query-RealmEval "$CorePath.HasOracle(`"perp_nav_v2`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $AdpPerpV2Path -Func "RegisterInCore" -CallArgs @()
+        }
+        if ((Query-RealmEval "$CorePath.HasOracle(`"stgnot_nav_v3`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $AdpStgnotV3Path -Func "RegisterInCore" -CallArgs @()
+        }
+
+        # 4. Wire swap_desk_v3
+        if ((Query-RealmEval "$DeskV3Path.IsCallerAuthorized(`"$RouterV4Addr`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "AuthorizeCaller" -CallArgs @($RouterV4Addr, "true")
+        }
+        Invoke-V3Call -PkgPath $DeskV3Path -Func "SetDeskRiskParams" -CallArgs @("45", "300", "")
+        $deskJSON = Extract-QuotedString (Query-RealmEval "$DeskV3Path.ExportSwapDeskJSON()")
+        if ($deskJSON -notmatch '"asset_id":"ugnot"') {
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "ConfigureAsset" -CallArgs @("ugnot", "0", "", "6", "GNOT/USD", "adapter", "20", "100000000000", "true")
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "ConfigureAssetRisk" -CallArgs @("ugnot", "", "20000000000")
+        }
+        if ($deskJSON -notmatch '"asset_id":"salp"') {
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "ConfigureAsset" -CallArgs @("salp", "2", "salp_v2", "6", "SALP/USD", "perp_nav", "20", "100000000000", "true")
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "ConfigureAssetRisk" -CallArgs @("salp", "", "20000000000")
+        }
+        if ($deskJSON -notmatch '"asset_id":"alp"') {
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "ConfigureAsset" -CallArgs @("alp", "2", "alp_v2", "6", "ALP/USD", "perp_nav", "30", "50000000000", "true")
+            Invoke-V3Call -PkgPath $DeskV3Path -Func "ConfigureAssetRisk" -CallArgs @("alp", "", "10000000000")
+        }
+
+        # 5. Wire storage_vault_v3 & storage_registry
+        Invoke-V3Call -PkgPath $StorageVaultV3Path -Func "UseDefaultDutchBounty" -CallArgs @()
+        if ((Query-RealmEval "$StorageVaultV3Path.IsPaymasterAuthorized(`"$GrantsV3Addr`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $StorageVaultV3Path -Func "AuthorizePaymaster" -CallArgs @($GrantsV3Addr, "true")
+        }
+        if ((Query-RealmEval "$StorageVaultV3Path.IsShareOperatorAuthorized(`"$AdpStgnotV3Addr`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $StorageVaultV3Path -Func "AuthorizeShareOperator" -CallArgs @($AdpStgnotV3Addr, "true")
+        }
+        if ((Query-RealmEval "$StorageVaultV3Path.IsPrunableApproved(`"$ShowcaseV3Path`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $StorageVaultV3Path -Func "ApprovePrunableRealm" -CallArgs @($ShowcaseV3Path, "true")
+        }
+        $adminOut = Query-RealmEval "$StorageVaultV3Path.Admin()"
+        $SponsorAdminAddr = if ($adminOut -match '(g1[a-z0-9]{38})') { $Matches[1] } else { "" }
+        if ($SponsorAdminAddr -and (Query-RealmEval "$StorageVaultV3Path.IsSponsorApproved(`"$SponsorAdminAddr`")") -notmatch '\(true\s+bool\)') {
+            Invoke-V3Call -PkgPath $StorageVaultV3Path -Func "ApproveSponsor" -CallArgs @($SponsorAdminAddr, "true")
+        }
+        Invoke-V3Call -PkgPath $StorageRegPath -Func "SetModules" -CallArgs @($StorageVaultV3Path, $BountyDutchPath, $AdpStgnotV3Path, $GrantsV3Path, "", $ShowcaseV3Path, "")
+
+        # 6. Check old v2 markets are zero-TVL & vault_v2 has zero supply before retiring
+        $oldMkts = (Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()") | ConvertFrom-Json).markets
+        $v2Mkts = @($oldMkts | Where-Object { $_.oracle_id -in @("astro_oracle_v2","perp_nav_v1","stgnot_nav_v2") })
+        $vaultSupplyOut = Query-RealmEval "$VaultPath.TotalSupply()"
+        $isZeroSupply = ($vaultSupplyOut -match '\(0\s+int64\)')
+        if (-not $isZeroSupply) {
+            throw "vault_v2 TotalSupply is non-zero ($vaultSupplyOut); refusing automatic queue rotation."
+        }
+        foreach ($om in $v2Mkts) {
+            if ([uint64]$om.total_supply_assets -gt 0 -or [uint64]$om.total_borrow_assets -gt 0) {
+                throw "Old v2 market $($om.market_id) has non-zero TVL/debt; refusing automatic pause."
+            }
+        }
+
+        # 7. Create 5 V3 markets
+        $hasV3Gnot = @($oldMkts | Where-Object { $_.oracle_id -eq "astro_oracle_v3" -and $_.coll_asset -eq "ugnot" }).Count -gt 0
+        if (-not $hasV3Gnot) {
+            Invoke-V3Call -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @("1","ausd",$AusdRegKey,"6","0","ugnot","","6","astro_oracle_v3","GNOT/USD","AUSD/USD","","","adaptive_v1","7500","50000000000","40000000000","1000")
+        }
+        $hasV3Ausd = @($oldMkts | Where-Object { $_.oracle_id -eq "astro_oracle_v3" -and $_.loan_asset -eq "ugnot" }).Count -gt 0
+        if (-not $hasV3Ausd) {
+            Invoke-V3Call -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @("0","ugnot","","6","1","ausd",$AusdRegKey,"6","astro_oracle_v3","AUSD/USD","GNOT/USD","","","adaptive_v1","7500","25000000000","20000000000","1000")
+        }
+        $hasV3Salp = @($oldMkts | Where-Object { $_.oracle_id -eq "perp_nav_v2" -and $_.coll_asset -eq "salp" }).Count -gt 0
+        if (-not $hasV3Salp) {
+            Invoke-V3Call -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @("1","ausd",$AusdRegKey,"6","2","salp","salp_v2","6","perp_nav_v2","SALP/USD","AUSD/USD","","","adaptive_v1","7000","50000000000","40000000000","1200")
+        }
+        $hasV3Alp = @($oldMkts | Where-Object { $_.oracle_id -eq "perp_nav_v2" -and $_.coll_asset -eq "alp" }).Count -gt 0
+        if (-not $hasV3Alp) {
+            Invoke-V3Call -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @("1","ausd",$AusdRegKey,"6","2","alp","alp_v2","6","perp_nav_v2","ALP/USD","AUSD/USD","","","adaptive_v1","6000","25000000000","20000000000","1500")
+        }
+        $hasV3Stg = @($oldMkts | Where-Object { $_.oracle_id -eq "stgnot_nav_v3" -and $_.coll_asset -eq "stgnot" }).Count -gt 0
+        if (-not $hasV3Stg) {
+            Invoke-V3Call -PkgPath $CorePath -Func "CreateMarketParams" -CallArgs @("1","ausd",$AusdRegKey,"6","2","stgnot","stgnot_v3","9","stgnot_nav_v3","STGNOT/USD","AUSD/USD","","","adaptive_v1","6000","50000000000","40000000000","1000")
+        }
+
+        $allMkts = (Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()") | ConvertFrom-Json).markets
+        $newV3Mkts = @($allMkts | Where-Object { $_.oracle_id -in @("astro_oracle_v3","perp_nav_v2","stgnot_nav_v3") })
+        $newStg = $newV3Mkts | Where-Object { $_.coll_asset -eq "stgnot" } | Select-Object -First 1
+        if ($newStg) {
+            Invoke-V3Call -PkgPath $AdpStgnotV3Path -Func "TrackMarket" -CallArgs @($newStg.market_id)
+        }
+
+        # 8. Pause old 0-TVL v2 markets & zero their vault_v2 caps before purging queue (idempotent)
+        $vaultObj = Extract-QuotedString (Query-RealmEval "$VaultPath.ExportVaultJSON()") | ConvertFrom-Json
+        $activeCaps = @{}
+        if ($vaultObj.allocations) {
+            foreach ($al in $vaultObj.allocations) {
+                $activeCaps[$al.market_id] = [uint64]$al.cap_assets
+            }
+        }
+        foreach ($om in $v2Mkts) {
+            if (-not ($om.supply_paused -and $om.borrow_paused)) {
+                Invoke-V3Call -PkgPath $CorePath -Func "SetMarketPause" -CallArgs @($om.market_id, "true", "true")
+            }
+            Invoke-V3Call -PkgPath $RegistryPath -Func "RegisterMarket" -CallArgs @($om.market_id, "$($om.coll_asset.ToUpper()) / $($om.loan_asset.ToUpper()) (v2)", $CorePath, $VaultPath, "DEPRECATED", "false")
+            if ($om.loan_asset -eq "ausd" -and $activeCaps.ContainsKey($om.market_id) -and $activeCaps[$om.market_id] -gt 0) {
+                Invoke-V3Call -PkgPath $VaultPath -Func "SubmitCap" -CallArgs @("core_v1", $om.market_id, "0")
+            }
+        }
+        if ($vaultObj.withdraw_queue -and @($vaultObj.withdraw_queue).Count -gt 0) {
+            $hasOnlyV2 = $true
+            foreach ($wq in @($vaultObj.withdraw_queue)) {
+                $wqMktId = ($wq -split ':')[-1]
+                if (@($v2Mkts | Where-Object { $_.market_id -eq $wqMktId }).Count -eq 0) { $hasOnlyV2 = $false }
+            }
+            if ($hasOnlyV2) {
+                Invoke-V3Call -PkgPath $VaultPath -Func "SetQueuesCSV" -CallArgs @("", "")
+            }
+        }
+
+        # 9. Register V3 markets & bootstrap vault_v2 caps
+        foreach ($nm in $newV3Mkts) {
+            $label = "$($nm.coll_asset.ToUpper()) / $($nm.loan_asset.ToUpper())"
+            $tier = if ($nm.coll_kind -eq 2) { "PERP_LP" } else { "PRIME" }
+            Invoke-V3Call -PkgPath $RegistryPath -Func "RegisterMarket" -CallArgs @($nm.market_id, $label, $CorePath, $VaultPath, $tier, "true")
+            if ($nm.loan_asset -eq "ausd") {
+                $vCap = if ($nm.coll_asset -eq "alp") { "15000000000" } else { "25000000000" }
+                Invoke-V3Call -PkgPath $VaultPath -Func "BootstrapMarketCap" -CallArgs @("core_v1", $nm.market_id, $vCap)
+            }
+        }
+
+        # 10. CheckInvariants across all active realms
+        foreach ($invRealm in @($CorePath, $VaultPath, $DeskV3Path, $AdpPerpV2Path, $StorageVaultV3Path, $AdpStgnotV3Path, $GrantsV3Path)) {
+            $invOut = Query-RealmEval "$invRealm.CheckInvariants()"
+            if ($invOut -notmatch '(\(nil|\(undefined\))') {
+                throw "CheckInvariants() failed on ${invRealm}: $invOut"
+            }
+            Write-Host "[OK]   $invRealm.CheckInvariants() == nil" -ForegroundColor Green
+        }
+
+        # 11. Flip top-level manifest pointers, addresses & .env.mainnet to V3!
+        if ($manifestObj.PSObject.Properties["oracleVersion"]) { $manifestObj.oracleVersion = "v3" } else { $manifestObj | Add-Member -NotePropertyName "oracleVersion" -NotePropertyValue "v3" }
+        $manifestObj.realms.oracleAdapter   = $AdapterV3Path
+        $manifestObj.realms.adpPerpLp       = $AdpPerpV2Path
+        $manifestObj.realms.swapDesk        = $DeskV3Path
+        $manifestObj.realms.swapDeskV2      = $DeskV3Path
+        $manifestObj.realms.router          = $RouterV4Path
+        $manifestObj.realms.routerV3        = $RouterV4Path
+        $manifestObj.realms.storageVault    = $StorageVaultV3Path
+        $manifestObj.realms.storageVaultV2  = $StorageVaultV3Path
+        $manifestObj.realms.adpStgnot       = $AdpStgnotV3Path
+        $manifestObj.realms.adpStgnotV2     = $AdpStgnotV3Path
+        $manifestObj.realms.storageGrants   = $GrantsV3Path
+        $manifestObj.realms.storageGrantsV2 = $GrantsV3Path
+        $manifestObj.realms.ttlShowcase     = $ShowcaseV3Path
+        $manifestObj.realms.ttlShowcaseV2   = $ShowcaseV3Path
+        $manifestObj.addresses.oracleAdapter   = $AdapterV3Addr
+        $manifestObj.addresses.adpPerpLp       = $AdpPerpV2Addr
+        $manifestObj.addresses.swapDesk        = $DeskV3Addr
+        $manifestObj.addresses.swapDeskV2      = $DeskV3Addr
+        $manifestObj.addresses.router          = $RouterV4Addr
+        $manifestObj.addresses.routerV3        = $RouterV4Addr
+        $manifestObj.addresses.storageVault    = $StorageVaultV3Addr
+        $manifestObj.addresses.storageVaultV2  = $StorageVaultV3Addr
+        $manifestObj.addresses.adpStgnot       = $AdpStgnotV3Addr
+        $manifestObj.addresses.adpStgnotV2     = $AdpStgnotV3Addr
+        $manifestObj.addresses.storageGrants   = $GrantsV3Addr
+        $manifestObj.addresses.storageGrantsV2 = $GrantsV3Addr
+        $manifestObj.addresses.ttlShowcase     = $ShowcaseV3Addr
+        $manifestObj.addresses.ttlShowcaseV2   = $ShowcaseV3Addr
+        $v3Section.bootstrappedAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+        $EnvPathV3 = Join-Path $RepoRoot ".env.mainnet"
+        if (Test-Path $EnvPathV3) {
+            $envTxt = [System.IO.File]::ReadAllText($EnvPathV3, $Utf8NoBom)
+            $envUpdates = [ordered]@{
+                ASTROLEND_ORACLE_VERSION         = "v3"
+                ASTROLEND_ORACLE_V3_REALM        = $OracleV3Path
+                ASTROLEND_ADAPTER_REALM          = $AdapterV3Path
+                ASTROLEND_ADP_PERP_LP_REALM      = $AdpPerpV2Path
+                ASTROLEND_SWAP_DESK_REALM        = $DeskV3Path
+                ASTROLEND_ROUTER_REALM           = $RouterV4Path
+                ASTROLEND_STORAGE_VAULT_REALM    = $StorageVaultV3Path
+                ASTROLEND_ADP_STGNOT_REALM       = $AdpStgnotV3Path
+                ASTROLEND_STORAGE_GRANTS_REALM   = $GrantsV3Path
+                ASTROLEND_TTL_SHOWCASE_REALM     = $ShowcaseV3Path
+                ASTROLEND_DESK_ADDR              = $DeskV3Addr
+                ASTROLEND_ROUTER_ADDR            = $RouterV4Addr
+                ASTROLEND_STORAGE_VAULT_ADDR     = $StorageVaultV3Addr
+                ASTROLEND_ADP_STGNOT_ADDR        = $AdpStgnotV3Addr
+                ASTROLEND_STORAGE_GRANTS_ADDR    = $GrantsV3Addr
+            }
+            foreach ($k in $envUpdates.Keys) {
+                $val = $envUpdates[$k]
+                if ($envTxt -match "(?m)^$k=") {
+                    $envTxt = [regex]::Replace($envTxt, "(?m)^$k=.*$", "$k=$val")
+                } else {
+                    $envTxt = $envTxt.TrimEnd() + "`n$k=$val`n"
+                }
+            }
+            Write-Utf8NoBom -Path $EnvPathV3 -Content $envTxt
+            Write-Host "Updated $EnvPathV3 to Oracle V3" -ForegroundColor Green
+        }
+        Write-Host "AstroLend Oracle V3 bootstrap & migration completed!" -ForegroundColor Green
+    } elseif ($Bootstrap -and -not $AllV3Live) {
+        Write-Host "[SKIP BOOTSTRAP] Some V3 upgrade realms are still inert on GPAS. Active v2 pointers preserved in manifest." -ForegroundColor Yellow
+    }
+
+    $manifestJson = ($manifestObj | ConvertTo-Json -Depth 6) + "`n"
+    Write-Utf8NoBom -Path $ExistingManifestPath -Content $manifestJson
+    Write-Utf8NoBom -Path $PrimaryDeployJsonPath -Content $manifestJson
+    Write-Host "Updated $ExistingManifestPath and $PrimaryDeployJsonPath (AllV3Live=$AllV3Live)" -ForegroundColor Green
+    exit 0
+}
+
 Write-Host "=== [5/5] Deploying 21 AstroLend Beta packages (L1 -> L5) to $ChainID ($Remote) [simulate=$simFlag, allowInert=$AllowInert] ===" -ForegroundColor Cyan
 
 $DeploymentRecords = New-Object System.Collections.Generic.List[object]

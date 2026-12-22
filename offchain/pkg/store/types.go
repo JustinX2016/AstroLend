@@ -151,9 +151,29 @@ type OracleFeedPolicy struct {
 }
 
 type OracleAdapterSnapshot struct {
+	OracleVersion  string             `json:"oracle_version,omitempty"`
 	Paused         bool               `json:"paused"`
 	OracleV2Paused bool               `json:"oracle_v2_paused"`
+	OracleV3Paused bool               `json:"oracle_v3_paused,omitempty"`
 	Feeds          []OracleFeedPolicy `json:"feeds"`
+}
+
+type SwapDeskAssetSnapshot struct {
+	AssetID      string `json:"asset_id"`
+	Kind         uint8  `json:"kind"`
+	FeedID       string `json:"feed_id"`
+	OracleSource string `json:"oracle_source"`
+	SpreadBps    uint64 `json:"spread_bps"`
+	Inventory    uint64 `json:"inventory"`
+	Enabled      bool   `json:"enabled"`
+}
+
+type SwapDeskSnapshot struct {
+	Paused         bool                    `json:"paused"`
+	Address        string                  `json:"address"`
+	AusdInventory  uint64                  `json:"ausd_inventory"`
+	UgnotInventory uint64                  `json:"ugnot_inventory"`
+	Assets         []SwapDeskAssetSnapshot `json:"assets"`
 }
 
 type PerpAdapterSnapshot struct {
@@ -393,6 +413,8 @@ type ProtocolSnapshot struct {
 	Vault                VaultSnapshot                 `json:"vault"`
 	Registry             RegistrySnapshot              `json:"registry"`
 	OracleAdapter        OracleAdapterSnapshot         `json:"oracle_adapter"`
+	SwapDesk             *SwapDeskSnapshot             `json:"swap_desk,omitempty"`
+	RouterActive         bool                          `json:"router_active,omitempty"`
 	AstroLock             *AstroLockAdapterSnapshot     `json:"astro_lock,omitempty"`
 	StoragePool           *StoragePoolSnapshot          `json:"storage_pool,omitempty"`
 	StorageVault          *StoragePoolSnapshot          `json:"storage_vault,omitempty"`

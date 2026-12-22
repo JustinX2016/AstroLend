@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,15 +26,27 @@ func envOr(k, def string) string {
 	return def
 }
 
+func envInt(k string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
 func main() {
 	devDefaults := flag.Bool("dev-defaults", false, "allow onyx dev default rpc/chain-id/core paths when env vars are unset")
 	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", ""), "comma-separated Gno RPC endpoints")
 	chainID := flag.String("chain-id", envOr("ASTROLEND_CHAIN_ID", ""), "chain id")
 	pullCSV := flag.String("pull", envOr("ASTROLEND_ORACLE_PULL", oracle.DefaultPullURL), "comma-separated AstroOracle pull URLs")
+	oracleVersion := flag.String("oracle-version", envOr("ASTROLEND_ORACLE_VERSION", "v2"), "oracle version (v2 or v3)")
 	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", ""), "core_v1 realm path")
 	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", ""), "vault realm path")
 	regRealm := flag.String("registry", envOr("ASTROLEND_REGISTRY_REALM", ""), "registry realm path")
 	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", ""), "oracle_adapter realm path")
+	swapDeskRealm := flag.String("swap-desk", envOr("ASTROLEND_SWAP_DESK_REALM", ""), "swap_desk realm path")
+	routerRealm := flag.String("router", envOr("ASTROLEND_ROUTER_REALM", ""), "router realm path")
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
 	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool realm path (deprecated)")
@@ -46,7 +59,7 @@ func main() {
 	porRealm := flag.String("por", envOr("ASTROLEND_POR_REALM", ""), "por_v2 realm path")
 	storePath := flag.String("store", envOr("ASTROLEND_INDEXER_STORE", "/var/lib/astrolend/indexer.json"), "atomic JSON snapshot path")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_INDEXER_LISTEN", "127.0.0.1:8195"), "HTTP listen address")
-	pollSec := flag.Int("poll-sec", 15, "poll interval in seconds")
+	pollSec := flag.Int("poll-sec", envInt("ASTROLEND_INDEXER_POLL_SEC", 15), "poll interval in seconds")
 	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "https://lend.astroteam.site"), "CORS Access-Control-Allow-Origin")
 	flag.Parse()
 
@@ -73,7 +86,7 @@ func main() {
 	}
 	var oraCl *oracle.Client
 	if urls := oracle.SplitURLs(*pullCSV); len(urls) > 0 {
-		oraCl, err = oracle.NewClient(oracle.Config{PullURLs: urls, Fresh: true, MaxPriceAge: 120 * time.Second})
+		oraCl, err = oracle.NewClient(oracle.Config{PullURLs: urls, OracleVersion: *oracleVersion, Fresh: true, MaxPriceAge: 120 * time.Second})
 		if err != nil {
 			logger.Fatalf("oracle client: %v", err)
 		}
@@ -91,6 +104,8 @@ func main() {
 		VaultRealm:         *vaultRealm,
 		RegistryRealm:      *regRealm,
 		OracleAdapterRealm: *adapterRealm,
+		SwapDeskRealm:      *swapDeskRealm,
+		RouterRealm:        *routerRealm,
 		AdpPerpLpRealm:     *adpPerpLpRealm,
 		AdpAstroLockRealm:    *adpAstroLockRealm,
 		StoragePoolRealm:     *storagePoolRealm,

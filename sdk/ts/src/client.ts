@@ -275,9 +275,12 @@ export function decodeRegistry(o: JsonObj): RegistryOverview {
 
 export function decodeOracleAdapter(o: JsonObj): OracleAdapterOverview {
   const feeds = Array.isArray(o.feeds) ? o.feeds : [];
+  const rawVer = toStr(o.oracle_version);
   return {
+    oracleVersion: rawVer === "v3" ? "v3" : "v2",
     paused: toBool(o.paused),
     oracleV2Paused: toBool(o.oracle_v2_paused),
+    oracleV3Paused: toBool(o.oracle_v3_paused),
     feeds: feeds.map((f) => {
       const obj = f as JsonObj;
       return {
@@ -662,19 +665,19 @@ export class AstroLendClient {
   }
 
   get swapDeskRealm(): string | undefined {
-    return this.config.realms.swapDesk ?? this.config.realms.swapDeskV2 ?? this.config.realms.swapDeskV1;
+    return this.config.realms.swapDesk ?? this.config.realms.swapDeskV3 ?? this.config.realms.swapDeskV2 ?? this.config.realms.swapDeskV1;
   }
 
   get routerRealm(): string | undefined {
-    return this.config.realms.router ?? this.config.realms.routerV3 ?? this.config.realms.routerV2 ?? this.config.realms.routerV1;
+    return this.config.realms.router ?? this.config.realms.routerV4 ?? this.config.realms.routerV3 ?? this.config.realms.routerV2 ?? this.config.realms.routerV1;
   }
 
   get storageVaultRealm(): string | undefined {
-    return this.config.realms.storageVault ?? this.config.realms.storageVaultV2 ?? this.config.realms.storageVaultV1;
+    return this.config.realms.storageVault ?? this.config.realms.storageVaultV3 ?? this.config.realms.storageVaultV2 ?? this.config.realms.storageVaultV1;
   }
 
   get stGnotAdapterRealm(): string | undefined {
-    return this.config.realms.adpStgnot ?? this.config.realms.adpStgnotV2 ?? this.config.realms.adpStgnotV1;
+    return this.config.realms.adpStgnot ?? this.config.realms.adpStgnotV3 ?? this.config.realms.adpStgnotV2 ?? this.config.realms.adpStgnotV1;
   }
 
   private get adpStgnotRealm(): string | undefined {
@@ -682,11 +685,11 @@ export class AstroLendClient {
   }
 
   get storageGrantsRealm(): string | undefined {
-    return this.config.realms.storageGrants ?? this.config.realms.storageGrantsV2 ?? this.config.realms.storageGrantsV1;
+    return this.config.realms.storageGrants ?? this.config.realms.storageGrantsV3 ?? this.config.realms.storageGrantsV2 ?? this.config.realms.storageGrantsV1;
   }
 
   get ttlShowcaseRealm(): string | undefined {
-    return this.config.realms.ttlShowcase ?? this.config.realms.ttlShowcaseV2 ?? this.config.realms.ttlShowcaseV1;
+    return this.config.realms.ttlShowcase ?? this.config.realms.ttlShowcaseV3 ?? this.config.realms.ttlShowcaseV2 ?? this.config.realms.ttlShowcaseV1;
   }
 
   async getVault(): Promise<VaultOverview> {
@@ -943,9 +946,9 @@ export class AstroLendClient {
       // core_v1 pulls sALP/ALP through adpPerpLp (which calls lp_vault.SeniorTransferFrom/TransferFrom).
       const effectiveSpender =
         spenderRealm === this.config.realms.coreV1
-          ? (this.config.realms.adpPerpLp ?? spenderRealm)
+          ? (this.config.realms.adpPerpLp ?? this.config.realms.adpPerpLpV2 ?? spenderRealm)
           : spenderRealm;
-      const fn = tokenKey === "salp" ? "SeniorApprove" : "Approve";
+      const fn = tokenKey.toLowerCase().startsWith("salp") ? "SeniorApprove" : "Approve";
       return {
         pre: [this.call(caller, lpVault, fn, [derivePkgAddress(effectiveSpender), amount.toString()])],
         send: "",

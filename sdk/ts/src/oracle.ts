@@ -2,12 +2,15 @@ import { parseJSONLossless, toBig, toBool, toNum, toStr } from "./encoding.js";
 import { BPS_SCALE, MAX_UINT64 } from "./math.js";
 import type {
   AllPricesResponse,
+  BatchV3Response,
+  OracleVersion,
   PoRGuardReason,
   PoRHealthStatus,
   PoRReserve,
   PoRSnapshot,
   PriceBundle,
   PullOptions,
+  PullV3Response,
 } from "./types.js";
 
 const DEFAULT_MAX_AGE_SEC = 60;
@@ -57,6 +60,75 @@ export function validatePriceBundle(bundle: PriceBundle, opts: PullOptions = {},
   }
 }
 
+export function validatePullV3Response(
+  res: PullV3Response,
+  opts: PullOptions = {},
+  expectedFeedId?: string
+): void {
+  if (opts.expectedChainId && res.chain_id && res.chain_id !== opts.expectedChainId) {
+    throw new Error(`AstroOracle v3 chain_id mismatch: got "${res.chain_id}", want "${opts.expectedChainId}"`);
+  }
+  if (opts.expectedRealmPath && res.realm_path && res.realm_path !== opts.expectedRealmPath) {
+    throw new Error(`AstroOracle v3 realm_path mismatch: got "${res.realm_path}", want "${opts.expectedRealmPath}"`);
+  }
+  if (!res.feed || !res.feed.feed_name) throw new Error("AstroOracle v3 pull missing feed metadata");
+  if (expectedFeedId && res.feed.feed_name !== expectedFeedId) {
+    throw new Error(`AstroOracle v3 feed_name mismatch: got "${res.feed.feed_name}", expected "${expectedFeedId}"`);
+  }
+  const minSigners = opts.minSigners ?? res.threshold ?? 2;
+  if (minSigners < 1 || res.signer_count < minSigners) {
+    throw new Error(`AstroOracle v3 quorum not met for ${res.feed.feed_name}: ${res.signer_count}/${minSigners}`);
+  }
+  if (!Number.isFinite(res.feed.price) || res.feed.price <= 0) {
+    throw new Error(`AstroOracle v3 invalid price for ${res.feed.feed_name}: ${res.feed.price}`);
+  }
+  if (res.feed.decimals !== 8) {
+    throw new Error(`AstroOracle v3 decimals=${res.feed.decimals} for ${res.feed.feed_name}, expected 8`);
+  }
+  if (!Number.isFinite(res.timestamp) || res.timestamp <= 0) {
+    throw new Error(`AstroOracle v3 invalid timestamp for ${res.feed.feed_name}: ${res.timestamp}`);
+  }
+  if (!res.pull_base64 || !res.pull_base64.trim()) {
+    throw new Error(`AstroOracle v3 missing pull_base64 for ${res.feed.feed_name}`);
+  }
+  const maxAge = opts.maxAgeSec ?? DEFAULT_MAX_AGE_SEC;
+  if (maxAge > 0) {
+    const now = opts.nowUnixSec ?? Math.floor(Date.now() / 1000);
+    const age = now - res.timestamp;
+    if (age < -30) throw new Error(`AstroOracle v3 timestamp too far in future for ${res.feed.feed_name}: skew=${-age}s`);
+    if (age > maxAge) throw new Error(`AstroOracle v3 pull stale for ${res.feed.feed_name}: age=${age}s > ${maxAge}s`);
+  }
+}
+
+export function validateBatchV3Response(res: BatchV3Response, opts: PullOptions = {}): void {
+  if (opts.expectedChainId && res.chain_id && res.chain_id !== opts.expectedChainId) {
+    throw new Error(`AstroOracle v3 chain_id mismatch: got "${res.chain_id}", want "${opts.expectedChainId}"`);
+  }
+  if (opts.expectedRealmPath && res.realm_path && res.realm_path !== opts.expectedRealmPath) {
+    throw new Error(`AstroOracle v3 realm_path mismatch: got "${res.realm_path}", want "${opts.expectedRealmPath}"`);
+  }
+  const minSigners = opts.minSigners ?? res.threshold ?? 2;
+  if (minSigners < 1 || res.signer_count < minSigners) {
+    throw new Error(`AstroOracle v3 batch quorum not met: ${res.signer_count}/${minSigners}`);
+  }
+  if (!Number.isFinite(res.timestamp) || res.timestamp <= 0) {
+    throw new Error(`AstroOracle v3 batch invalid timestamp: ${res.timestamp}`);
+  }
+  if (!res.batch_base64 || !res.batch_base64.trim()) {
+    throw new Error("AstroOracle v3 batch missing batch_base64");
+  }
+  if (!Array.isArray(res.feeds) || res.feeds.length === 0) {
+    throw new Error("AstroOracle v3 batch has no feeds");
+  }
+  const maxAge = opts.maxAgeSec ?? DEFAULT_MAX_AGE_SEC;
+  if (maxAge > 0) {
+    const now = opts.nowUnixSec ?? Math.floor(Date.now() / 1000);
+    const age = now - res.timestamp;
+    if (age < -30) throw new Error(`AstroOracle v3 batch timestamp too far in future: skew=${-age}s`);
+    if (age > maxAge) throw new Error(`AstroOracle v3 batch stale: age=${age}s > ${maxAge}s`);
+  }
+}
+
 export function packObsPair(collObs: string, loanObs = ""): string {
   const c = collObs.trim();
   const l = loanObs.trim();
@@ -94,6 +166,33 @@ export class AstroOracleFetcher {
     return bundle;
   }
 
+  async fetchPullV3Bundle(feedId: string, opts: PullOptions = {}): Promise<PriceBundle> {
+    const id = assertSafeFeedId(feedId);
+    const res = await this.getJSON<PullV3Response>(`${this.aggregatorUrl}/v3/pull/${encodeURIComponent(id)}`);
+    validatePullV3Response(res, opts, id);
+    return {
+      feed_id: res.feed.feed_name,
+      decimals: res.feed.decimals,
+      median_price: res.feed.price,
+      median_timestamp: res.timestamp,
+      signer_count: res.signer_count,
+      threshold: res.threshold ?? res.signer_count,
+      quorum_met: true,
+      packed_observations: res.pull_base64,
+    };
+  }
+
+  async fetchBatchV3(opts: PullOptions = {}): Promise<BatchV3Response> {
+    const res = await this.getJSON<BatchV3Response>(`${this.aggregatorUrl}/v3/batch`);
+    validateBatchV3Response(res, opts);
+    return res;
+  }
+
+  async fetchPullBundleAuto(feedId: string, opts: PullOptions & { version?: OracleVersion } = {}): Promise<PriceBundle> {
+    if (opts.version === "v3") return this.fetchPullV3Bundle(feedId, opts);
+    return this.fetchPullBundle(feedId, opts);
+  }
+
   async fetchAllPullBundles(opts: PullOptions & { filterValid?: boolean } = {}): Promise<PriceBundle[]> {
     const qs = opts.fresh ? "?fresh=1" : "";
     const res = await this.getJSON<AllPricesResponse>(`${this.aggregatorUrl}/v1/prices${qs}`);
@@ -117,12 +216,21 @@ export class AstroOracleFetcher {
 
   async fetchPricesUsd8(opts: PullOptions = {}): Promise<Record<string, bigint>> {
     const out: Record<string, bigint> = {};
+    if (opts.version === "v3") {
+      const batch = await this.fetchBatchV3(opts);
+      for (const f of batch.feeds) {
+        if (f.feed_name && f.decimals === 8 && f.price > 0) {
+          out[f.feed_name] = BigInt(Math.round(f.price));
+        }
+      }
+      return out;
+    }
     for (const b of await this.fetchAllPullBundles(opts)) out[b.feed_id] = BigInt(Math.round(b.median_price));
     return out;
   }
 
   async fetchPackedObs(feedId: string, opts: PullOptions = {}): Promise<string> {
-    return (await this.fetchPullBundle(feedId, opts)).packed_observations;
+    return (await this.fetchPullBundleAuto(feedId, opts)).packed_observations;
   }
 }
 

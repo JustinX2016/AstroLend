@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -59,15 +60,26 @@ func readKeeperPassword(logger *log.Logger) string {
 	return ""
 }
 
+func envInt(k string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
 func main() {
 	devDefaults := flag.Bool("dev-defaults", false, "allow onyx dev default rpc/chain-id/core paths when env vars are unset")
 	rpcCSV := flag.String("rpc", envOr("ASTROLEND_GNO_RPC", ""), "comma-separated Gno RPC endpoints")
 	chainID := flag.String("chain-id", envOr("ASTROLEND_CHAIN_ID", ""), "chain id")
 	pullCSV := flag.String("pull", envOr("ASTROLEND_ORACLE_PULL", oracle.DefaultPullURL), "comma-separated AstroOracle pull URLs")
+	oracleVersion := flag.String("oracle-version", envOr("ASTROLEND_ORACLE_VERSION", "v2"), "oracle version (v2 or v3)")
 	coreRealm := flag.String("core", envOr("ASTROLEND_CORE_REALM", ""), "core_v1 realm path")
 	vaultRealm := flag.String("vault", envOr("ASTROLEND_VAULT_REALM", ""), "vault realm path")
 	adapterRealm := flag.String("adapter", envOr("ASTROLEND_ADAPTER_REALM", ""), "oracle_adapter realm path")
 	oracleV2Realm := flag.String("oracle-v2", envOr("ASTROLEND_ORACLE_REALM", ""), "astrooracle oracle_v2 realm path")
+	oracleV3Realm := flag.String("oracle-v3", envOr("ASTROLEND_ORACLE_V3_REALM", ""), "astrooracle oracle_v3 realm path")
 	adpPerpLpRealm := flag.String("adp-perp-lp", envOr("ASTROLEND_ADP_PERP_LP_REALM", ""), "adp_perp_lp realm path")
 	adpAstroLockRealm := flag.String("adp-astrolock", envOr("ASTROLEND_ADP_ASTROLOCK_REALM", ""), "adp_astrolock_v2 realm path")
 	storagePoolRealm := flag.String("storage-pool", envOr("ASTROLEND_STORAGE_POOL_REALM", ""), "storage_pool realm path (deprecated)")
@@ -81,7 +93,7 @@ func main() {
 	signerAddr := flag.String("signer-addr", envOr("ASTROLEND_KEEPER_SIGNER", ""), "optional keeper signer address checked against lease actor self-liquidation")
 	dryRun := flag.Bool("dry-run", envBool("ASTROLEND_KEEPER_DRY_RUN", true), "log actions without broadcasting")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_KEEPER_LISTEN", "127.0.0.1:8194"), "HTTP listen address")
-	tickSec := flag.Int("tick-sec", 12, "keeper loop interval seconds")
+	tickSec := flag.Int("tick-sec", envInt("ASTROLEND_KEEPER_TICK_SEC", 12), "keeper loop interval seconds")
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "[astrolend-keeper] ", log.LstdFlags)
@@ -113,7 +125,13 @@ func main() {
 	}
 	var oraCl *oracle.Client
 	if urls := oracle.SplitURLs(*pullCSV); len(urls) > 0 {
-		oraCl, err = oracle.NewClient(oracle.Config{PullURLs: urls, Fresh: true, MaxPriceAge: 45 * time.Second})
+		oraCl, err = oracle.NewClient(oracle.Config{
+			PullURLs:       urls,
+			OracleVersion:  *oracleVersion,
+			IncludeV3Pulls: strings.EqualFold(strings.TrimSpace(*oracleVersion), "v3"),
+			Fresh:          true,
+			MaxPriceAge:    45 * time.Second,
+		})
 		if err != nil {
 			logger.Fatalf("oracle client: %v", err)
 		}
@@ -138,7 +156,9 @@ func main() {
 		CoreRealm:          *coreRealm,
 		VaultRealm:         *vaultRealm,
 		OracleAdapterRealm: *adapterRealm,
+		OracleVersion:      *oracleVersion,
 		OracleV2Realm:      *oracleV2Realm,
+		OracleV3Realm:      *oracleV3Realm,
 		AdpPerpLpRealm:     *adpPerpLpRealm,
 		AdpAstroLockRealm:  *adpAstroLockRealm,
 		StoragePoolRealm:   *storagePoolRealm,

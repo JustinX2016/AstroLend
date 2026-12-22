@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,15 @@ import (
 func envOr(k, def string) string {
 	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 		return v
+	}
+	return def
+}
+
+func envInt(k string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
 	}
 	return def
 }
@@ -44,7 +54,7 @@ func main() {
 	reservesCSV := flag.String("reserves", defaultReserves, "comma-separated required PoR reserve IDs (empty = only market-referenced reserves)")
 	listenAddr := flag.String("listen", envOr("ASTROLEND_SOLVENCY_LISTEN", "127.0.0.1:8196"), "HTTP listen address")
 	corsOrigin := flag.String("cors", envOr("ASTROLEND_CORS_ORIGIN", "https://lend.astroteam.site"), "CORS Access-Control-Allow-Origin")
-	pollSec := flag.Int("poll-sec", 30, "solvency check interval seconds")
+	pollSec := flag.Int("poll-sec", envInt("ASTROLEND_SOLVENCY_POLL_SEC", 30), "solvency check interval seconds")
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "[astrolend-solvency] ", log.LstdFlags)

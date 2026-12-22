@@ -27,13 +27,25 @@ export function TxModal() {
       if (fid === "ALLP/USD") return "ETH/USD";
       return fid === "AUSD/USD" || fid === "SALP/USD" || fid === "ALP/USD" ? "USDC/USD" : fid;
     };
+    const useV3 =
+      (pending?.oracleVersion ??
+        net.oracleVersion ??
+        (net.realms.oracleAdapter?.endsWith("/oracle_adapter_v3") ? "v3" : "v2")) === "v3";
+    const pullOpts = { fresh: true, maxAgeSec: 30, version: (useV3 ? "v3" : "v2") as "v2" | "v3" };
     const fC = resolvePullFeed(pending?.feedId);
     const fL = resolvePullFeed(pending?.loanFeedId);
     let packed = "";
     let minOracleTs = 0;
     if (fC || fL) {
-      const bC = fC ? await client.oracle.fetchPullBundle(fC, { fresh: true, maxAgeSec: 30 }) : null;
-      const bL = fL ? (fL === fC ? bC : await client.oracle.fetchPullBundle(fL, { fresh: true, maxAgeSec: 30 })) : null;
+      const [bC, bL] =
+        fC && fL && fL !== fC
+          ? await Promise.all([
+              client.oracle.fetchPullBundleAuto(fC, pullOpts),
+              client.oracle.fetchPullBundleAuto(fL, pullOpts),
+            ])
+          : fC
+          ? await client.oracle.fetchPullBundleAuto(fC, pullOpts).then((b) => [b, fL === fC ? b : null] as const)
+          : [null, await client.oracle.fetchPullBundleAuto(fL, pullOpts)] as const;
       packed = packObsPair(bC?.packed_observations ?? "", bL?.packed_observations ?? "");
       const timestamps = [bC?.median_timestamp, bL?.median_timestamp].filter(
         (ts): ts is number => typeof ts === "number" && ts > 0

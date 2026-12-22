@@ -140,6 +140,10 @@ export function MarketsPage({
     collateral: 0n,
   };
 
+  const marketOracleVersion = (oracleId: string): "v2" | "v3" =>
+    oracleId.endsWith("_v3") || oracleId === "perp_nav_v2" || oracleId === "stgnot_nav_v3" ? "v3" : "v2";
+  const selectedOracleVersion = marketOracleVersion(selected.oracleId);
+
   const rawCollPrice =
     (pricesUsd8[selected.collFeedId] && pricesUsd8[selected.collFeedId] > 0n
       ? pricesUsd8[selected.collFeedId]
@@ -412,6 +416,7 @@ export function MarketsPage({
         title: `${t.markets.deleverageBtn} (${unwindPct}%) · ${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}`,
         feedId: selected.collFeedId,
         loanFeedId: selected.loanFeedId,
+        oracleVersion: selectedOracleVersion,
         summary: [
           { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
           {
@@ -497,6 +502,7 @@ export function MarketsPage({
           title: `${t.markets.tabs.withdrawColl}: ${selected.collAsset.toUpperCase()}`,
           feedId: selected.collFeedId,
           loanFeedId: selected.loanFeedId,
+          oracleVersion: selectedOracleVersion,
           summary: [
             { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
             { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, selected.collDecimals, 4)} ${selected.collAsset.toUpperCase()}` },
@@ -516,6 +522,7 @@ export function MarketsPage({
           title: `${t.markets.tabs.borrow} ${selected.loanAsset.toUpperCase()}`,
           feedId: selected.collFeedId,
           loanFeedId: selected.loanFeedId,
+          oracleVersion: selectedOracleVersion,
           summary: [
             { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
             { label: t.earn.amountLabel, value: `${formatUnits(parsedAmt, selected.loanDecimals, 4)} ${selected.loanAsset.toUpperCase()}` },
@@ -560,6 +567,7 @@ export function MarketsPage({
           title: `${t.markets.tabs.leverage} (${(effectiveLevBps / 10_000).toFixed(2)}x) ${selected.collAsset.toUpperCase()}`,
           feedId: selected.collFeedId,
           loanFeedId: selected.loanFeedId,
+          oracleVersion: selectedOracleVersion,
           summary: [
             { label: t.markets.pair, value: `${selected.collAsset.toUpperCase()} / ${selected.loanAsset.toUpperCase()}` },
             { label: t.markets.targetLeverage, value: `${(effectiveLevBps / 10_000).toFixed(2)}x` },

@@ -153,7 +153,54 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 			c.markFailure(idx, time.Now())
 			continue
 		}
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			lastErr = fmt.Errorf("rpc %s HTTP %d: %s", ep, resp.StatusCode, truncate(string(raw), 256))
+			// Bounded retry with backoff on transient per-IP HTTP 429 rate limiting.
+			backoffs := []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+			retriedOK := false
+			for _, wait := range backoffs {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(wait):
+				}
+				r2, err2 := http.NewRequestWithContext(ctx, http.MethodPost, ep, bytes.NewReader(body))
+				if err2 != nil {
+					return nil, err2
+				}
+				r2.Header.Set("Content-Type", "application/json")
+				resp2, err2 := c.httpClient.Do(r2)
+				if err2 != nil {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					lastErr = err2
+					continue
+				}
+				raw2, readErr2 := io.ReadAll(io.LimitReader(resp2.Body, maxRPCResponseBytes+1))
+				resp2.Body.Close()
+				if readErr2 != nil {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					lastErr = readErr2
+					continue
+				}
+				if resp2.StatusCode == http.StatusTooManyRequests {
+					lastErr = fmt.Errorf("rpc %s HTTP %d: %s", ep, resp2.StatusCode, truncate(string(raw2), 256))
+					continue
+				}
+				resp = resp2
+				raw = raw2
+				retriedOK = true
+				break
+			}
+			if !retriedOK {
+				c.markFailure(idx, time.Now())
+				continue
+			}
+		}
+		if resp.StatusCode >= 500 {
 			lastErr = fmt.Errorf("rpc %s HTTP %d: %s", ep, resp.StatusCode, truncate(string(raw), 256))
 			c.markFailure(idx, time.Now())
 			continue
