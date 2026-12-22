@@ -198,8 +198,23 @@ export function getNetworkPreset(id: NetworkId = "mainnet"): AstroLendNetworkCon
       MAINNET_PERP_PREFIX,
       MAINNET_NAMESPACE
     );
+    const ast = `gno.land/r/${MAINNET_NAMESPACE}/${MAINNET_ASTROLEND_PREFIX}`;
     const realms = {
       ...baseRealms,
+      oracleAdapter: `${ast}/oracle_adapter_v3`,
+      adpPerpLp: `${ast}/adp_perp_lp_v2`,
+      swapDesk: `${ast}/swap_desk_v3`,
+      swapDeskV2: `${ast}/swap_desk_v3`,
+      router: `${ast}/router_v4`,
+      routerV3: `${ast}/router_v4`,
+      storageVault: `${ast}/storage_vault_v3`,
+      storageVaultV2: `${ast}/storage_vault_v3`,
+      adpStgnot: `${ast}/adp_stgnot_v3`,
+      adpStgnotV2: `${ast}/adp_stgnot_v3`,
+      storageGrants: `${ast}/storage_grants_v3`,
+      storageGrantsV2: `${ast}/storage_grants_v3`,
+      ttlShowcase: `${ast}/ttl_showcase_v3`,
+      ttlShowcaseV2: `${ast}/ttl_showcase_v3`,
       mockWeth: "",
       mockIbcUsdc: "",
       ttlDemo: "",
@@ -219,6 +234,7 @@ export function getNetworkPreset(id: NetworkId = "mainnet"): AstroLendNetworkCon
       chainId: "gnoland-1",
       rpcUrl: "https://rpc.gno.land:443",
       gnowebUrl: "https://gno.land",
+      oracleVersion: "v3",
       oraclePullUrl: "https://lend.astroteam.site/api/mainnet-pull",
       oraclePorUrl: "https://www.astroteam.site/api/por",
       namespace: MAINNET_NAMESPACE,

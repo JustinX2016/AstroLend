@@ -955,7 +955,16 @@ if ($UpgradeV3) {
         if ($SponsorAdminAddr -and (Query-RealmEval "$StorageVaultV3Path.IsSponsorApproved(`"$SponsorAdminAddr`")") -notmatch '\(true\s+bool\)') {
             Invoke-V3Call -PkgPath $StorageVaultV3Path -Func "ApproveSponsor" -CallArgs @($SponsorAdminAddr, "true")
         }
-        Invoke-V3Call -PkgPath $StorageRegPath -Func "SetModules" -CallArgs @($StorageVaultV3Path, $BountyDutchPath, $AdpStgnotV3Path, $GrantsV3Path, "", $ShowcaseV3Path, "")
+        $srOut = Extract-QuotedString (Query-RealmEval "$StorageRegPath.ExportStorageRegistryJSON()")
+        $srObj = $srOut | ConvertFrom-Json
+        if ($srObj.active_vault -eq $StorageVaultV3Path -and $srObj.active_stgnot_adapter -eq $AdpStgnotV3Path -and $srObj.active_grants -eq $GrantsV3Path -and $srObj.active_showcase -eq $ShowcaseV3Path) {
+            Write-Host "[SKIP] storage_registry already points to V3 storage suite." -ForegroundColor Yellow
+        } elseif ($srObj.active_vault) {
+            Invoke-V3Call -PkgPath $StorageRegPath -Func "ProposeModules" -CallArgs @($StorageVaultV3Path, $BountyDutchPath, $AdpStgnotV3Path, $GrantsV3Path, "", $ShowcaseV3Path, "")
+            Write-Host "[TIMELOCK] storage_registry.ProposeModules submitted (call AcceptModules() after 24h timelock)." -ForegroundColor Yellow
+        } else {
+            Invoke-V3Call -PkgPath $StorageRegPath -Func "SetModules" -CallArgs @($StorageVaultV3Path, $BountyDutchPath, $AdpStgnotV3Path, $GrantsV3Path, "", $ShowcaseV3Path, "")
+        }
 
         # 6. Check old v2 markets are zero-TVL & vault_v2 has zero supply before retiring
         $oldMkts = (Extract-QuotedString (Query-RealmEval "$CorePath.ExportMarketsJSON()") | ConvertFrom-Json).markets
